@@ -36,7 +36,7 @@ for (const path of paths) {
   const text = await readFile(file, 'utf8');
   if (userDirectory.test(text)) violations.push(`${path} contains an absolute home directory`);
   if (privateKey.test(text)) violations.push(`${path} contains a private key`);
-  if (visibleSource.test(path) && han.test(visibleText(text))) violations.push(`${path} contains untranslated text`);
+  if (han.test(text) || visibleSource.test(path) && han.test(visibleText(text))) violations.push(`${path} contains Chinese text`);
 }
 
 if (violations.length) {

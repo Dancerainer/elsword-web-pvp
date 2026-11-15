@@ -58,7 +58,7 @@ import {createOwnerStatusClock,decodeOwnerStatusClock,MAX_OWNER_STATUS_CLOCK_FRA
 import {validateOwnedMotion} from '../../packages/online/owned-motion.mjs';
 import {validateOwnerBuffSnapshot} from '../../packages/online/owner-buff-sync.mjs';
 import {validateOwnedBuffReferences} from '../../packages/online/owned-state.mjs';
-import {createCombatPlaybackProducer} from '../../packages/online/combat-playback.mjs';
+import {createCombatPlaybackProducer,COMBAT_PLAYBACK_MAX_ADDITIONAL_AGE_MS} from '../../packages/online/combat-playback.mjs';
 import {encodeOwnedStatus,validateOwnedStatus,validateOwnedStatusReferences,captureOwnedStatusActor,applyOwnedStatusActor} from '../../packages/online/owned-status.mjs';
 import {flushAddTargetNotices} from '../../packages/combat-core/add-target-notices.mjs';
 import {flushAddStigmaNotices} from '../../packages/combat-core/add-stigma.mjs';
@@ -73,7 +73,7 @@ import {isContinuousRavenAura,setContinuousAuraVersion as setSimulationAuraVersi
 
 /** The local player never rolls back to an HTTP acknowledgement. Only room
  * lifecycle changes (a new life, disconnect or final result) reset that actor. */
-export function createLocalOwnershipSync({reportEvery=3,presentation,remotePresentation,clock=()=>performance.now(),continuousAuraVersion=0,ownerStatusVersion=0,combatPlaybackVersion=0,playbackMaxAdditionalAgeMs=250}={}){
+export function createLocalOwnershipSync({reportEvery=3,presentation,remotePresentation,clock=()=>performance.now(),continuousAuraVersion=0,ownerStatusVersion=0,combatPlaybackVersion=0,playbackMaxAdditionalAgeMs=COMBAT_PLAYBACK_MAX_ADDITIONAL_AGE_MS}={}){
   if(![0,1,2].includes(continuousAuraVersion))throw new TypeError('invalid-continuous-aura-version');
   if(![0,1].includes(ownerStatusVersion))throw new TypeError('invalid-owner-status-version');
   let statusVersion=ownerStatusVersion;const statusClock=createOwnerStatusClock(),remoteStatuses=new Map(),remoteProtections=new Map(),remoteBuffs=new Map();
@@ -87,6 +87,7 @@ export function createLocalOwnershipSync({reportEvery=3,presentation,remotePrese
   const statusDiagnostics={accepted:0,duplicates:0,stale:0,restoredAfterBody:0,rejected:0};
   let auraVersion=continuousAuraVersion,lastSimulation=null;const ownedAuras=new Map();
   if(!Number.isSafeInteger(reportEvery)||reportEvery<1)throw new TypeError('reportEvery must be positive');
+  let skippedByCadence=0;
   const epochs=new Map(),received=new Map(),hits=new Map(),critical=[],effectSamples=new Map(),disconnected=new Set(),disconnectedEpochs=new Map();
   const bodyArrivals=createOwnedBodyArrivalGuard();
   const consumer=createRemoteActionConsumer({presentation,clock,continuousAuraVersion,bodyPushWitnessVersion:ownerStatusVersion,combatPlaybackVersion,playbackMaxAdditionalAgeMs});let frames=0,lastReportFrame=0,lastPhase=null,lastDirect=-10,lastPresentation=-10,priorEffects=new Map();
@@ -376,7 +377,7 @@ export function createLocalOwnershipSync({reportEvery=3,presentation,remotePrese
         const getReport=()=>report??=encodeOwnedState(simulation,localId,{epoch:epochs.get(localId)??0,frameSeq:frames});
         const sample=playbackProducer.capture(simulation,localId,{epoch:epochs.get(localId)??0,frameSeq:frames,events,held:input.held??[],getReport});
         const currentTrack=track(actor),changed=!previousTrack||currentTrack.some((value,i)=>value!==previousTrack[i]);previousTrack=currentTrack;
-        if(frames-lastReportFrame<Math.max(3,reportEvery)&&!sample&&!changed&&!statusProjection?.changed&&!statusProjection?.checkpoint&&!hits.size)return null;
+        if(frames-lastReportFrame<reportEvery&&!sample&&!changed&&!statusProjection?.changed&&!statusProjection?.checkpoint&&!hits.size){skippedByCadence++;return null;}
         report=projectStatus(getReport(),statusProjection);
         report.hits=[...hits.values()].map(event=>({id:event.eventId,attackerId:event.actorId,damage:event.amount}));hits.clear();
         report.actions=sample?[{...sample,ageFrames:0}]:[];
@@ -439,17 +440,17 @@ export function createLocalOwnershipSync({reportEvery=3,presentation,remotePrese
       // An already-captured collision sample must not wait for the ordinary
       // pose heartbeat. Count its report toward that heartbeat too, so a
       // sustained effect does not add a second, out-of-phase 20 Hz stream.
-      if(frames-lastReportFrame<reportEvery&&!changed&&!statusProjection?.changed&&!statusProjection?.checkpoint&&!critical.length&&!born.length&&!hits.size)return null;
+      if(frames-lastReportFrame<reportEvery&&!changed&&!statusProjection?.changed&&!statusProjection?.checkpoint&&!critical.length&&!born.length&&!hits.size){skippedByCadence++;return null;}
       report??=projectStatus(encodeOwnedState(simulation,localId,{epoch:epochs.get(localId)??0,frameSeq:frames}),statusProjection);report.hits=[...hits.values()].map(event=>({id:event.eventId,attackerId:event.actorId,damage:event.amount}));hits.clear();
       report.actions=critical.splice(0).map(({sample,captured})=>({...sample,ageFrames:frames-captured}));lastReportFrame=frames;return report;
     },
     epoch:id=>epochs.get(id)??0,
     recordSentFrame(simulation,localId,frameSeq){return playbackVersion===1?false:consumer.rememberVictim(simulation,localId,epochs.get(localId)??0,frameSeq);},
     get sampledEffectCount(){return effectSamples.size;},
-    get actionDiagnostics(){return consumer.diagnostics;},
+    get actionDiagnostics(){return {...consumer.diagnostics,reportCadence:{reportEvery,skippedByCadence}};},
     get bodyDiagnostics(){return bodyArrivals.diagnostics;},
     get statusDiagnostics(){return {version:statusVersion,...statusDiagnostics};},
     get continuousAuraDiagnostics(){return {version:auraVersion,localActive:ownedAuras.size,...consumer.diagnostics};},
-    clear(){epochs.clear();received.clear();disconnected.clear();disconnectedEpochs.clear();hits.clear();critical.length=0;effectSamples.clear();consumer.clear();consumer.setBodyPushWitnessVersion(0);bodyArrivals.clear();remotePresentation?.clear();priorEffects.clear();ownedAuras.clear();statusClock.clear();remoteStatuses.clear();remoteProtections.clear();remoteBuffs.clear();statusVersion=0;if(lastSimulation){setSimulationAuraVersion(lastSimulation,0);lastSimulation.networkCombatPlaybackVersion=0;}lastSimulation=null;auraVersion=0;consumer.setContinuousAuraVersion(0);playbackVersion=0;playbackProducer.clear();playbackProducer.setVersion(0);consumer.setCombatPlaybackVersion(0);previousTrack=null;frames=0;lastReportFrame=0;lastPhase=null;lastDirect=-10;lastPresentation=-10;},
+    clear(){skippedByCadence=0;epochs.clear();received.clear();disconnected.clear();disconnectedEpochs.clear();hits.clear();critical.length=0;effectSamples.clear();consumer.clear();consumer.setBodyPushWitnessVersion(0);bodyArrivals.clear();remotePresentation?.clear();priorEffects.clear();ownedAuras.clear();statusClock.clear();remoteStatuses.clear();remoteProtections.clear();remoteBuffs.clear();statusVersion=0;if(lastSimulation){setSimulationAuraVersion(lastSimulation,0);lastSimulation.networkCombatPlaybackVersion=0;}lastSimulation=null;auraVersion=0;consumer.setContinuousAuraVersion(0);playbackVersion=0;playbackProducer.clear();playbackProducer.setVersion(0);consumer.setCombatPlaybackVersion(0);previousTrack=null;frames=0;lastReportFrame=0;lastPhase=null;lastDirect=-10;lastPresentation=-10;},
   };
 }

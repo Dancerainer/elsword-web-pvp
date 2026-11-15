@@ -45,25 +45,42 @@ export async function decodeOnlineGzip(data,{maximumWireBytes=512*1024,maximumDe
  * acknowledged action/hit identities stay in the coordinator until receipt.
  * Gzip is this application's subprotocol, not a WebSocket extension. */
 export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,clock=()=>performance.now(),timers=globalThis,
- onEvent=()=>{},onActive=()=>{},onInactive=()=>{},onAcknowledgement=()=>{},compress,decode,networkBinary=true,compressBytes=compressOnlineBytes}={}){
+ onEvent=()=>{},onActive=()=>{},onInactive=()=>{},onAcknowledgement=()=>false,compress,decode,networkBinary=true,compressBytes=compressOnlineBytes,
+ initialRetryDelayMs=250,maximumRetryDelayMs=30000}={}){
+ if(!Number.isFinite(initialRetryDelayMs)||initialRetryDelayMs<1||!Number.isFinite(maximumRetryDelayMs)
+   ||maximumRetryDelayMs<initialRetryDelayMs||maximumRetryDelayMs>30000)throw new RangeError('invalid-socket-retry-bounds');
  const gzip=compress??compressOnlineText,gunzip=decode??decodeOnlineGzip;
- let connection=null,active=false,stopped=false,packing=null,pending=null,reading=null,retry=null,packingRetry=null,openingDeadline=null,retryDelay=1000,blockedAt=null;
+ let connection=null,active=false,stopped=false,packing=null,pending=null,reading=null,retry=null,packingRetry=null,openingDeadline=null,retryDelay=initialRetryDelayMs,blockedAt=null;
  const incoming=[];let incomingBytes=0,generation=0;
- let ownerUploadDelta=false,binaryNegotiated=false;
+ let ownerUploadDelta=false,binaryNegotiated=false,activeSince=null;
  const maximumWorkAgeMs=1000;
  const metrics={sentMessages:0,sentBytes:0,receivedMessages:0,receivedBytes:0,reconnections:0,coalescedSends:0,failures:0,
-  lastFailure:null,lastCloseCode:null,lastCloseWasClean:null,lastCompressionMs:0,maximumCompressionMs:0,binaryMessages:0,binaryRawMessages:0,independentAckBypasses:0};
+  lastFailure:null,lastCloseCode:null,lastCloseWasClean:null,lastCompressionMs:0,maximumCompressionMs:0,binaryMessages:0,binaryRawMessages:0,independentAckBypasses:0,stableResets:0};
+ function acknowledge(data){
+  const accepted=onAcknowledgement(data);
+  // A welcome alone does not prove useful upload progress. Preserve backoff
+  // across flapping handshakes until the coordinator validates a positive
+  // application receipt after ten seconds on this connection.
+  if(accepted===true&&data?.accepted===true&&data.ignored===undefined&&activeSince!==null&&clock()-activeSince>=10000){
+   if(retryDelay>initialRetryDelayMs)metrics.stableResets++;retryDelay=initialRetryDelayMs;
+  }
+ }
  const isCurrent=(socket,serial)=>!stopped&&connection===socket&&generation===serial;
+ function scheduleReconnect(){
+  timers.clearTimeout(retry);
+  retry=timers.setTimeout(()=>{retry=null;open();},retryDelay);
+  retryDelay=Math.min(maximumRetryDelayMs,retryDelay*2);
+ }
  function clearPacking(){
   timers.clearTimeout(packingRetry);packingRetry=null;timers.clearTimeout(packing?.deadline);
   const row=packing?.row;packing=null;row?.onSuperseded?.();
  }
  function inactive(socket,serial,reason='socket-closed'){
   if(!isCurrent(socket,serial))return;connection=null;generation++;timers.clearTimeout(openingDeadline);openingDeadline=null;
-  const wasActive=active;active=false;ownerUploadDelta=false;binaryNegotiated=false;clearPacking();timers.clearTimeout(reading?.deadline);reading=null;
+  const wasActive=active;active=false;activeSince=null;ownerUploadDelta=false;binaryNegotiated=false;clearPacking();timers.clearTimeout(reading?.deadline);reading=null;
   pending=null;blockedAt=null;incoming.length=0;incomingBytes=0;metrics.failures++;metrics.lastFailure=reason;
   if(wasActive)onInactive();socket.onopen=socket.onclose=socket.onerror=socket.onmessage=null;socket.close?.();
-  retry=timers.setTimeout(()=>{retry=null;open();},retryDelay);retryDelay=Math.min(30000,retryDelay*2);
+  scheduleReconnect();
  }
  async function read(socket,serial){
   if(reading)return;const job={deadline:null,startedAt:clock()};reading=job;
@@ -78,8 +95,8 @@ export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,cl
    if(clock()-job.startedAt>=maximumWorkAgeMs){inactive(socket,serial,'decode-timeout');return;}
    if(value?.type==='transport'&&value.data?.connected===true){timers.clearTimeout(openingDeadline);openingDeadline=null;
     ownerUploadDelta=value.data.ownerUploadDelta===1;binaryNegotiated=networkBinary!==false&&value.data.networkBinaryVersion===NETWORK_BINARY_VERSION;
-    active=true;retryDelay=1000;onActive(value.data);void pack(socket,serial);}
-   else if(value?.type==='ack')onAcknowledgement(value.data);
+    active=true;activeSince=clock();onActive(value.data);void pack(socket,serial);}
+   else if(value?.type==='ack')acknowledge(value.data);
    else if(value?.type==='event'&&typeof value.event==='string'&&value.data&&typeof value.data==='object')onEvent(value.event,value.data,{eventId:value.id});
    else throw Error('invalid-socket-message');
   }}catch{inactive(socket,serial,'decode-failed');}finally{timers.clearTimeout(job.deadline);if(reading===job){reading=null;if(incoming.length&&connection)void read(connection,generation);}}
@@ -104,7 +121,9 @@ export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,cl
    job.row=null;row.onSent?.(clock(),bytes.byteLength);
   }}catch{if(packing===job)inactive(socket,serial,'compression-or-send-failed');}finally{
    timers.clearTimeout(job.deadline);if(packing===job){packing=null;if(pending&&active&&connection){
-    packingRetry=timers.setTimeout(()=>{packingRetry=null;void pack(connection,generation);},25);}}
+    // A blocked browser output must yield instead of polling at 0ms. The
+    // normal packing loop already consumes new pending work without a delay.
+    packingRetry=timers.setTimeout(()=>{packingRetry=null;void pack(connection,generation);},blockedAt===null?0:25);}}
   }
  }
  function open(){
@@ -119,7 +138,7 @@ export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,cl
    if(networkBinary!==false)query.set('networkBinaryVersion',String(NETWORK_BINARY_VERSION));else query.delete('networkBinaryVersion');
    const address=(queryAt<0?target:target.slice(0,queryAt))+'?'+query+fragment;
    socket=new Socket(address,'rf-online-gzip-v1');
-  }catch{retry=timers.setTimeout(()=>{retry=null;open();},retryDelay);return;}
+  }catch{metrics.failures++;metrics.lastFailure='socket-construction-failed';scheduleReconnect();return;}
   connection=socket;ownerUploadDelta=false;binaryNegotiated=false;socket.binaryType='arraybuffer';metrics.reconnections++;
   openingDeadline=timers.setTimeout(()=>inactive(socket,serial,'opening-timeout'),2500);
   socket.onopen=()=>{};socket.onerror=()=>inactive(socket,serial,'socket-error');socket.onclose=event=>{
@@ -141,7 +160,7 @@ export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,cl
      if(value?.type==='ack'&&Object.keys(value).length===2&&Object.hasOwn(value,'data')
        &&value.data&&typeof value.data==='object'&&!Array.isArray(value.data)&&value.data.accepted===true){
       metrics.receivedMessages++;metrics.receivedBytes+=bytes;metrics.independentAckBypasses++;
-      onAcknowledgement(value.data);return;
+      acknowledge(value.data);return;
      }
     }catch{inactive(socket,serial,'decode-failed');return;}
    }
@@ -164,7 +183,7 @@ export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,cl
   close(){stopped=true;generation++;timers.clearTimeout(retry);timers.clearTimeout(openingDeadline);clearPacking();timers.clearTimeout(reading?.deadline);reading=null;pending=null;incoming.length=0;incomingBytes=0;
    const socket=connection;connection=null;active=false;ownerUploadDelta=false;binaryNegotiated=false;if(socket){socket.onopen=socket.onclose=socket.onerror=socket.onmessage=null;socket.close?.();}},
   get active(){return active;},
-  performance(){return {...metrics,active,ownerUploadDelta,networkBinaryVersion:binaryNegotiated?NETWORK_BINARY_VERSION:0,bufferedBytes:connection?.bufferedAmount??0,pending:!!pending,
+  performance(){return {...metrics,initialRetryDelayMs,maximumRetryDelayMs,active,ownerUploadDelta,networkBinaryVersion:binaryNegotiated?NETWORK_BINARY_VERSION:0,bufferedBytes:connection?.bufferedAmount??0,pending:!!pending,
    compressionAgeMs:packing?.row?Math.max(0,clock()-packing.startedAt):0,decodeAgeMs:reading?Math.max(0,clock()-reading.startedAt):0,
    decodePending:incoming.length,decodeQueuedBytes:incomingBytes};},
  };

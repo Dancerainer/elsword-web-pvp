@@ -12,6 +12,7 @@ import {interpolateActorPresentation} from './actor-render-clock.mjs';
 import {OWNED_CONTACT_GEOMETRY_FIELDS} from '../../packages/combat-core/contact-observation.mjs';
 import {nativeBodyPushWitnessPosition} from '../../packages/online/owned-body-arrival.mjs';
 import {createRemoteCombatPlayback} from './remote-combat-playback.mjs';
+import {COMBAT_PLAYBACK_MAX_ADDITIONAL_AGE_MS} from '../../packages/online/combat-playback.mjs';
 import {isMaximumStrikeShot,maximumStrikeHitCompleted} from '../../packages/combat-core/add-maximum-strike-native-v53.mjs';
 import {orientLiteralMesh} from '../../packages/combat-core/shadow-mesh.mjs';
 import {isManagedContinuousAura,validateContinuousAuraMarker,acceptContinuousAuraState,endContinuousAura,
@@ -28,7 +29,7 @@ const protectedRecovery=actor=>Boolean(actor&&(actor.invincible||actor.forceInvi
   (actor.manaBreak?.pendingDown||MANA_BREAK_DOWN_STATES.has(actor.state)||STANDUP_INPUT_STATES.has(actor.state)||STANDUP_ATTACK_STATES.has(actor.state)||isStandupRolling(actor)));
 
 export function createRemoteActionConsumer({clock=()=>performance.now(),maxAgeMs=1000,maxFrames=OWNER_ACTION_HISTORY_FRAMES,maxQueued=96,maxActionsPerStep=4,
-  victimHistoryFrames=45,victimHistoryMs=750,presentation=createOwnedPresentation({clock}),continuousAuraVersion=0,bodyPushWitnessVersion=0,combatPlaybackVersion=0,playbackMaxAdditionalAgeMs=250}={}){
+  victimHistoryFrames=45,victimHistoryMs=750,presentation=createOwnedPresentation({clock}),continuousAuraVersion=0,bodyPushWitnessVersion=0,combatPlaybackVersion=0,playbackMaxAdditionalAgeMs=COMBAT_PLAYBACK_MAX_ADDITIONAL_AGE_MS}={}){
   if(![0,1].includes(combatPlaybackVersion))throw new TypeError('invalid-combat-playback-version');
   let playbackVersion=combatPlaybackVersion;
   const playback=createRemoteCombatPlayback({clock,maxQueued,maxEventsPerStep:Math.max(8,maxActionsPerStep),maxQueueMs:maxAgeMs,maxSourceLagFrames:maxFrames,

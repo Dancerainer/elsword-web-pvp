@@ -32,7 +32,8 @@ function fixture({networkOwnerId='local',simulationFactory=createSimulation,...o
       {id:'local',team:1,position:[2000,0,0],lineId:0,loadout:Array(8).fill(null)}]});
   for(const actor of sim.state.actors){actor.inputLock=0;sim.enter(actor,'RSI_WAIT','fixture');}
   sim.drainEvents();let now=0;
-  const playback=createRemoteCombatPlayback({clock:()=>now,...options});playback.bind(sim,networkOwnerId,()=>1);
+  // Preserve the historical 250ms policy cases independently of new defaults.
+  const playback=createRemoteCombatPlayback({clock:()=>now,maxAdditionalAgeMs:250,...options});playback.bind(sim,networkOwnerId,()=>1);
   const report=(frameSeq,changes={})=>{const value=encodeOwnedState(sim,'remote',{epoch:1,frameSeq});Object.assign(value.actor,changes);return value;};
   const action=(frameSeq,changes={})=>{const value=encodeCriticalAction(report(frameSeq),{id:frameSeq});
     Object.assign(value.actor,{state:'TEST_ATTACK',stateSerial:100+frameSeq,animationName:'Wait',animationPlaybackSpeed:1,animationSpeedRamp:null},changes);

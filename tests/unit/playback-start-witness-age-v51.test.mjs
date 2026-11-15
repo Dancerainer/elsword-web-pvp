@@ -13,7 +13,7 @@ const root=process.env.RF_START_AGE_IMPLEMENTATION_ROOT;
 const {createRemoteCombatPlayback}=await import(root?pathToFileURL(resolve(root,'apps/web/remote-combat-playback.mjs')):
   new URL('../../apps/web/remote-combat-playback.mjs',import.meta.url));
 const base=JSON.parse(readFileSync(new URL('../../packages/combat-core/rf-profile.json',import.meta.url))),dt=1/60;
-function fixture(){
+function fixture(options={maxAdditionalAgeMs:250}){
   const profile=structuredClone(base);
   profile.states.TEST_ATTACK={animationName:'Wait',raw:{ANIM_NAME:'Wait',ANIM_SPEED:1,PLAY_TYPE:2,APPLY_ANIM_MOVE:0,
     ATTACK_TIME0:{1:.12,2:.22},DAMAGE_DATA:structuredClone(base.damageEffects.RAVEN_NASOD_BALL.raw.DAMAGE_DATA)}};
@@ -24,7 +24,7 @@ function fixture(){
       {id:'remote',team:0,position:[0,0,0],lineId:0,loadout:Array(8).fill(null)},
       {id:'local',team:1,position:[4000,0,0],lineId:0,loadout:Array(8).fill(null)}]});
   for(const a of sim.state.actors){a.inputLock=0;sim.enter(a,'RSI_WAIT','disclosed-fixture');}sim.drainEvents();
-  let now=0,epoch=1;const playback=createRemoteCombatPlayback({clock:()=>now});playback.bind(sim,'local',()=>epoch);
+  let now=0,epoch=1;const playback=createRemoteCombatPlayback({clock:()=>now,...options});playback.bind(sim,'local',()=>epoch);
   const report=frame=>encodeOwnedState(sim,'remote',{epoch,frameSeq:frame});
   const action=(frame,{start=true,held=[],effects=[]}={})=>{const a=encodeCriticalAction(report(frame),{id:frame});
     Object.assign(a.actor,{state:'TEST_ATTACK',stateSerial:100+frame,animationName:'Wait',animationPlaybackSpeed:1,animationSpeedRamp:null});
@@ -39,6 +39,19 @@ function fixture(){
 for(const elapsed of [0,.001])test(`strict age threshold: source16/action1 plus ${elapsed}ms receipt silence`,()=>{
   const f=fixture();f.witness(16);f.setNow(elapsed);f.receive(f.action(1));f.before();
   assert.equal(f.playback.diagnostics.starts,elapsed===0?1:0);assert.equal(f.playback.diagnostics.expired,elapsed===0?0:1);
+});
+
+for(const age of [300,400,450,700])test(`default receive age budget at ${age}ms preserves its strict bound`,()=>{
+  const f=fixture({});f.witness(1+age*60/1000);f.receive(f.action(1));f.before();
+  assert.equal(f.playback.diagnostics.maxAdditionalAgeMs,400);
+  assert.equal(f.playback.diagnostics.starts,age<=400?1:0);
+  assert.equal(f.playback.diagnostics.expired,age>400?1:0);
+});
+
+test('default budget does not revive a witnessed Start after a newer source anchor',()=>{
+  const f=fixture({});f.witness(16);f.setNow(401);f.witness(22);
+  f.receive(f.action(15));f.before();assert.equal(f.playback.diagnostics.starts,0);
+  assert.equal(f.playback.diagnostics.expiredWitnessedStarts,1);
 });
 for(const evidence of ['source','motion','full-state','action-envelope'])test(`${evidence} receipt age prevents the known 700ms replayed attack window`,t=>{
   const f=fixture();f.setNow(271.8154667);

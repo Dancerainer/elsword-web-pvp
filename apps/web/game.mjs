@@ -6,6 +6,7 @@ import {assetUrl,initializeAssetUrls,versionStyleSheetAssets} from './asset-urls
 import {installActiveMeshCandidates} from './active-mesh-candidates.mjs';
 import {createRenderQuality,RENDER_QUALITY_MODES} from './render-quality.mjs';
 import {createResourceTimingSummary} from './resource-timing-summary.mjs';
+import {createNetworkRouteView} from './network-route-view.mjs';
 import { Engine, Scene, Color3, Color4, Vector3, Matrix, FreeCamera, Camera, TransformNode, SceneLoader, Tools } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
 import { createSimulation } from '../../packages/combat-core/index.mjs';
@@ -294,6 +295,7 @@ const perf = {steps:0,frames:0,stepMs:[],frameMs:[],poseMs:[],inputMs:[],fxActiv
 function measure(list,value){list.push(value);if(list.length>300)list.shift();}
 function percentile(list,p=.95){if(!list.length)return 0;const sorted=[...list].sort((a,b)=>a-b);return sorted[Math.floor((sorted.length-1)*p)];}
 const perfOutput=document.createElement('output');perfOutput.id='performance-readout';perfOutput.className='performance-readout';$('.viewport').append(perfOutput);
+const networkRouteView=createNetworkRouteView({host:$('.viewport')});
 const renderQuality=createRenderQuality({storage:audioStorage,onChange:resize});
 const qualityLabel=document.createElement('label');qualityLabel.className='render-quality';qualityLabel.textContent='Graphics ';
 const qualitySelect=document.createElement('select');qualitySelect.id='render-quality';qualitySelect.setAttribute('aria-label','Graphics');
@@ -740,6 +742,7 @@ function updateModeControls(){
   if($('#lobby')){$('#lobby').disabled=mode==='online'||(configurationLocked&&mode!=='practice2v2');$('#lobby').hidden=mode==='online';}
   const motionButton=document.querySelector('#motion-inspect,.motion-inspect-toggle');if(motionButton)motionButton.hidden=!(practice&&gm);
   perfOutput.hidden=!(practice&&gm);$('.status').hidden=!(practice&&gm);
+  if(mode!=='online'||battleRetired)networkRouteView.update({visible:false});
   motionInspector?.element?.toggleAttribute('hidden',!practice||!gm);
   const matchMode=onlineMatch?.mode??authoritativePvp?.mode??'2v2';
   $('.version-note').textContent=mode==='online'?matchMode+' · Configuration locked':mode==='practice2v2'?'1 player + 3 practice opponents':mode==='practice'?'Practice':'Skills and controls';
@@ -1241,7 +1244,7 @@ async function initializeOnline(session){
       await online.api('/api/key-preferences','PUT',config);inputBuffer.clear();keyTranslator.setBindings(config);keyBindings=config;rebuildSlots();updateModeControls();}
   });
   pvpHud=createPvpHud({host:$('.viewport'),localId:session.username,onReturn:dismissResultAndReturn,assets:ui,pvpAssets,hudAssets:uiManifest});
-  online=createOnlineClient({iceServers:session.rtcIceServers??[],peerMode:session.peerMode??'hybrid',eventTransport:session.onlineEventTransport??'sse',pageInitToken:session.pageInitToken??null,onError:handleOnlineError,onEvent(type,value){
+  online=createOnlineClient({iceServers:session.rtcIceServers??[],iceRefreshAfterMs:session.rtcIceRefreshAfterMs??null,peerMode:session.peerMode??'hybrid',eventTransport:session.onlineEventTransport??'sse',pageInitToken:session.pageInitToken??null,onError:handleOnlineError,onEvent(type,value){
     if(returnFlight||battleRetired)return;
     if(type==='reconnect-ended'){
       resultReceipts.skipEndedReconnect({matchId:value.matchId,playerId:session.username});
@@ -1575,6 +1578,7 @@ try {
       local:local?{id:local.id,x:local.x,y:local.y,z:local.z,lineId:local.lineId,lastTouchLineId:local.lastTouchLineId,state:local.state,hp:local.hp,mp:local.mp,awakening:local.awakening.gauge}:null,
       network:mode==='online'?{ownership:ownershipMode,serverAgeMs:Math.round(now-lastServerAt),peers:online.connectivity(),transport:online.performance(),history:ownershipSync.actionDiagnostics,body:ownershipSync.bodyDiagnostics,presentation:remoteActorClock.diagnostics()}:null};
       perfOutput.dataset.metrics=JSON.stringify(report);
+      networkRouteView.update({visible:mode==='online'&&!battleRetired,peers:report.network?.peers??[],transport:report.network?.transport??{}});
       const peerRows=report.network?.peers??[],confirmedPeers=peerRows.filter(peer=>peer.direct&&peer.relaySuppressionEligible).length;
       perfOutput.textContent=`Simulation ${report.fixedStepP95Ms.toFixed(1)}ms · Pose ${report.poseP95Ms.toFixed(1)}ms · FX ${report.effects}`
         +(report.network?` · Direct peers ${confirmedPeers}/${peerRows.length}`:'');

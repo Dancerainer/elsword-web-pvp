@@ -93,7 +93,7 @@ test('short socket loss resubmits unacknowledged hits and action receipts throug
 test('old asynchronous decoding cannot deliver into a replacement connection',async t=>{
   const gate=deferred(),f=isolatedSocket(t,{decode:async bytes=>{const value=JSON.parse(new TextDecoder().decode(bytes));return value.slow?gate.promise:value;}});
   f.sockets[0].message({type:'transport',data:{connected:true}});await settle();
-  f.sockets[0].message({slow:true});f.relay.fail();f.timers.run(1000);
+  f.sockets[0].message({slow:true});f.relay.fail();f.timers.run(250);
   f.sockets[1].message({type:'transport',data:{connected:true}});
   gate.resolve({type:'event',event:'state',data:{matchId:'retired'}});await settle();
   assert.equal(f.relay.active,true);assert.deepEqual(f.events,[]);assert.equal(f.relay.performance().decodePending,0);
@@ -101,7 +101,7 @@ test('old asynchronous decoding cannot deliver into a replacement connection',as
 test('old asynchronous compression cannot block or send through a replacement connection',async t=>{
   const gate=deferred();let first=true;const f=isolatedSocket(t,{compress:async text=>{if(first){first=false;return gate.promise;}return new TextEncoder().encode(text);}});
   f.sockets[0].message({type:'transport',data:{connected:true}});await settle();f.relay.send({sequence:1});
-  f.relay.fail();f.timers.run(1000);f.sockets[1].message({type:'transport',data:{connected:true}});await settle();
+  f.relay.fail();f.timers.run(250);f.sockets[1].message({type:'transport',data:{connected:true}});await settle();
   f.relay.send({sequence:2});await settle();assert.deepEqual(f.sockets[1].sent,[{sequence:2}]);
   gate.resolve(new TextEncoder().encode(JSON.stringify({sequence:1})));await settle();
   assert.deepEqual(f.sockets[0].sent,[]);assert.deepEqual(f.sockets[1].sent,[{sequence:2}]);assert.equal(f.relay.performance().pending,false);

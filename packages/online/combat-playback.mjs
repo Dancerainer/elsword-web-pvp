@@ -6,6 +6,8 @@ import {encodeOwnedState,encodeCriticalAction,encodeEffectState,validateCombatPl
 import {captureForceFingerResourceNumbers} from './force-finger-resource-numbers-v49.mjs';
 
 export const COMBAT_PLAYBACK_VERSION=1;
+// Web receive-age budget, not a source animation clock or added render delay.
+export const COMBAT_PLAYBACK_MAX_ADDITIONAL_AGE_MS=400;
 const clone=value=>structuredClone(value);
 const pick=(value,keys)=>Object.fromEntries(keys.filter(key=>value?.[key]!==undefined).map(key=>[key,value[key]]));
 const signature=value=>JSON.stringify(value);

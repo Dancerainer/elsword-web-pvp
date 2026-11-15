@@ -154,7 +154,7 @@ test('WS loss switches the same durable history to HTTP and exact HTTP action re
     assert.deepEqual(second.body.owner.actions.map(a=>a.id),Array.from({length:8},(_,i)=>(i+17)*4));assert.equal(second.body.owner.actionFrontierComplete,undefined);
     second.resolve(response({accepted:true,consumedActionIds:second.body.owner.actions.map(a=>a.id),consumedHitIds:[]}));await settle();
     assert.equal(f.client.performance().pendingActions,0);
-    f.time.run(1000);await settle();assert.equal(f.sockets.length,2);assert.equal(f.client.performance().relay.active,true);
+    f.time.run(250);await settle();assert.equal(f.sockets.length,2);assert.equal(f.client.performance().relay.active,true);
   },{Peer:false,httpHold:true});
 });
 

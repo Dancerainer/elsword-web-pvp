@@ -7,6 +7,7 @@ import {nativeBodyOverlap,nativeBodyPassBlocked} from '../../packages/combat-cor
 import {receiveForceFingerResourceNumbers} from '../../packages/online/force-finger-resource-numbers-v49.mjs';
 import {restoredOwnedBuffDisplay,isCurrentOwnedBuffDisplay} from '../../packages/online/owned-buff-display.mjs';
 import {sourceSoundEventMetadata} from '../../packages/combat-core/source-sound-event-v45.mjs';
+import {COMBAT_PLAYBACK_MAX_ADDITIONAL_AGE_MS} from '../../packages/online/combat-playback.mjs';
 
 /** Receiver-local playback, never a zero-dt historical collision executor.
  * Source order supplies relative scheduling, not permission to fast-forward
@@ -57,7 +58,7 @@ function marker(action){
 }
 
 export function createRemoteCombatPlayback({clock=()=>performance.now(),maxQueued=96,maxEventsPerStep=8,maxQueueMs=1000,
-  maxSourceLagFrames=60,maxTombstones=1024,positionBlend=.35,maxJitterFrames=3,maxAdditionalAgeMs=250,motionBlend=.65,
+  maxSourceLagFrames=60,maxTombstones=1024,positionBlend=.35,maxJitterFrames=3,maxAdditionalAgeMs=COMBAT_PLAYBACK_MAX_ADDITIONAL_AGE_MS,motionBlend=.65,
   maxMotionExtrapolationFrames=6,maxMotionSilenceFrames=15,experimentalEvolvedMotionContinuation=false}={}){
   if(!integer(maxQueued)||maxQueued<1||!integer(maxEventsPerStep)||maxEventsPerStep<1||!Number.isFinite(maxQueueMs)||maxQueueMs<=0
     ||!integer(maxSourceLagFrames)||!integer(maxTombstones)||maxTombstones<1||!integer(maxJitterFrames)||!(positionBlend>0&&positionBlend<=1)
@@ -152,7 +153,7 @@ export function createRemoteCombatPlayback({clock=()=>performance.now(),maxQueue
     const expired=sourceFrame=>(frame-sourceFrame)*1000/60+elapsed>maxAdditionalAgeMs;
     let through=Math.min(frame,Math.max(-1,Math.ceil(frame-(maxAdditionalAgeMs-elapsed)*60/1000)-1));
     // Check the original strict comparison around floating-point boundaries;
-    // do not turn exactly 250ms into expiration with an arbitrary epsilon.
+    // do not expire the exact configured threshold with an arbitrary epsilon.
     while(through>=0&&!expired(through))through--;
     while(through<frame&&expired(through+1))through++;
     owner.expiredStartThroughFrame=Math.max(owner.expiredStartThroughFrame,through);
@@ -1087,7 +1088,7 @@ export function createRemoteCombatPlayback({clock=()=>performance.now(),maxQueue
     for(const key of Object.keys(metrics))metrics[key]=0;
   }
   return {bind,receiveActions,receiveTerminals,consumeTerminals,observeSource,observeState,observeMotion,beforeStep,afterStep,remoteInputs,reset,clear,
-    get diagnostics(){return {...metrics,pending:[...owners.values()].reduce((sum,owner)=>sum+owner.queue.length,0),localFrame,
+    get diagnostics(){return {...metrics,maxAdditionalAgeMs,pending:[...owners.values()].reduce((sum,owner)=>sum+owner.queue.length,0),localFrame,
       owners:Object.fromEntries([...owners].map(([id,owner])=>[id,{epoch:owner.epoch,queued:owner.queue.length,controller:owner.controller,
         effects:owner.effects.size,parentLinks:owner.links.size,tombstones:owner.tombstones.size,retiredThrough:owner.retiredThrough,latestSourceFrame:owner.latestFrame,playedSourceFrame:owner.playedFrame,
         sourceWitnessAt:owner.sourceWitnessAt,expiredStartThroughFrame:owner.expiredStartThroughFrame,

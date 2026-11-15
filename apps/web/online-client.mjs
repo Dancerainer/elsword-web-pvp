@@ -13,13 +13,22 @@ import {createOwnerBuffSender,createOwnerBuffReceiver,decodeOwnerBuffProtection,
 import {encodeOwnedMotion,validateOwnedMotion} from '../../packages/online/owned-motion.mjs';
 import {RTC_SIGNAL_VERSION,readRtcSignalIdentity,compareRtcSignalIdentity,rtcSdpUfrag,rtcCandidateUfrag} from '../../packages/online/rtc-signal.mjs';
 import {createBinaryCompressionCache} from '../../packages/online/binary-compression-cache.mjs';
+import {createIceServerRefresh} from './rtc-ice-refresh.mjs';
+import {OWNER_CHECKPOINT_INTERVAL_MS} from '../../packages/online/owner-upload-schedule.mjs';
 // Shared by client replacements in one page. A reload gets a new authenticated
 // coordinator sourceEpoch; this local number is never treated as a page epoch.
 let nextSignalGeneration=0;
 export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(...args),EventSource:Source=globalThis.EventSource,
   RTCPeerConnection:Peer=globalThis.RTCPeerConnection,onEvent=()=>{},onError=()=>{},iceServers=[],eventTransport='sse',
   WebSocket:Socket=typeof window==='undefined'?null:globalThis.WebSocket,socketOptions={},rtcOptions={},
-  timers=globalThis,pageInitToken=null,peerMode='hybrid',maximumOwnerCredits=8,clock=()=>globalThis.performance?.now?.()??Date.now()}={}){
+  timers=globalThis,pageInitToken=null,peerMode='hybrid',maximumOwnerCredits=8,iceRefreshAfterMs=null,
+  uploadCheckpointIntervalMs=OWNER_CHECKPOINT_INTERVAL_MS,clock=()=>globalThis.performance?.now?.()??Date.now()}={}){
+  if(!Number.isFinite(uploadCheckpointIntervalMs)||uploadCheckpointIntervalMs<0||uploadCheckpointIntervalMs>1000)throw Error('invalid-owner-checkpoint-interval');
+  const iceRefresh=createIceServerRefresh({iceServers,refreshAfterMs:iceRefreshAfterMs,refreshInitially:true,clock,load:async()=>{
+    const controller=new AbortController(),deadline=timers.setTimeout(()=>controller.abort(),2000);
+    try{return await api('/api/online/ice','GET',undefined,{signal:controller.signal});}
+    finally{timers.clearTimeout(deadline);}
+  }});
   if(!['sse','poll'].includes(eventTransport))throw new TypeError('Unsupported online event transport');
   if(!['hybrid','relay'].includes(peerMode))throw new TypeError('Unsupported peer mode');
   if(!Number.isSafeInteger(maximumOwnerCredits)||maximumOwnerCredits<1||maximumOwnerCredits>8)throw new TypeError('Invalid owner upload credit');
@@ -732,11 +741,15 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
   async function ensurePeer(id,ctx=context()){
     if(!current(ctx)||!Peer||peerMode==='relay'||legacySignalPeers.has(id)||disconnectedPlayers.has(id)||!match.players.some(player=>player.id===id&&player.connected!==false)||id===ctx.localPlayerId)return null;
     if(peers.has(id))return peers.get(id);
+    const freshIce=iceRefreshAfterMs===null?iceServers:await iceRefresh.get();
+    // Signals can share a refresh. Recheck the room and installation after it.
+    if(!current(ctx)||disconnectedPlayers.has(id)||legacySignalPeers.has(id)||!match.players.some(player=>player.id===id&&player.connected!==false))return null;
+    if(peers.has(id))return peers.get(id);
     // getRandomValues is also exposed on the supported plain-HTTP entry;
     // randomUUID itself is restricted to secure contexts in some browsers.
     const offerId=ctx.localPlayerId<id?(globalThis.crypto?.randomUUID?.()
       ??Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),value=>value.toString(16).padStart(2,'0')).join('')):null;
-    const connection=new Peer({iceServers}),peer={id,context:ctx,connection,channel:null,controlChannel:null,sequence:-1,createdAt:clock(),disconnectedAt:null,recoveryStableAt:null,
+    const connection=new Peer({iceServers:freshIce}),peer={id,context:ctx,connection,channel:null,controlChannel:null,sequence:-1,createdAt:clock(),disconnectedAt:null,recoveryStableAt:null,
       signalGeneration:++nextSignalGeneration,offerId,
       remoteSignal:null,offerJob:null,answerJob:null,cachedAnswer:null,candidateJob:null,
       transport:{sentMessages:0,sentBytes:0,compressedMessages:0,binaryMessages:0,binaryRawMessages:0,capabilityMessages:0,receivedMessages:0,receivedBytes:0,skippedBackpressure:0,skippedOversize:0,sendFailures:0,
@@ -941,7 +954,7 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
     const candidate=ownerWire();if(latestOwner&&!candidate)return;
     const key=candidate?checkpointKey(candidate):null;
     if(candidate&&!candidate.hits.length&&!candidate.actions.length&&key===lastOwnerCheckpointKey
-      &&healthyDirectUpload(candidate)&&clock()-lastOwnerUploadAt<100){directCheckpointsDeferred++;return;}
+      &&healthyDirectUpload(candidate)&&clock()-lastOwnerUploadAt<uploadCheckpointIntervalMs){directCheckpointsDeferred++;return;}
     // No await or receipt mutation separates this measured snapshot from its
     // upload. Reuse it only within this flush, never across a later ACK/epoch.
     if(useRelay){
@@ -1221,6 +1234,7 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
         if(data.accepted!==true){relay?.fail();return;}
         if(row.compactOwner&&data.ownerReceipt?.epoch===row.ownerReport.epoch&&data.ownerReceipt?.frameSeq===row.ownerReport.frameSeq)uploadDeltas.acknowledge(data.ownerReceipt);
         acknowledgeOwner(row.ownerReport,data);void flush();
+        return data.ignored===undefined&&(!row.ownerReport||latestOwner?.epoch===row.ownerReport.epoch);
       }});relay.open();
   }
   return {
@@ -1438,7 +1452,7 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
           binary:binaryControlCompression.performance()},
         peerActionLedgers:Object.fromEntries([...peerActionLedgers].map(([id,row])=>[id,{epoch:row.epoch,pending:row.actions.size,bytes:row.bytes,disabled:row.disabled,reason:row.reason??null}])),
         signaling:{version:RTC_SIGNAL_VERSION,...signalMetrics,legacyRelayPeers:[...legacySignalPeers],pendingCandidates:[...signalCandidates.values()].reduce((sum,row)=>sum+row.rows.length,0)},
-        peerMode,maximumOwnerCredits,disconnectedPlayers:[...disconnectedPlayers],directCheckpointsDeferred,peerRestarts:Object.fromEntries(peerRetries),peerRetryFailures:Object.fromEntries(peerRetryFailures),peerReceipts:receipts,peerControls:Object.fromEntries([...peers].map(([id,p])=>[id,{...p.control.performance(),frontierComplete:p.controlFrontierComplete,stagedCanonicalIds:p.controlStagedIds.size,wire:{...p.controlWire,
+        peerMode,maximumOwnerCredits,uploadCheckpointIntervalMs,iceRefresh:iceRefresh.performance(),disconnectedPlayers:[...disconnectedPlayers],directCheckpointsDeferred,peerRestarts:Object.fromEntries(peerRetries),peerRetryFailures:Object.fromEntries(peerRetryFailures),peerReceipts:receipts,peerControls:Object.fromEntries([...peers].map(([id,p])=>[id,{...p.control.performance(),frontierComplete:p.controlFrontierComplete,stagedCanonicalIds:p.controlStagedIds.size,wire:{...p.controlWire,
           outboundPending:Math.max(0,p.controlOutbound.length-(p.controlEncodeJob?1:0)),outboundRetained:p.controlOutbound.length,inboundPending:p.controlInbound.length,
           sendBlocked:p.controlSendBlocked,bufferedBytes:p.controlChannel?.bufferedAmount??0,
           nativeCompressionPending:!!p.controlNativePending,criticalRawMaximum,criticalCompressionBudgetMs,criticalRawBurstBytes,criticalRawBytesPerSecond,

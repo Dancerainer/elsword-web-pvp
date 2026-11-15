@@ -5,7 +5,7 @@ import {createOnlineSocket} from '../../apps/web/online-socket.mjs';
 const settle=async()=>{for(let i=0;i<16;i++)await Promise.resolve();};
 const bytes=value=>new TextEncoder().encode(JSON.stringify(value));
 const deferred=()=>{let resolve;const promise=new Promise(yes=>{resolve=yes;});return {promise,resolve};};
-function fixture(t,{compress,decode}={}){
+function fixture(t,{compress,decode,...socketOptions}={}){
  let now=0,serial=0;const tasks=new Map(),sockets=[],events=[],inactive=[];
  const timers={setTimeout(callback,ms){const id=++serial;tasks.set(id,{callback,at:now+ms});return id;},clearTimeout(id){tasks.delete(id);}};
  class Socket{
@@ -17,7 +17,7 @@ function fixture(t,{compress,decode}={}){
  }
  const relay=createOnlineSocket({WebSocket:Socket,url:'ws://fixture',timers,clock:()=>now,
   compress:compress??(async text=>new TextEncoder().encode(text)),decode:decode??(async data=>JSON.parse(new TextDecoder().decode(data))),
-  onInactive:()=>inactive.push(now),onEvent:(type,data)=>events.push({type,data})});
+  onInactive:()=>inactive.push(now),onEvent:(type,data)=>events.push({type,data}),...socketOptions});
  t.after(()=>relay.close());relay.open();
  async function advance(ms){const end=now+ms;while(true){const due=[...tasks].filter(([,row])=>row.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];
   if(!due)break;now=due[1].at;tasks.delete(due[0]);due[1].callback();await settle();}now=end;await settle();}
@@ -76,4 +76,47 @@ test('continuously replaced unsent movement cannot keep a stalled browser output
  for(let sequence=1;sequence<=20;sequence++){await f.advance(50);f.relay.send({sequence});}
  assert.equal(f.relay.active,false);assert.deepEqual(f.inactive,[1000]);assert.equal(f.relay.performance().lastFailure,'buffered-output-timeout');
  assert.deepEqual(f.sockets[0].sent,[]);
+});
+
+test('reconnect preserves 250/500/1000ms backoff across flapping handshakes until a validated stable ACK',async t=>{
+ const f=fixture(t,{onAcknowledgement:data=>data.valid===true});await f.activate();f.relay.fail();
+ await f.advance(249);assert.equal(f.sockets.length,1);await f.advance(1);assert.equal(f.sockets.length,2);
+ f.sockets[1].onerror();await f.advance(499);assert.equal(f.sockets.length,2);await f.advance(1);assert.equal(f.sockets.length,3);
+ f.sockets[2].onerror();await f.advance(999);assert.equal(f.sockets.length,3);await f.advance(1);assert.equal(f.sockets.length,4);
+ await f.activate();await f.advance(10000);
+ f.sockets.at(-1).message({type:'ack',data:{accepted:true,valid:false}});await settle();assert.equal(f.relay.performance().stableResets,0);
+ f.sockets.at(-1).message({type:'ack',data:{accepted:true,valid:true,ignored:'stale-life'}});await settle();assert.equal(f.relay.performance().stableResets,0);
+ f.sockets.at(-1).message({type:'ack',data:{accepted:true,valid:true}});await settle();assert.equal(f.relay.performance().stableResets,1);
+ f.relay.fail();await f.advance(249);assert.equal(f.sockets.length,4);
+ await f.advance(1);assert.equal(f.sockets.length,5);
+});
+
+test('a welcome followed by an immediate failure retains accumulated retry credit',async t=>{
+ const f=fixture(t);await f.activate();f.relay.fail();await f.advance(250);await f.activate();f.relay.fail();
+ await f.advance(499);assert.equal(f.sockets.length,2);await f.advance(1);assert.equal(f.sockets.length,3);
+});
+
+test('retry configuration caps repeated failures and close cancels a pending reconnect',async t=>{
+ const f=fixture(t,{initialRetryDelayMs:100,maximumRetryDelayMs:200});await f.activate();f.relay.fail();
+ await f.advance(100);assert.equal(f.sockets.length,2);f.sockets.at(-1).onerror();
+ await f.advance(200);assert.equal(f.sockets.length,3);f.sockets.at(-1).onerror();
+ await f.advance(199);assert.equal(f.sockets.length,3);await f.advance(1);assert.equal(f.sockets.length,4);
+ f.sockets.at(-1).onerror();f.relay.close();await f.advance(30000);assert.equal(f.sockets.length,4);
+});
+
+test('constructor failures also back off instead of retrying every 250ms indefinitely',async t=>{
+ let attempts=0;class BrokenSocket{constructor(){attempts++;throw Error('fixture');}}
+ const f=fixture(t,{WebSocket:BrokenSocket});assert.equal(attempts,1);
+ await f.advance(250);assert.equal(attempts,2);await f.advance(499);assert.equal(attempts,2);
+ await f.advance(1);assert.equal(attempts,3);await f.advance(1000);assert.equal(attempts,4);
+ assert.equal(f.relay.performance().lastFailure,'socket-construction-failed');
+});
+
+test('a blocked output yields 25ms and immediately queued normal work has no packing sleep',async t=>{
+ const f=fixture(t);await f.activate();f.sockets[0].bufferedAmount=32769;f.relay.send({sequence:1});
+ assert.ok([...f.tasks.values()].some(row=>row.at===25));assert.ok([...f.tasks.values()].every(row=>row.at>0));
+ await f.advance(24);assert.equal(f.sockets[0].sent.length,0);f.sockets[0].bufferedAmount=0;
+ await f.advance(1);assert.deepEqual(f.sockets[0].sent,[{sequence:1}]);
+ f.relay.send({sequence:2},{onSent:()=>f.relay.send({sequence:3})});await settle();
+ assert.deepEqual(f.sockets[0].sent.map(row=>row.sequence),[1,2,3]);
 });

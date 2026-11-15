@@ -20,6 +20,7 @@ import {createCredentialsStore, PasswordChangeError, AccountCreationError, valid
 import {createOnlineAccountStore} from '../../packages/online/account-store.mjs';
 import {createOnlineService, OnlineError} from '../../packages/online/service.mjs';
 import {normalizeIceServers} from '../../packages/online/rtc-config.mjs';
+import {createTurnIceConfig,turnOptionsFromEnvironment} from './turn-credentials.mjs';
 import {isOnlineMode} from '../../packages/online/modes.mjs';
 import {DEFAULT_ROOM_CAPACITY,normalizeRoomCapacity} from '../../packages/online/room-capacity.mjs';
 import {createSseStream, acceptsSseGzip} from './sse-stream.mjs';
@@ -76,9 +77,12 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
   onlineEventTransport = 'sse', pollWaitMs = 10_000, trustLoopbackProxy = false, resourceValidation = 'metadata',
   pollTimers = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout},
   roomWorkers = true, roomCapacity = DEFAULT_ROOM_CAPACITY, resourceDeliveryEnabled = true, clientUpdateRoot=null,
-  updateBandwidthOptions = {},
+  updateBandwidthOptions = {}, rtcTurn = null, relayPacerIntervalMs = 50,
   ownedRelayClock = Date.now, ownedRelayTimers = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout} } = {}) {
   const iceServers = normalizeIceServers(rtcIceServers);
+  const iceConfig=createTurnIceConfig({iceServers,turn:rtcTurn,now});
+  const sessionIce=user=>iceConfig.issue(user.rtcTurnTag??=randomBytes(16).toString('hex'));
+  if(!Number.isFinite(relayPacerIntervalMs)||relayPacerIntervalMs<16||relayPacerIntervalMs>100)throw Error('invalid-owned-relay-pacer-interval');
   if(!['hybrid','relay'].includes(peerMode))throw Error('invalid-peer-mode');
   // Old launchers may still pass the retired aggregate limits. They must not
   // silently reinstate a hidden total-room/player cap behind the GM controls.
@@ -238,7 +242,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
     user.ownedDownstreamCapability={pageGeneration,capability:{...capability}};
     const relay={sessionId,pageGeneration,epochs:new Map(),deltas:createOwnedRelayDelta(),token:randomBytes(16).toString('hex'),
       sourceClocks:new Map(),sourceLives:new Map(),sourceControllers:new Map(),roomLives:new Map(),peerReceipts:new Map(),bindingGeneration:0,...capability};
-    relay.pacer=createOwnedRelayPacer({clock:ownedRelayClock,timers:ownedRelayTimers,
+    relay.pacer=createOwnedRelayPacer({clock:ownedRelayClock,timers:ownedRelayTimers,intervalMs:relayPacerIntervalMs,
       canSend:(value,context)=>{
         const current=streams.get(user.username),source=relay.sourceClocks.get(value.playerId);
         if(downstreamRelays.get(user.username)!==relay||sessions.get(sessionId)!==user||user.pageGeneration!==pageGeneration
@@ -715,7 +719,14 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
         return json(res, user ? 200 : 401, user ? { username: user.username, role: user.role, nickname: profile.nickname,
           ...online.professionStatus(user.username), buildVersion, resourceDelivery:resourceDelivery.status(),
           traceExport: publicOrigin ? 'download' : 'server', heartbeatSeconds, heartbeatTimeoutSeconds,
-          rtcIceServers: iceServers, peerMode, onlineEventTransport, pageInitToken:user.pageInitToken??null, online: online.status(user.username) } : { error: 'login-required' });
+          ...sessionIce(user), peerMode, onlineEventTransport, pageInitToken:user.pageInitToken??null, online: online.status(user.username) } : { error: 'login-required' });
+      }
+      if(pathname==='/api/online/ice'&&req.method==='GET'){
+        if(!user)return json(res,401,{error:'login-required'});
+        user.rtcIceRequests=(user.rtcIceRequests??[]).filter(at=>now()-at<60000);
+        if(user.rtcIceRequests.length>=10)return json(res,429,{error:'ice-rate-limit'});
+        user.rtcIceRequests.push(now());
+        return json(res,200,sessionIce(user));
       }
       if (pathname === '/api/heartbeat' && req.method === 'POST') {
         if (!user) return json(res, 401, {error: 'login-required'});
@@ -1274,6 +1285,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     updateBandwidthOptions:process.env.RF_EGRESS_BYTES_PER_SECOND?{bytesPerSecond:Number(process.env.RF_EGRESS_BYTES_PER_SECOND)}:{},
     publicOrigin: process.env.RF_PUBLIC_ORIGIN || null,
     rtcIceServers: process.env.RF_RTC_ICE_SERVERS ? JSON.parse(process.env.RF_RTC_ICE_SERVERS) : [],
+    rtcTurn: turnOptionsFromEnvironment(),
+    relayPacerIntervalMs: Number(process.env.RF_RELAY_PACER_INTERVAL_MS??50),
     peerMode: process.env.RF_NETWORK_PEER_MODE || 'hybrid',
     onlineEventTransport: process.env.RF_ONLINE_EVENT_TRANSPORT || 'sse',
     trustLoopbackProxy: process.env.RF_TRUST_LOOPBACK_PROXY === '1',

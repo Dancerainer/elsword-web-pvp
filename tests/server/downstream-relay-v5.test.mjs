@@ -16,6 +16,7 @@ import {createOnlineClient} from '../../apps/web/online-client.mjs';
 import {createNodeOnlineSocketClass} from '../../tools/node-online-socket.mjs';
 import {createOwnedRelayDelta} from '../../packages/online/owned-relay-delta.mjs';
 import {gunzipSync} from 'node:zlib';
+import {isNetworkBinary,decodeNetworkBinary} from '../../packages/online/network-binary.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const profile=JSON.parse(await readFile(new URL('../../packages/combat-core/rf-profile.json',import.meta.url)));
@@ -66,6 +67,7 @@ async function fixture(t,{sockets=false,legacy=false}={}){
    addEventListener(type,callback){this.listeners.set(type,callback);}close(){this.controller.abort();}
    async read(url){const target=new URL(url,base);if(legacy)target.searchParams.delete('ownedDelta');
     const response=await request(target.pathname+target.search,{signal:this.controller.signal}),reader=response.body.getReader(),decoder=new TextDecoder();let text='';
+    this.listeners.get('open')?.({}); // Response headers establish the real SSE lease.
     while(true){const part=await reader.read();if(part.done)return;text+=decoder.decode(part.value,{stream:true});let cut;
      while((cut=text.indexOf('\n\n'))>=0){const block=text.slice(0,cut);text=text.slice(cut+2);
       const type=block.match(/^event: (.*)$/m)?.[1],data=block.match(/^data: (.*)$/m)?.[1],id=block.match(/^id: (.*)$/m)?.[1];
@@ -75,7 +77,8 @@ async function fixture(t,{sockets=false,legacy=false}={}){
   class Socket extends NodeSocket{
    constructor(url,...args){super(blockSockets?'/api/not-a-socket':url,...args);this.received=[];openedSockets.push(this);}
    get onmessage(){return this.handler;}set onmessage(handler){this.handler=handler?event=>{
-    this.received.push(JSON.parse(typeof event.data==='string'?event.data:gunzipSync(Buffer.from(event.data)).toString()));handler(event);}:null;}
+    const wire=typeof event.data==='string'?null:Buffer.from(event.data),decoded=wire?(isNetworkBinary(wire)?wire:gunzipSync(wire)):null;
+    this.received.push(wire?(isNetworkBinary(decoded)?decodeNetworkBinary(decoded):JSON.parse(decoded.toString())):JSON.parse(event.data));handler(event);}:null;}
   }
   const client=createOnlineClient({fetch:request,EventSource:Source,RTCPeerConnection:null,WebSocket:sockets?Socket:null,
    onEvent:(type,data)=>{events.push({type,data});if(type==='match')void client.setMatch(data,credential.username);},onError:error=>errors.push(error.message)});

@@ -27,7 +27,7 @@ test('relay urgency observes only validated controller boundaries, not movement,
   }
 });
 
-async function fixture(t,worker){
+async function fixture(t,worker,options={}){
   const accountRoot=await mkdtemp(path.join(tmpdir(),'rf-controller-relay-v7-'));
   const credentials=['controller-a','controller-b'].map(username=>({username,password:'synthetic-'+username,role:'player'}));
   const directFactory=await createBattleDriverFactory();
@@ -38,7 +38,7 @@ async function fixture(t,worker){
   const relayTimers={setTimeout(callback,delay){const timer={callback,due:relayNow+delay,unref(){}};scheduled.add(timer);return timer;},
     clearTimeout(timer){scheduled.delete(timer);}};
   const ctx=await createDevServer({root,accountRoot,credentials:credentials[0],additionalCredentials:[credentials[1]],driverFactory:factory,
-    now:()=>now,onlineEventTransport:'poll',pollWaitMs:0,ownedRelayClock:()=>relayNow,ownedRelayTimers:relayTimers});
+    now:()=>now,onlineEventTransport:'poll',pollWaitMs:0,ownedRelayClock:()=>relayNow,ownedRelayTimers:relayTimers,...options});
   await new Promise(resolve=>ctx.server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+ctx.server.address().port,peers=[];
   t.after(async()=>{ctx.closeStreams();ctx.online.close();factory.close?.();ctx.server.closeAllConnections();
@@ -75,6 +75,15 @@ async function fixture(t,worker){
     }};
 }
 function decode(events,codec){return events.filter(row=>row.type==='owned-state').map(row=>codec.decode(row.data)).filter(Boolean);}
+
+for(const interval of [33,50])test(`server wiring honors an explicit ${interval}ms relay interval`,async t=>{
+  const f=await fixture(t,false,{relayPacerIntervalMs:interval}),receiver=f.peers[1],codec=createOwnedRelayDelta();
+  await f.send(3);decode(await receiver.poll(),codec);
+  f.setTime(10);await f.send(4,{x:10});assert.equal(decode(await receiver.poll(),codec).length,0);
+  assert.equal([...f.scheduled][0].due,interval);
+  f.advance(interval);assert.equal(decode(await receiver.poll(),codec).at(-1).frameSeq,4);
+  assert.ok(f.ctx.transportDiagnostics().ownedRelayPacers.some(row=>row.intervalMs===interval));
+});
 
 for(const worker of [false,true])test(`${worker?'child-prepared':'in-process-split'} relay publishes a validated controller boundary without another50ms wait, after its canonical action`,async t=>{
   const f=await fixture(t,worker),receiver=f.peers[1],codec=createOwnedRelayDelta();
