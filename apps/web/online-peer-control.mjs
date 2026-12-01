@@ -5,6 +5,7 @@
 import {MAX_OWNER_BYTES} from '../../packages/online/owned-state.mjs';
 import {PEER_CONTROL_DELTA_VERSION,createPeerControlDelta,canEncodePeerControlDelta} from '../../packages/online/peer-control-delta.mjs';
 import {networkJsonByteLength,NETWORK_BINARY_VERSION} from '../../packages/online/network-binary.mjs';
+import {MOTION_TUPLE_VERSION} from '../../packages/online/owned-motion.mjs';
 export const PEER_CONTROL_VERSION=1;
 const maximumBytes=128*1024,fragmentBytes=12000,maximumPackets=32,nativeCredits=8;
 const encoder=new TextEncoder(),integer=value=>Number.isSafeInteger(value)&&value>=0;
@@ -46,11 +47,15 @@ function boundedJson(value){
   return true;
 }
 export function createPeerControl({matchId,clock=()=>performance.now(),send=()=>false,
-  apply=()=>false,onPose=()=>{},onFault=()=>{},onAcknowledged=()=>{},gzip=false,reliableTransport=false,controlDelta=true,networkBinary=false,sendValue=null}={}){
+  apply=()=>false,onPose=()=>{},onFault=()=>{},onAcknowledged=()=>{},gzip=false,reliableTransport=false,controlDelta=true,networkBinary=false,sendValue=null,motionTuple=false}={}){
   let negotiated=false,failed=false,degraded=false,sendingEpoch=null,next=0,receivedEpoch=null,received=0;
   let compressed=false,deltaNegotiated=null,binaryNegotiated=null,receiveBinaryNegotiated=false,admissionBlocked=false;
   const binaryEnabled=networkBinary===true&&reliableTransport===true&&typeof sendValue==='function';
   const deltaEnabled=controlDelta!==false&&reliableTransport===true;
+  const tupleEnabled=motionTuple===true&&reliableTransport===true;
+  const capabilities={gzip,...(deltaEnabled?{controlDelta:PEER_CONTROL_DELTA_VERSION}:{}),
+    ...(binaryEnabled?{networkBinaryVersion:NETWORK_BINARY_VERSION}:{}),...(tupleEnabled?{motionTupleVersion:MOTION_TUPLE_VERSION}:{})};
+  let tupleNegotiated=null;
   const sendDelta=createPeerControlDelta(),receiveDelta=createPeerControlDelta();
   let assembly=null,pendingAck=false,degradedBarrier=null,lastHello=-Infinity,lastAck=-Infinity,lastPoseAck=-Infinity,poseFrame=-1,stagedFrame=-1;
   const outgoing=new Map(),incoming=new Map(),known=new Set(),admitted=new Set(),heldPoses=new Map();
@@ -97,7 +102,7 @@ export function createPeerControl({matchId,clock=()=>performance.now(),send=()=>
     if(failed||negotiated||clock()-lastHello<500)return;
     // A closed/pressured adapter has not sent anything. In particular, an
     // early pump before onopen must not consume the first live retry interval.
-    if(wire({v:PEER_CONTROL_VERSION,matchId,type:'hello',gzip,...(deltaEnabled?{controlDelta:PEER_CONTROL_DELTA_VERSION}:{}),...(binaryEnabled?{networkBinaryVersion:NETWORK_BINARY_VERSION}:{})}))lastHello=clock();
+    if(wire({v:PEER_CONTROL_VERSION,matchId,type:'hello',...capabilities}))lastHello=clock();
   }
   function stage(report){
     if(failed||!report)return false;
@@ -178,18 +183,17 @@ export function createPeerControl({matchId,clock=()=>performance.now(),send=()=>
   function receive(value){
     try{
       if(failed||!value||value.v!==PEER_CONTROL_VERSION||value.matchId!==matchId)return;
-      if(value.type==='hello'){
+      if(value.type==='hello'||value.type==='hello-ack'){
         negotiated=true;compressed=gzip&&value.gzip===true;deltaNegotiated??=deltaEnabled&&value.controlDelta===PEER_CONTROL_DELTA_VERSION;
         binaryNegotiated??=binaryEnabled&&value.networkBinaryVersion===NETWORK_BINARY_VERSION;
+        tupleNegotiated??=tupleEnabled&&value.motionTupleVersion===MOTION_TUPLE_VERSION;
         // Input and control share a negotiated codec, not a failure lifetime.
         // Bytes already sent on the still-live input channel remain decodable
         // after control failure. Capture before pump can synchronously fail.
         receiveBinaryNegotiated ||= binaryNegotiated===true;
-        wire({v:PEER_CONTROL_VERSION,matchId,type:'hello-ack',gzip,...(deltaEnabled?{controlDelta:PEER_CONTROL_DELTA_VERSION}:{}),...(binaryEnabled?{networkBinaryVersion:NETWORK_BINARY_VERSION}:{})});pump();return;
+        if(value.type==='hello')wire({v:PEER_CONTROL_VERSION,matchId,type:'hello-ack',...capabilities});
+        pump();return;
       }
-      if(value.type==='hello-ack'){negotiated=true;compressed=gzip&&value.gzip===true;deltaNegotiated??=deltaEnabled&&value.controlDelta===PEER_CONTROL_DELTA_VERSION;
-        binaryNegotiated??=binaryEnabled&&value.networkBinaryVersion===NETWORK_BINARY_VERSION;
-        receiveBinaryNegotiated ||= binaryNegotiated===true;pump();return;}
       if(value.type==='ack'){
         if(value.epoch!==sendingEpoch||!integer(value.sequence)||value.sequence>next)return;
         const actionIds=[];
@@ -299,7 +303,10 @@ export function createPeerControl({matchId,clock=()=>performance.now(),send=()=>
     },
     watermark(epoch){return negotiated&&!failed&&sendingEpoch===epoch?next:0;},
     receipt(epoch){return negotiated&&!failed&&receivedEpoch===epoch?[...admitted].sort((a,b)=>a-b):[];},
+    // The independent input channel can still deliver after a control fault.
+    get motionTupleNegotiated(){return tupleNegotiated===true;},
     performance(){return {...metrics,negotiated,compressed,failed,degraded,reliableTransport:reliableTransport===true,
+      motionTupleVersion:tupleNegotiated===true?MOTION_TUPLE_VERSION:0,
       networkBinaryVersion:binaryNegotiated===true?NETWORK_BINARY_VERSION:0,
       receiveNetworkBinaryVersion:receiveBinaryNegotiated?NETWORK_BINARY_VERSION:0,
       controlDelta:deltaNegotiated===true?PEER_CONTROL_DELTA_VERSION:null,deltaBaselineCount:sendDelta.baselineCount+receiveDelta.baselineCount,

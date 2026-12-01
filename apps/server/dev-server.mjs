@@ -27,6 +27,7 @@ import {createSseStream, acceptsSseGzip} from './sse-stream.mjs';
 import {createOnlinePollChannel, PollChannelError} from './online-poll-channel.mjs';
 import {createWebSocketStream,websocketHandshake,ONLINE_SOCKET_PROTOCOL} from './websocket-stream.mjs';
 import {compactOwnedSocketRoom} from './owned-socket-room.mjs';
+import {COMPACT_OWNER_ACK_VERSION,encodeCompactOwnerAck} from '../../packages/online/compact-owner-ack.mjs';
 import {createOwnedRelayDelta} from '../../packages/online/owned-relay-delta.mjs';
 import {createOwnerUploadDelta,OWNER_UPLOAD_DELTA_VERSION} from '../../packages/online/owner-upload-delta.mjs';
 import {normalizePeerReceipts,pruneAcknowledgedPeerActions,hasPeerActionBaselines} from '../../packages/online/peer-receipts.mjs';
@@ -1185,6 +1186,8 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
       if(!lease||lease.sessionId!==cookie||lease.pageGeneration!==user.pageGeneration||socketRelays.has(user.username)){reject(409);return;}
       const pageGeneration=user.pageGeneration;user.lastSeen=now();
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: ${ONLINE_SOCKET_PROTOCOL}\r\n\r\n`);
+      const textAck=url.searchParams.get('textAck')==='1';
+      const compactOwnerAck=textAck&&url.searchParams.get('compactOwnerAck')===String(COMPACT_OWNER_ACK_VERSION);
       const relay={sessionId:cookie,pageGeneration,channel:null,lastInputAt:null,
         ownerUploadDelta:url.searchParams.get('ownerUploadDelta')===String(OWNER_UPLOAD_DELTA_VERSION),
         ownerUploadMatchId:null,ownerUploadCodec:createOwnerUploadDelta()};
@@ -1197,7 +1200,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
           splitDeltas:['2','3'].includes(url.searchParams.get('ownedDelta')),deltaVersion:url.searchParams.get('ownedDelta')==='3'?3:2};
         lease.ownedCapability=capability;installDownstream(user,cookie,capability);
       }
-      relay.channel=createWebSocketStream(socket,{head,textMessageBytes:url.searchParams.get('textAck')==='1'?1024:0,
+      relay.channel=createWebSocketStream(socket,{head,textMessageBytes:textAck?1024:0,
         networkBinaryVersion:url.searchParams.get('networkBinaryVersion')===String(NETWORK_BINARY_VERSION)?NETWORK_BINARY_VERSION:0,
         maximumConsumerInFlight:driverFactory?.orderedInputDispatch==='synchronous-owner-ipc-v1'&&driverFactory.ownership==='local-owner-v1'?8:1,
         onMessage:async body=>{
@@ -1236,7 +1239,8 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
           if(obsoleteBaseline)delete acknowledgement.ownerReceipt;
         }
         catch(error){acknowledgement={accepted:false,sequence:body.sequence,matchId:body.matchId,error:error instanceof OnlineError?error.code:'invalid-request'};}
-        relay.channel.sendJson({type:'ack',data:acknowledgement});
+        const compact=compactOwnerAck?encodeCompactOwnerAck(acknowledgement):null;
+        relay.channel.sendJson(compact??{type:'ack',data:acknowledgement});
       },onClose:metrics=>{
         transportStats.socketClosed++;recordClosed('socket',metrics);
         relay.ownerUploadCodec.reset();
@@ -1251,6 +1255,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
       transportStats.socketOpened++;
       socketRelays.set(user.username,relay);
       relay.channel.sendJson({type:'transport',data:{connected:true,kind:'websocket',
+        ...(compactOwnerAck?{compactOwnerAck:COMPACT_OWNER_ACK_VERSION}:{}),
         ...(url.searchParams.get('networkBinaryVersion')===String(NETWORK_BINARY_VERSION)?{networkBinaryVersion:NETWORK_BINARY_VERSION}:{}),
         ...(relay.ownerUploadDelta?{ownerUploadDelta:OWNER_UPLOAD_DELTA_VERSION}:{})}});
       if(needsDownstream)seedEvents(user.username).catch(()=>relay.channel.close());

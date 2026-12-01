@@ -1,5 +1,37 @@
 # Network protocol update
 
+## Compact movement and owner receipts
+
+Peers with a reliable RTC control channel advertise `motionTupleVersion: 1` in the existing hello and hello-ack messages. Each capable pair sends movement checkpoints as ordered field values. The input envelope carries the match ID and source frame once. Each checkpoint carries its own life, coordinates, velocities, facing, ground and line state, landing position, held movement keys and any supported reaction or locomotion state. A lost checkpoint creates no dependency for the next one. The receiver checks the negotiated version, envelope, field types and current actor life before dispatch. A peer using the previous English client receives the object form. The capability costs 23 extra application bytes per handshake message.
+
+An upload WebSocket requests `textAck=1` and `compactOwnerAck=1`. The server confirms the capability in the transport welcome for that connection. A successful owner acknowledgment with both receipt lists and a complete pose receipt can then use `["a1", matchId, sequence, epoch, frameSeq]`. The sender appends consumed action IDs and hit IDs as needed, including an empty action list before a nonempty hit list. The browser expands the tuple before applying its existing room, life, sequence and receipt checks. Rejections, ignored inputs, incomplete receipts and acknowledgments with extra fields use the full envelope.
+
+The EWNB decoder now returns the decoded payload and its JSON byte count together when a transport requests accounting. Dense messages use the count already computed while enforcing the expansion budget. Packets containing undefined values or array holes retain the existing JSON measurement and limits. The EWNB v1, v2 and v3 byte formats are unchanged.
+
+### Measurements
+
+| Application payload | Previous | Compact | Reduction |
+| --- | ---: | ---: | ---: |
+| Movement checkpoints, EWNB | 2,874 B | 2,014 B | 29.9% |
+| All RTC input-channel messages in the same EWNB trace | 8,113 B | 7,253 B | 10.6% |
+| Movement checkpoints, JSON | 11,887 B | 4,410 B | 62.9% |
+| All RTC input-channel messages in the same JSON trace | 27,774 B | 20,297 B | 26.9% |
+| One positive WebSocket owner receipt with empty ID lists | 188 B | 55 B | 70.7% |
+
+The RTC comparison used 60 simulation frames and the production send path with one capable peer and one legacy-format peer. Each received 20 movement checkpoints across 42 input-channel messages. Counts exclude the separate control-channel handshake and network headers. The receipt comparison captured both representations from an authenticated local WebSocket server in one room. Receipts with consumed IDs have different sizes.
+
+On Node.js 24.22.3, decoding and accounting for 2,500 messages took a median of 82.79 ms with the decoder from commit `43236aec` and 43.06 ms with decoder metadata. The comparison used the same 25 simulator-produced envelopes, three warm-up pairs and nine alternating timed pairs. Run `node tools/validation/measure-network-decode.mjs` to compare the two accounting paths within a single checkout. It validates the byte counts and prints every trial. The corpus requires `artifacts/native/skill-values.wasm` or a path supplied in `RF_CODEC_SKILL_VALUES`. This timing measures local decode work. Network latency and total game CPU require separate measurements.
+
+### Compatibility and recovery checks
+
+On December 1, 2026, isolated Edge 158 browser sessions connected to a local server through its normal authentication, matchmaking, WebSocket, SSE and WebRTC paths. A new client and the previous English client (`43236aec`) exchanged 159 legacy-format movement checkpoints in each direction and admitted all 34 expected actions. The server negotiated compact receipts only with the new client. Two current clients using the server relay also admitted all 34 expected actions.
+
+In a four-client run, one pair lost its RTC connection and its offer, answer and candidate signaling was held for one second. The server delivered actions in both directions during that interval, then the pair rebuilt both native data channels. Across the room, 260 generated actions produced all 780 expected recipient admissions. These same-host sessions used scripted inputs and establish protocol interoperability and recovery. Cross-ISP latency and player experience remain unmeasured.
+
+The twelve-profession browser build passed. The public-source suite passed 58 checks, the focused network suite passed 64, and the expanded network suite passed 439, including the optional archived-client comparisons. The suites overlap. Run `pnpm run test:network` for source-only transport checks and `pnpm run test:network:extended` with the prepared fixtures for the wider suite.
+
+## Previous transport update
+
 This update ports the transport review to the English source distribution. It covers remote action age, WebSocket recovery, authenticated TURN credentials, relay timing, and route diagnostics. The existing configurable server URL and English player text remain the integration baseline.
 
 ## Action delivery and recovery

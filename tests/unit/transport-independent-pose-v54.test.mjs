@@ -9,6 +9,7 @@ import {createSimulation} from '../../packages/combat-core/index.mjs';
 import {encodeOwnedState,validateOwnedState} from '../../packages/online/owned-state.mjs';
 import {createOwnerPoseDelta} from '../../packages/online/owner-pose-delta.mjs';
 import {encodeNetworkBinary,decodeNetworkBinary,NETWORK_BINARY_VERSION} from '../../packages/online/network-binary.mjs';
+import {encodeOwnedMotion,packOwnedMotion,unpackOwnedMotion} from '../../packages/online/owned-motion.mjs';
 
 const profile=JSON.parse(readFileSync(new URL('../../packages/combat-core/rf-profile.json',import.meta.url)));
 const input={held:[],pressed:[],released:[]};
@@ -16,7 +17,7 @@ const settle=async()=>{for(let n=0;n<30;n++)await Promise.resolve();await new Pr
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 const decode=value=>typeof value==='string'?JSON.parse(value):decodeNetworkBinary(value);
 
-async function fixture(t,{count=2,binary=true,pageInitToken=null}={}){
+async function fixture(t,{count=2,binary=true,pageInitToken=null,tuplePeers=[]}={}){
   const sources=[],peers=[],events=[],errors=[],requests=[],tasks=new Map();let now=0,serial=0;
   t.mock.method(globalThis,'setInterval',()=>1);t.mock.method(globalThis,'clearInterval',()=>{});
   class Channel{constructor(label){this.label=label;this.readyState='open';this.bufferedAmount=0;this.sent=[];}
@@ -40,7 +41,8 @@ async function fixture(t,{count=2,binary=true,pageInitToken=null}={}){
   t.after(()=>client.close());await client.open();await client.setMatch(match,'a');
   sources[0].emit('state',{matchId:match.id,snapshot:sim.snapshot(),ownership:{actors:Object.fromEntries(players.map(p=>[p.id,{epoch:1,frameSeq:0}]))}});
   await settle();
-  for(const peer of peers)peer.channels.get('control').receive({v:1,matchId:match.id,type:'hello-ack',gzip:false,...(binary?{networkBinaryVersion:NETWORK_BINARY_VERSION}:{})});
+  for(const [index,peer] of peers.entries())peer.channels.get('control').receive({v:1,matchId:match.id,type:'hello-ack',gzip:false,
+    ...(binary?{networkBinaryVersion:NETWORK_BINARY_VERSION}:{}),...(tuplePeers.includes(index)?{motionTupleVersion:1}:{})});
   const report=(frame,{large=false,epoch=1,id='b'}={})=>{
     const value=encodeOwnedState(sim,id,{epoch,frameSeq:frame});
     value.actor.x=frame;value.actor.sourceStatusClock={version:1,revision:1,frameSeq:frame};
@@ -50,7 +52,7 @@ async function fixture(t,{count=2,binary=true,pageInitToken=null}={}){
     return validateOwnedState(value);
   };
   const envelope=(value,extra={})=>({matchId:match.id,sequence:value.frameSeq,packet:input,owner:value,...extra});
-  return {client,peers,events,errors,requests,match,report,envelope,source:sources[0],
+  return {client,peers,events,errors,requests,match,report,envelope,sim,source:sources[0],
     channel:index=>peers[index??0].channels.get('input'),
     async advance(ms){now+=ms;for(const [id,row]of [...tasks])if(row.at<=now){tasks.delete(id);row.fn();}await settle();},
     now:()=>now,poses:()=>events.filter(row=>row.type==='peer-owned-state'),
@@ -120,6 +122,87 @@ test('2v2 fanout reuses common motion/status/owner work while each peer retains 
   assert.equal(last[0].ownerDelta.full,false);assert.equal(last[0].ownerDelta.base,2);
   assert.equal(last[1].ownerDelta.full,true);assert.equal(last[2].ownerDelta.full,true);
   assert.ok(last.every(row=>row.sequence===3));assert.deepEqual(f.errors,[]);
+});
+
+for(const binary of [false,true])test(`mixed RTC peers deliver equal movement with smaller ${binary?'EWNB':'JSON'} datagrams`,async t=>{
+  const f=await fixture(t,{count:3,binary,tuplePeers:[1]});
+  const channels=[f.channel(0),f.channel(1)];
+  for(const [i,channel] of channels.entries())channel.receive(f.envelope(f.report(1,{id:i===0?'b':'c'}),
+    {motionVersion:1,motionMaxVersion:2,poseDelta:2}));
+  const bytes=wire=>typeof wire==='string'?Buffer.byteLength(wire):wire.byteLength;
+  const totals=channels.map(()=>({motion:0,input:0,messages:0}));
+  const captures=[];
+  for(let tick=1;tick<=60;tick++){
+    const held=tick<=30?['RIGHT']:[];
+    f.sim.step(1/60,{a:{held,pressed:tick===1?['RIGHT']:[],released:tick===31?['RIGHT']:[]}},{snapshot:false});
+    if(tick%3!==0)continue;
+    f.client.send({held,pressed:[],released:[]},f.report(tick,{id:'a'}));await settle();
+    const pair=[];
+    for(const [i,channel] of channels.entries()){
+      const raw=channel.sent.splice(0),motion=raw.find(wire=>decode(wire).motionOnly);
+      assert.ok(motion);pair.push(decode(motion));
+      totals[i].motion+=bytes(motion);totals[i].input+=raw.reduce((sum,wire)=>sum+bytes(wire),0);
+      totals[i].messages+=raw.length;
+      f.peers[i].channels.get('control').receive({v:1,matchId:f.match.id,type:'pose-ack',epoch:1,frameSeq:tick});
+    }
+    assert.ok(!Array.isArray(pair[0].motion));assert.ok(Array.isArray(pair[1].motion));
+    assert.deepEqual(unpackOwnedMotion(pair[1].motion,tick),pair[0].motion);
+    captures.push(pair[1]);
+  }
+  assert.equal(totals[1].messages,totals[0].messages);
+  assert.equal(totals[0].input-totals[1].input,totals[0].motion-totals[1].motion);
+  assert.ok(totals[1].motion<totals[0].motion*.85);
+  // Only the reliable handshake can enable a tuple. A pose cannot enable
+  // itself or advance receipts, even if it includes a capability field.
+  const received=()=>f.events.filter(row=>row.type==='owner-motion'&&row.data.transport==='rtc-motion');
+  const receipts=f.client.performance().peerReceipts;
+  const delivered=received().length;
+  const wire=value=>binary?encodeNetworkBinary(value):JSON.stringify(value);
+  channels[0].receive(wire(captures[0]));channels[0].receive(wire({...captures[0],motionTupleVersion:1}));
+  assert.equal(received().length,delivered);
+  // Skip intermediate packets and deliver some in reverse order. Each
+  // decoded callback carries its original frame and exact original pose.
+  const order=[5,18,17];
+  for(const index of order)channels[1].receive(wire(captures[index]));
+  assert.deepEqual(received().slice(delivered).map(row=>row.data.motion),
+    order.map(index=>unpackOwnedMotion(captures[index].motion,captures[index].sequence)));
+  assert.deepEqual(f.client.performance().peerReceipts,receipts);
+  f.state(2);channels[1].receive(wire(captures[19]));assert.equal(received().length,delivered+3);
+  console.log('RTC_MOTION_TUPLE '+JSON.stringify({binary,samples:captures.length,legacy:totals[0],tuple:totals[1]}));
+});
+
+test('motion tuple preserves optional domains and rejects malformed fields before playback',async t=>{
+  const f=await fixture(t),report=f.report(9);
+  const phase={state:'RSI_DAMAGE_SMALL_FRONT',stateSerial:3,stateTime:0.125,animationName:'react',animationTime:0.25,
+    animationPlaybackSpeed:1,animationStopped:false,hitStop:0,worldStop:0,downForce:false,flyCount:0,lastAttackerFront:true};
+  for(const held of [undefined,[],['DOWN','LEFT']])for(const state of ['ATTACK','RSI_WAIT','RSI_DAMAGE_SMALL_FRONT']){
+    const sample={...report,actor:{...report.actor,...phase,grounded:true,state,x:-0,vx:2**-24,lineId:null,landPosition:[1,Math.PI,0]}};
+    const motion=encodeOwnedMotion(sample,{held,includeReaction:true});
+    assert.deepEqual(unpackOwnedMotion(decodeNetworkBinary(encodeNetworkBinary(packOwnedMotion(motion))),9),motion);
+  }
+  const valid=packOwnedMotion(encodeOwnedMotion(report,{held:['RIGHT']}));
+  const at=(i,value)=>{const row=[...valid];row[i]=value;return row;};
+  const sparse=[...valid];delete sparse[1];
+  for(const row of [null,valid.slice(1),[...valid,1],sparse,at(1,Infinity),at(0,-1),at(10,Array(3)),
+    at(11,Array(1)),at(11,[undefined]),at(11,['RIGHT','RIGHT']),[...valid,3,...Object.values(phase)]]){
+    assert.throws(()=>unpackOwnedMotion(row,9));
+  }
+  assert.throws(()=>unpackOwnedMotion(valid,-1));
+});
+
+test('version one movement tuple has a fixed interoperable field order',()=>{
+  const actor={x:1.25,y:2.5,z:-3.25,vx:4.5,vy:-5.75,vz:6.875,facing:-1,grounded:false,lineId:null,landPosition:[.25,1.5,-2.75]};
+  const phase={state:'RSI_DAMAGE_SMALL_BACK',stateSerial:83,stateTime:.4,animationName:'damage/back',animationTime:.375,
+    animationPlaybackSpeed:1.5,animationStopped:true,hitStop:.05,worldStop:.1,downForce:false,flyCount:2,lastAttackerFront:true};
+  const motion={protocol:'owner-motion-v1',epoch:3,frameSeq:41,actor,movementHeld:['LEFT','DOWN'],reaction:phase};
+  const tuple=[3,1.25,2.5,-3.25,4.5,-5.75,6.875,-1,false,null,[.25,1.5,-2.75],['LEFT','DOWN'],1,
+    'RSI_DAMAGE_SMALL_BACK',83,.4,'damage/back',.375,1.5,true,.05,.1,false,2,true];
+  assert.deepEqual(packOwnedMotion(motion),tuple);assert.deepEqual(unpackOwnedMotion(tuple,41),motion);
+  const walking={protocol:'owner-motion-v1',epoch:3,frameSeq:42,actor:{...actor,grounded:true,lineId:23},
+    locomotion:{...phase,state:'RSI_WALK',animationName:'walk',animationStopped:false,downForce:true,lastAttackerFront:false}};
+  const grounded=[3,1.25,2.5,-3.25,4.5,-5.75,6.875,-1,true,23,[.25,1.5,-2.75],null,2,
+    'RSI_WALK',83,.4,'walk',.375,1.5,false,.05,.1,true,2,false];
+  assert.deepEqual(packOwnedMotion(walking),grounded);assert.deepEqual(unpackOwnedMotion(grounded,42),walking);
 });
 
 test('random delayed/lost independent full datagrams progress during a single stalled native job',async t=>{

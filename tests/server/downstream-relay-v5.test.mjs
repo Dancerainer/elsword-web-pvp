@@ -17,6 +17,7 @@ import {createNodeOnlineSocketClass} from '../../tools/node-online-socket.mjs';
 import {createOwnedRelayDelta} from '../../packages/online/owned-relay-delta.mjs';
 import {gunzipSync} from 'node:zlib';
 import {isNetworkBinary,decodeNetworkBinary} from '../../packages/online/network-binary.mjs';
+import {decodeCompactOwnerAck} from '../../packages/online/compact-owner-ack.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const profile=JSON.parse(await readFile(new URL('../../packages/combat-core/rf-profile.json',import.meta.url)));
@@ -78,7 +79,8 @@ async function fixture(t,{sockets=false,legacy=false}={}){
    constructor(url,...args){super(blockSockets?'/api/not-a-socket':url,...args);this.received=[];openedSockets.push(this);}
    get onmessage(){return this.handler;}set onmessage(handler){this.handler=handler?event=>{
     const wire=typeof event.data==='string'?null:Buffer.from(event.data),decoded=wire?(isNetworkBinary(wire)?wire:gunzipSync(wire)):null;
-    this.received.push(wire?(isNetworkBinary(decoded)?decodeNetworkBinary(decoded):JSON.parse(decoded.toString())):JSON.parse(event.data));handler(event);}:null;}
+    const value=wire?(isNetworkBinary(decoded)?decodeNetworkBinary(decoded):JSON.parse(decoded.toString())):JSON.parse(event.data);
+    this.received.push(Array.isArray(value)?decodeCompactOwnerAck(value):value);handler(event);}:null;}
   }
   const client=createOnlineClient({fetch:request,EventSource:Source,RTCPeerConnection:null,WebSocket:sockets?Socket:null,
    onEvent:(type,data)=>{events.push({type,data});if(type==='match')void client.setMatch(data,credential.username);},onError:error=>errors.push(error.message)});

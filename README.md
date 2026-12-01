@@ -32,7 +32,7 @@ Current guides:
 
 - [Source inputs and evidence](docs/SOURCES.md) and [native modules](docs/NATIVE_SOURCE_ROUTE.md)
 - [Server setup](docs/PUBLIC_ONLINE.md), [online combat and peer transport](docs/ONLINE_NETWORK.md), and [network measurement](docs/NETWORK2016_MEASUREMENT.md)
-- [Network protocol update](docs/NETWORK_PROTOCOL_UPDATE.md): bounded recovery, temporary TURN credentials, route diagnostics, and protocol regression checks
+- [Network protocol update](docs/NETWORK_PROTOCOL_UPDATE.md) covers compact movement and receipt formats, bandwidth measurements, recovery, and TURN credentials.
 - [Desktop client](docs/DESKTOP_CLIENT.md) and [portable client](docs/LOCAL_CLIENT.md), including their player guides
 - [PvP attributes](docs/PVP_ATTRIBUTES.md), [respawn resources](docs/PVP_RESOURCES.md), and [Lord Knight](docs/LORD_KNIGHT.md)
 - [Minimal input and movement runtime](docs/MINIMAL_RUNTIME_EXPERIMENT.md)

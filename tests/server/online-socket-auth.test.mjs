@@ -15,6 +15,7 @@ import {createLocalOwnershipSync} from '../../apps/web/input-prediction.mjs';
 import {createOwnedRelayDelta} from '../../packages/online/owned-relay-delta.mjs';
 import {gunzipSync} from 'node:zlib';
 import {isNetworkBinary,decodeNetworkBinary} from '../../packages/online/network-binary.mjs';
+import {decodeCompactOwnerAck} from '../../packages/online/compact-owner-ack.mjs';
 const profile=JSON.parse(await readFile(new URL('../../packages/combat-core/rf-profile.json',import.meta.url)));
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(predicate){for(let i=0;i<200;i++){if(predicate())return;await delay(5);}throw Error('Timed out waiting for socket fixture');}
@@ -61,21 +62,30 @@ async function fixture(t,options={}){
   const sockets=[],NodeSocket=createNodeOnlineSocketClass({base,cookie:()=>cookie});
   class CapturedSocket extends NodeSocket{
    constructor(url,...args){const target=new URL(url,base);if(options.legacySocket){target.searchParams.delete('textAck');target.searchParams.delete('ownedDelta');target.searchParams.delete('networkBinaryVersion');}
-    super(target.pathname+target.search,...args);this.messageKinds=[];this.receivedValues=[];sockets.push(this);}
+    if(options.legacyTextPeer===credential.username)target.searchParams.delete('compactOwnerAck');
+    super(target.pathname+target.search,...args);this.messageKinds=[];this.receivedValues=[];this.wireMessages=[];sockets.push(this);}
    get onmessage(){return this.messageHandler;}
    set onmessage(handler){this.messageHandler=handler?event=>{this.messageKinds.push(typeof event.data);
     const bytes=typeof event.data==='string'?null:Buffer.from(event.data),raw=bytes?(isNetworkBinary(bytes)?bytes:gunzipSync(bytes)):null;
-    this.receivedValues.push(raw&&isNetworkBinary(raw)?decodeNetworkBinary(raw):JSON.parse(raw?raw.toString():event.data));return handler(event);}:null;}
+    const wire=raw&&isNetworkBinary(raw)?decodeNetworkBinary(raw):JSON.parse(raw?raw.toString():event.data);
+    this.wireMessages.push({wire,bytes:bytes?.length??Buffer.byteLength(event.data)});
+    this.receivedValues.push(Array.isArray(wire)?decodeCompactOwnerAck(wire):wire);return handler(event);}:null;}
   }
   const client=createOnlineClient({fetch:request,EventSource:Source,RTCPeerConnection:null,WebSocket:CapturedSocket,
    onEvent:(type,data)=>{events.push({type,data});if(type==='match')void client.setMatch(data,credential.username);},onError:error=>errors.push(error.message)});
   clients.push({client,events,errors,request,sources,sockets,get cookie(){return cookie;}});t.after(()=>client.close());await client.open();
  }
  await until(()=>clients.every(c=>c.client.performance().relay?.active));
- return {ctx,base,clients,advance:(ms=6000)=>{now+=ms;},get driver(){return driver;},get sim(){return sim;}};
+ return {ctx,base,clients,get clock(){return now;},advance(ms=6000){now+=ms;options.disconnectTimers?.advance(ms);},
+  get driver(){return driver;},get sim(){return sim;}};
 }
 
-function controlledTimers(){const pending=new Set();return {pending,setTimeout(callback,delay){const timer={callback,delay,unref(){}};pending.add(timer);return timer;},clearTimeout(timer){pending.delete(timer);},fire(){for(const timer of [...pending])if(pending.delete(timer))timer.callback();}};}
+function controlledTimers(){
+ let now=0;const pending=new Set();
+ return {pending,setTimeout(callback,delay){const timer={callback,delay,due:now+delay,unref(){}};pending.add(timer);return timer;},
+  clearTimeout(timer){pending.delete(timer);},
+  advance(ms){now+=ms;for(const timer of [...pending])if(timer.due<=now&&pending.delete(timer))timer.callback();}};
+}
 function pacingClock(){let now=0;const pending=new Set();return {pending,clock:()=>now,
  setTimeout(callback,delay){const timer={callback,due:now+delay,unref(){}};pending.add(timer);return timer;},clearTimeout(timer){pending.delete(timer);},
  set(value){now=value;},fire(value){now=value;for(const timer of [...pending])if(timer.due<=now&&pending.delete(timer))timer.callback();}};}
@@ -100,6 +110,29 @@ test('real masked/gzip uplink retains auth, ACKs receipts and SSE delivers fullâ
  // receiver observing frame 6 cannot establish that its ACK arrived already.
  await until(()=>a.client.performance().socketAcknowledgements===0);
  assert.ok(a.client.performance().relay.sentMessages>=2);assert.equal(a.client.performance().socketAcknowledgements,0);assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);
+});
+test('negotiated owner receipts shrink actual WebSocket messages and coexist with ordinary text ACKs in the same room',async t=>{
+ const f=await fixture(t,{legacyTextPeer:'socket-b'});await startFight(f);
+ const [modern,legacy]=f.clients,matchId=modern.events.find(e=>e.type==='match').data.id;
+ assert.equal(modern.client.performance().relay.compactOwnerAck,true);
+ assert.equal(legacy.client.performance().relay.compactOwnerAck,false);
+ for(const [peer,id] of [[modern,'socket-a'],[legacy,'socket-b']]){
+  const owner=encodeOwnedState(f.sim,id,{epoch:1,frameSeq:540});
+  peer.sockets[0].send(JSON.stringify({matchId,sequence:180,frames:[{held:[],frameSeq:540}],owner}));
+ }
+ const ack=peer=>peer.sockets[0].receivedValues.find(row=>row.type==='ack'&&row.data.sequence===180);
+ await until(()=>ack(modern)&&ack(legacy));
+ assert.deepEqual(ack(modern),{type:'ack',data:{accepted:true,matchId,sequence:180,consumedActionIds:[],
+  consumedHitIds:[],ownerReceipt:{epoch:1,frameSeq:540}}});
+ assert.deepEqual(ack(modern),ack(legacy));
+ const compact=modern.sockets[0].wireMessages.find(row=>Array.isArray(row.wire)&&row.wire[2]===180);
+ const verbose=legacy.sockets[0].wireMessages.find(row=>row.wire.type==='ack'&&row.wire.data.sequence===180);
+ assert.deepEqual(compact.wire,['a1',matchId,180,1,540]);
+ assert.equal(compact.bytes,55);assert.equal(verbose.bytes,188);
+ // A rejected duplicate still carries the full error and is never a compact positive receipt.
+ modern.sockets[0].send(JSON.stringify({matchId,sequence:180,frames:[{held:[],frameSeq:540}]}));
+ await until(()=>modern.sockets[0].wireMessages.some(row=>row.wire.type==='ack'&&row.wire.data.accepted===false
+  &&row.wire.data.error==='input-sequence-rejected'));
 });
 test('a new authenticated poll mailbox reseeds the same life while a reused mailbox preserves its delta baseline',async t=>{
  const f=await fixture(t);for(const c of f.clients)await c.client.join('1v1');f.advance();await f.ctx.online.tick();await until(()=>f.clients.every(c=>c.events.some(e=>e.type==='match')));
@@ -136,7 +169,12 @@ test('a healthy authenticated WS preserves the same room across an SSE gap and a
  const disconnectTimers=controlledTimers(),f=await fixture(t,{disconnectTimers});await startFight(f);
  const [a,b]=f.clients,owner=encodeOwnedState(f.sim,'socket-a',{epoch:1,frameSeq:3});
  a.client.send({held:[],pressed:[],released:[]},owner);await until(()=>a.client.performance().socketAcknowledgements===0&&b.events.some(e=>e.type==='peer-owned-state'));
- a.sources[0].close();await until(()=>f.ctx.transportDiagnostics().sseClosed===1);assert.equal(disconnectTimers.pending.size,0);f.advance(2600);disconnectTimers.fire();
+ a.sources[0].close();await until(()=>f.ctx.transportDiagnostics().sseClosed===1);
+ assert.deepEqual([...disconnectTimers.pending].map(timer=>timer.delay),[2500]);
+ f.advance(2000);owner.frameSeq=6;owner.actor.x+=17;
+ a.client.send({held:[],pressed:[],released:[]},owner);
+ await until(()=>f.driver.snapshot().ownership.actors['socket-a'].frameSeq===6&&a.client.performance().socketAcknowledgements===0);
+ f.advance(500);assert.deepEqual([...disconnectTimers.pending].map(timer=>timer.delay),[2000]);
  assert.equal(f.ctx.sessions.size,2);assert.ok(f.ctx.online.status('socket-a').match);assert.equal(f.sim.actor('socket-a').pvpDisconnected,false);
  assert.equal(f.ctx.transportDiagnostics().downstreamRecoveryPreserved,0);
  const fresh=new a.sources[0].constructor('/api/online/events'),events=[];t.after(()=>fresh.close());
@@ -146,44 +184,64 @@ test('a healthy authenticated WS preserves the same room across an SSE gap and a
  assert.equal(f.ctx.transportDiagnostics().sessionReleases['stream-disconnected']??0,0);
 });
 
-test('recent activity preserves an entered match over a short socket/downstream gap and login expiry, then renews its browser cookie',async t=>{
+test('accepted HTTP input during a short all-channel gap preserves the match and the retained cookie can renew after expiry',async t=>{
  const disconnectTimers=controlledTimers(),f=await fixture(t,{disconnectTimers,sessionSeconds:10});await startFight(f);
- const a=f.clients[0],owner=encodeOwnedState(f.sim,'socket-a',{epoch:1,frameSeq:3});a.client.send({held:[],pressed:[],released:[]},owner);
- await until(()=>a.client.performance().socketAcknowledgements===0);a.sources[0].close();await until(()=>f.ctx.transportDiagnostics().sseClosed===1);assert.equal(disconnectTimers.pending.size,0);
- f.advance(2600);disconnectTimers.fire();assert.equal(f.ctx.sessions.size,2);
- f.advance(10_000);f.ctx.expireSessions();assert.equal(f.ctx.sessions.size,2);assert.equal(f.sim.actor('socket-a').pvpDisconnected,false);
- const response=await a.request('/api/heartbeat',{method:'POST'});assert.equal(response.status,200);assert.match(response.headers.get('set-cookie'),/HttpOnly; SameSite=Strict.*Max-Age=10/);
- assert.equal(f.ctx.transportDiagnostics().sessionReleases['heartbeat-timeout']??0,0);
+ const [a,b]=f.clients,matchId=a.events.find(e=>e.type==='match').data.id;
+ a.client.close();await until(()=>f.ctx.transportDiagnostics().sseClosed===1&&f.ctx.transportDiagnostics().socketClosed===1);
+ f.advance(2000);const owner=encodeOwnedState(f.sim,'socket-a',{epoch:1,frameSeq:3});
+ const input=await a.request('/api/online/input',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({matchId,sequence:1,frames:[{held:[],frameSeq:3}],owner})});
+ assert.equal(input.status,200);assert.equal((await input.json()).accepted,true);
+ f.advance(500);assert.deepEqual([...disconnectTimers.pending].map(timer=>timer.delay),[2000]);
+ const fresh=new a.sources[0].constructor('/api/online/events');t.after(()=>fresh.close());
+ await until(()=>fresh.wireEvents.some(e=>e.type==='state'));assert.equal(disconnectTimers.pending.size,0);
+ const session=[...f.ctx.sessions.values()].find(s=>s.username==='socket-a'),cookie=a.cookie;
+ f.advance(4000);assert.equal((await b.request('/api/heartbeat',{method:'POST'})).status,200);
+ f.advance(session.expires-f.clock+1);assert.ok(f.clock>session.expires&&f.clock-session.lastSeen<10000);
+ f.ctx.expireSessions();assert.equal(f.ctx.sessions.size,2);assert.equal(f.sim.actor('socket-a').pvpDisconnected,false);
+ const response=await a.request('/api/heartbeat',{method:'POST'});assert.equal(response.status,200);
+ assert.match(response.headers.get('set-cookie'),/HttpOnly; SameSite=Strict.*Max-Age=10/);
+ assert.equal(a.cookie,cookie);assert.equal(session.expires,f.clock+10000);assert.equal((await response.json()).online.match.id,matchId);
 });
 
-test('a fully silent playing owner is retired once, hidden authoritatively and cannot be restored by a late owned report',async t=>{
- const f=await fixture(t);await startFight(f);const [a,b]=f.clients;
+test('all-channel silence suspends one seat at the grace deadline, preserves its login and fences late owner input',async t=>{
+ const disconnectTimers=controlledTimers(),f=await fixture(t,{disconnectTimers});await startFight(f);const [a,b]=f.clients;
+ const matchId=a.events.find(e=>e.type==='match').data.id;
  const owner=encodeOwnedState(f.sim,'socket-a',{epoch:1,frameSeq:3});a.client.send({held:[],pressed:[],released:[]},owner);
  await until(()=>a.client.performance().socketAcknowledgements===0);await b.request('/api/heartbeat',{method:'POST'});
  a.client.close();await until(()=>f.ctx.transportDiagnostics().socketClosed===1&&f.ctx.transportDiagnostics().sseClosed===1);
- f.advance(19_999);f.ctx.expireSessions();assert.equal(f.sim.actor('socket-a').pvpDisconnected,false);
+ assert.deepEqual([...disconnectTimers.pending].map(timer=>timer.delay),[2500]);
+ f.advance(2499);f.ctx.expireSessions();assert.equal(f.sim.actor('socket-a').pvpDisconnected,false);
  await b.request('/api/heartbeat',{method:'POST'});f.advance(1);f.ctx.expireSessions();
  const actor=f.sim.actor('socket-a');assert.equal(actor.pvpDisconnected,true);assert.equal(actor.hidden,true);assert.equal(actor.hp,0);assert.equal(actor.deathComplete,true);
  assert.equal(f.driver.snapshot().pvp.players.find(row=>row.id==='socket-a').connected,false);
  assert.equal(f.driver.submitInput('socket-a',{frames:[{held:[],frameSeq:999}],owner:{...owner,frameSeq:999}}).accepted,false);
  assert.equal(actor.hidden,true);assert.equal(actor.hp,0);f.ctx.expireSessions();
  await until(()=>b.events.some(e=>e.type==='disconnect'&&e.data.playerId==='socket-a'));
- assert.equal(f.ctx.transportDiagnostics().sessionReleases['heartbeat-timeout'],1);
- assert.equal(b.events.filter(e=>e.type==='disconnect'&&e.data.playerId==='socket-a').length,1);
- assert.equal((await a.request('/api/session')).status,401);
+ const stale=await a.request('/api/online/input',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({matchId,sequence:999,frames:[{held:[],frameSeq:999}],owner:{...owner,frameSeq:999}})});
+ assert.equal(stale.status,409);assert.equal((await stale.json()).error,'match-not-active');
+ f.advance(2500);f.ctx.expireSessions();assert.equal(disconnectTimers.pending.size,0);
+ const departures=b.events.filter(e=>e.type==='disconnect'&&e.data.playerId==='socket-a');
+ assert.equal(departures.length,1);assert.equal(departures[0].data.reason,'combat-stream-disconnected');
+ assert.equal(departures[0].data.recoverable,true);assert.equal(f.ctx.sessions.size,2);
+ const session=await a.request('/api/session');assert.equal(session.status,200);
+ const match=(await session.json()).online.match;assert.equal(match.id,matchId);assert.equal(match.players.find(p=>p.id==='socket-a').connected,false);
 });
 
 test('fresh accepted WS owner reports preserve playing liveness beyond cookie expiry without HTTP heartbeat or a downstream connection',async t=>{
- const f=await fixture(t,{sessionSeconds:20});await startFight(f);const [a,b]=f.clients;
+ const disconnectTimers=controlledTimers(),f=await fixture(t,{disconnectTimers,sessionSeconds:20});await startFight(f);const [a,b]=f.clients;
  a.sources[0].close();await until(()=>f.ctx.transportDiagnostics().sseClosed===1);
- for(const frameSeq of [3,6,9,12]){
-  f.advance(15_000);await b.request('/api/heartbeat',{method:'POST'});
+ const session=[...f.ctx.sessions.values()].find(s=>s.username==='socket-a'),expires=session.expires;
+ for(let frameSeq=3;frameSeq<=66;frameSeq+=3){
+  f.advance(1000);await b.request('/api/heartbeat',{method:'POST'});
   const owner=encodeOwnedState(f.sim,'socket-a',{epoch:1,frameSeq});a.client.send({held:[],pressed:[],released:[]},owner);
   await until(()=>f.driver.snapshot().ownership.actors['socket-a'].frameSeq===frameSeq&&a.client.performance().socketAcknowledgements===0);
   f.ctx.expireSessions();assert.equal(f.sim.actor('socket-a').pvpDisconnected,false);assert.equal(f.ctx.sessions.size,2);
  }
  assert.equal(f.ctx.transportDiagnostics().sessionReleases['heartbeat-timeout']??0,0);
- assert.ok(a.client.performance().relay.active);
+ assert.ok(f.clock>expires);assert.equal(session.expires,expires);assert.equal(session.lastSeen,f.clock);
+ assert.ok(a.client.performance().relay.active);assert.equal(a.sockets.length,1);assert.equal(a.sources.length,1);
 });
 
 test('only fresh same-life receipts suppress duplicate dynamic relay and age, frame gaps and invalid room identities recover safely',async t=>{

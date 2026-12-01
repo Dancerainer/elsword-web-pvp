@@ -230,10 +230,11 @@ export function encodeNetworkBinary(value,{maximumBytes=DEFAULT_MAXIMUM_BYTES,ve
  }
  reserve(MAGIC.length+1);bytes.set(MAGIC);offset=MAGIC.length;byte(version);write(value,0);return bytes.slice(0,offset);
 }
-export function decodeNetworkBinary(value,{maximumBytes=DEFAULT_MAXIMUM_BYTES,maximumDecodedBytes=DEFAULT_DECODED_BYTES}={}){
+export function decodeNetworkBinary(value,{maximumBytes=DEFAULT_MAXIMUM_BYTES,maximumDecodedBytes=DEFAULT_DECODED_BYTES,returnMetadata=false}={}){
  const bytes=inputBytes(value),maximum=limit(maximumBytes,DEFAULT_MAXIMUM_BYTES),decodedMaximum=limit(maximumDecodedBytes,DEFAULT_DECODED_BYTES);
  if(bytes.length>maximum)throw Error('network-binary-size');if(!isNetworkBinary(bytes))throw Error('network-binary-version');
  const version=bytes[MAGIC.length],dictionary=DICTIONARIES.get(version),view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),strings=[],stringIndex=new Map();let offset=MAGIC.length+1,nodes=0,allocated=0;
+ let needsJsonMeasurement=false;
  const spend=n=>{allocated+=n;if(allocated>decodedMaximum)throw Error('network-binary-decoded-size');};
  const require=n=>{if(n>bytes.length-offset)throw Error('network-binary-truncated');};
  function byte(){require(1);return bytes[offset++];}
@@ -254,12 +255,13 @@ export function decodeNetworkBinary(value,{maximumBytes=DEFAULT_MAXIMUM_BYTES,ma
  function read(depth){
   if(depth>MAX_DEPTH||++nodes>MAX_NODES)throw Error('network-binary-depth-or-nodes');const tag=byte();
   if(version>=3&&tag>=SMALL_UINT&&tag<SMALL_NEGINT+32){const result=tag<SMALL_NEGINT?tag-SMALL_UINT:-(tag-SMALL_NEGINT+1);spend(String(result).length);return result;}
-  if(tag===T.NULL||tag===T.UNDEFINED){spend(4);return tag===T.NULL?null:undefined;}
+  if(tag===T.NULL){spend(4);return null;}
+  if(tag===T.UNDEFINED){needsJsonMeasurement=true;spend(4);return undefined;}
   if(tag===T.FALSE||tag===T.TRUE){spend(tag===T.TRUE?4:5);return tag===T.TRUE;}
   if(tag===T.UINT||tag===T.NEGINT){const n=uint();if(tag===T.NEGINT&&n===0)throw Error('network-binary-integer');const result=tag===T.UINT?n:-n;spend(String(result).length);return result;}
   if(tag===T.F32||tag===T.F64){const size=tag===T.F32?4:8;require(size);const result=size===4?view.getFloat32(offset,true):view.getFloat64(offset,true);offset+=size;spend(Number.isFinite(result)?String(result).length:4);return result;}
   if(tag===T.UTF8||tag===T.UTF16||tag===T.WORD||version>=3&&tag===T.STRING_REF)return string(tag);
-  if(tag===T.ARRAY){const count=uint();if(count>MAX_ENTRIES)throw Error('network-binary-entries');require(count);spend(2+Math.max(0,count-1));const result=new Array(count);for(let i=0;i<count;i++){if(bytes[offset]===T.HOLE){offset++;spend(4);}else result[i]=read(depth+1);}return result;}
+  if(tag===T.ARRAY){const count=uint();if(count>MAX_ENTRIES)throw Error('network-binary-entries');require(count);spend(2+Math.max(0,count-1));const result=new Array(count);for(let i=0;i<count;i++){if(bytes[offset]===T.HOLE){offset++;needsJsonMeasurement=true;spend(4);}else result[i]=read(depth+1);}return result;}
   if(tag===T.OBJECT||tag===T.NULL_OBJECT||version>=2&&(tag===T.RECORD||tag===T.NULL_RECORD)||version>=3&&(tag===T.KEY_OBJECT||tag===T.NULL_KEY_OBJECT)){
    const record=tag===T.RECORD||tag===T.NULL_RECORD,schema=record?BUFF_SCHEMAS[byte()-1]:null;if(record&&!schema)throw Error('network-binary-record');
    const count=uint();if(count>MAX_ENTRIES)throw Error('network-binary-entries');require(count*2);spend(2+Math.max(0,count-1)+count);const result=tag===T.NULL_OBJECT||tag===T.NULL_RECORD||tag===T.NULL_KEY_OBJECT?Object.create(null):{};
@@ -275,5 +277,14 @@ export function decodeNetworkBinary(value,{maximumBytes=DEFAULT_MAXIMUM_BYTES,ma
   }
   throw Error('network-binary-tag');
  }
- const result=read(0);if(offset!==bytes.length)throw Error('network-binary-trailing');return result;
+ const result=read(0);if(offset!==bytes.length)throw Error('network-binary-trailing');
+ if(!returnMetadata)return result;
+ // For dense JSON values the expansion budget already counts every quoted
+ // key, value and separator exactly once. Only EWNB extensions need another
+ // measurement: JSON omits undefined members and visits holes as null nodes.
+ // Metadata also retains the existing JSON accounting limit when a caller
+ // explicitly permits a larger binary expansion.
+ const decodedBytes=needsJsonMeasurement?networkJsonByteLength(result):allocated;
+ if(decodedBytes>DEFAULT_DECODED_BYTES)throw Error('network-binary-decoded-size');
+ return {value:result,decodedBytes};
 }

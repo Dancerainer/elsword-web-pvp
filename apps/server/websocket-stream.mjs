@@ -71,9 +71,11 @@ export function createWebSocketStream(socket,{head=Buffer.alloc(0),onMessage=()=
    if(decoded.length>maximumDecodedBytes){close(1009);return;}
    const binary=binaryAllowed&&isNetworkBinary(decoded);
    if(binary&&!binaryEnabled){close(1007,'network-binary-not-negotiated');return;}
-   const value=binary?decodeNetworkBinary(decoded,{maximumBytes:maximumDecodedBytes,maximumDecodedBytes}):JSON.parse(utf8.decode(decoded));
+   const {value,decodedBytes}=binary
+    ?decodeNetworkBinary(decoded,{maximumBytes:maximumDecodedBytes,maximumDecodedBytes,returnMetadata:true})
+    :{value:JSON.parse(utf8.decode(decoded)),decodedBytes:decoded.length};
    if(!value||typeof value!=='object'||Array.isArray(value)){close(1007);return;}
-   metrics.decodedBytes+=binary?networkJsonByteLength(value):decoded.length;return onMessage(value);
+   metrics.decodedBytes+=decodedBytes;return onMessage(value);
   }catch{close(1007,'invalid-json');}
  }
  function decodeNext(){

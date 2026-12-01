@@ -65,6 +65,34 @@ test('packet-local references cannot cross packets and remain bounded after 1024
   assert.throws(()=>decodeNetworkBinary(packet('0b02 070461626364 138000')),/integer/);
 });
 
+test('decode metadata counts reconstructed JSON bytes for all supported wire versions',()=>{
+  const nested=Object.assign(Object.create(null),{missing:undefined,visible:'quoted"\nvalue',tail:undefined});
+  const values=[null,false,-0,NaN,Infinity,-Infinity,1/3,'\uFEFF\u00e9\u{1F5E1}\ud800',{},Object.create(null),
+    {only:undefined,also:undefined},nested,{visible:[undefined,,nested]},{head:undefined,a:1,b:undefined,c:2},
+    {schemaVersion:1,templateId:7,behaviors:[{type:3,kind:'example'}],finalizers:[{kind:'time',remaining:2}]}];
+  for(const version of [1,2,3]){
+    for(const value of values){
+      const wire=encodeNetworkBinary(value,{version}),expectedBytes=Buffer.byteLength(JSON.stringify(value));
+      const metadata=decodeNetworkBinary(wire,{returnMetadata:true});
+      assert.deepEqual(metadata,{value,decodedBytes:expectedBytes});
+      assert.deepEqual(decodeNetworkBinary(wire),value);
+      assert.throws(()=>decodeNetworkBinary(wire.subarray(0,-1),{returnMetadata:true}),/truncated/);
+    }
+    const undef=encodeNetworkBinary(undefined,{version});
+    assert.equal(decodeNetworkBinary(undef),undefined);
+    assert.throws(()=>decodeNetworkBinary(undef,{returnMetadata:true}),/no-json-value/);
+    const dense={names:['repeated-value','repeated-value']},denseWire=encodeNetworkBinary(dense,{version});
+    const limit=Buffer.byteLength(JSON.stringify(dense));
+    assert.equal(decodeNetworkBinary(denseWire,{returnMetadata:true,maximumDecodedBytes:limit}).decodedBytes,limit);
+    assert.throws(()=>decodeNetworkBinary(denseWire,{returnMetadata:true,maximumDecodedBytes:limit-1}),/decoded-size/);
+    const omitted=encodeNetworkBinary({longUndefinedField:undefined},{version});
+    assert.throws(()=>decodeNetworkBinary(omitted,{returnMetadata:true,maximumDecodedBytes:2}),/decoded-size/);
+  }
+  const large=Array(4096).fill('a'.repeat(1024)),wire=encodeNetworkBinary(large),maximumDecodedBytes=5*1024*1024;
+  assert.equal(decodeNetworkBinary(wire,{maximumDecodedBytes}).length,large.length);
+  assert.throws(()=>decodeNetworkBinary(wire,{maximumDecodedBytes,returnMetadata:true}),/decoded-size/);
+});
+
 test('v3 malformed keys, alias extensions, duplicate references and reserved tags are rejected',()=>{
   for(const body of ['1101 ffff7f 00','1101 8300 00','1101 00 070565706f6368 00','1102 0321 0322',
     '1101 00 07095f5f70726f746f5f5f 00','1102 00 070461626364 20 00 1300 21','14','1f','c0','ff'])assert.throws(()=>decodeNetworkBinary(packet(body)));
@@ -85,6 +113,7 @@ test('current movement, action, effect, twelve-profession Buff and four-player p
   for(const row of corpus.rows){
     const original=structuredClone(row.value),wire=encodeNetworkBinary(row.value),v2=encodeNetworkBinary(row.value,{version:2});
     assert.deepEqual(decodeNetworkBinary(wire),original,row.name);assert.deepEqual(decodeNetworkBinary(v2),original,row.name);
+    assert.deepEqual(decodeNetworkBinary(wire,{returnMetadata:true}),{value:original,decodedBytes:Buffer.byteLength(JSON.stringify(original))},row.name);
     assert.equal(JSON.stringify(decodeNetworkBinary(wire)),JSON.stringify(original),row.name+': order');
     assert.deepEqual(row.value,original,row.name+': immutable');assert.ok(wire.length<v2.length,row.name+': raw bytes');
   }

@@ -1,4 +1,5 @@
-import {encodeNetworkBinary,decodeNetworkBinary,isNetworkBinary,networkJsonByteLength,NETWORK_BINARY_VERSION,NETWORK_BINARY_COMPRESSION_THRESHOLD} from '../../packages/online/network-binary.mjs';
+import {encodeNetworkBinary,decodeNetworkBinary,isNetworkBinary,NETWORK_BINARY_VERSION,NETWORK_BINARY_COMPRESSION_THRESHOLD} from '../../packages/online/network-binary.mjs';
+import {COMPACT_OWNER_ACK_VERSION,decodeCompactOwnerAck} from '../../packages/online/compact-owner-ack.mjs';
 /** Bounded application gzip shared with negotiated peer packets. */
 export const compressOnlineText=async text=>new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
 export const compressOnlineBytes=compressOnlineText;
@@ -26,8 +27,7 @@ export async function decodeOnlineGzip(data,{maximumWireBytes=512*1024,maximumDe
  const parse=decoded=>{
   if(isNetworkBinary(decoded)){
    if(!allowBinary)throw Error('network-binary-not-negotiated');
-   const value=decodeNetworkBinary(decoded,{maximumBytes:maximumDecodedBytes,maximumDecodedBytes});
-   return returnMetadata?{value,decodedBytes:networkJsonByteLength(value)}:value;
+   return decodeNetworkBinary(decoded,{maximumBytes:maximumDecodedBytes,maximumDecodedBytes,returnMetadata});
   }
   const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(decoded));
   return returnMetadata?{value,decodedBytes:decoded.byteLength}:value;
@@ -52,7 +52,7 @@ export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,cl
  const gzip=compress??compressOnlineText,gunzip=decode??decodeOnlineGzip;
  let connection=null,active=false,stopped=false,packing=null,pending=null,reading=null,retry=null,packingRetry=null,openingDeadline=null,retryDelay=initialRetryDelayMs,blockedAt=null;
  const incoming=[];let incomingBytes=0,generation=0;
- let ownerUploadDelta=false,binaryNegotiated=false,activeSince=null;
+ let ownerUploadDelta=false,binaryNegotiated=false,compactOwnerAck=false,activeSince=null;
  const maximumWorkAgeMs=1000;
  const metrics={sentMessages:0,sentBytes:0,receivedMessages:0,receivedBytes:0,reconnections:0,coalescedSends:0,failures:0,
   lastFailure:null,lastCloseCode:null,lastCloseWasClean:null,lastCompressionMs:0,maximumCompressionMs:0,binaryMessages:0,binaryRawMessages:0,independentAckBypasses:0,stableResets:0};
@@ -77,10 +77,13 @@ export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,cl
  }
  function inactive(socket,serial,reason='socket-closed'){
   if(!isCurrent(socket,serial))return;connection=null;generation++;timers.clearTimeout(openingDeadline);openingDeadline=null;
-  const wasActive=active;active=false;activeSince=null;ownerUploadDelta=false;binaryNegotiated=false;clearPacking();timers.clearTimeout(reading?.deadline);reading=null;
+  const wasActive=active;active=false;activeSince=null;ownerUploadDelta=false;binaryNegotiated=false;compactOwnerAck=false;clearPacking();timers.clearTimeout(reading?.deadline);reading=null;
   pending=null;blockedAt=null;incoming.length=0;incomingBytes=0;metrics.failures++;metrics.lastFailure=reason;
   if(wasActive)onInactive();socket.onopen=socket.onclose=socket.onerror=socket.onmessage=null;socket.close?.();
   scheduleReconnect();
+ }
+ function expandEnvelope(value){
+  return compactOwnerAck&&Array.isArray(value)?decodeCompactOwnerAck(value):value;
  }
  async function read(socket,serial){
   if(reading)return;const job={deadline:null,startedAt:clock()};reading=job;
@@ -89,12 +92,14 @@ export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,cl
    job.deadline=timers.setTimeout(()=>inactive(socket,serial,'decode-timeout'),maximumWorkAgeMs);
    // Small server confirmations need neither a gzip job nor a native stream.
    // Existing binary gzip remains accepted for older deployed coordinators.
-   const value=typeof row.data==='string'?JSON.parse(row.data):binaryNegotiated
+   const envelope=typeof row.data==='string'?JSON.parse(row.data):binaryNegotiated
     ?await decodeOnlineGzip(row.data,{allowBinary:true}):await gunzip(row.data);timers.clearTimeout(job.deadline);job.deadline=null;
    if(!isCurrent(socket,serial)||reading!==job)return;
+   const value=expandEnvelope(envelope);
    if(clock()-job.startedAt>=maximumWorkAgeMs){inactive(socket,serial,'decode-timeout');return;}
    if(value?.type==='transport'&&value.data?.connected===true){timers.clearTimeout(openingDeadline);openingDeadline=null;
     ownerUploadDelta=value.data.ownerUploadDelta===1;binaryNegotiated=networkBinary!==false&&value.data.networkBinaryVersion===NETWORK_BINARY_VERSION;
+    compactOwnerAck=value.data.compactOwnerAck===COMPACT_OWNER_ACK_VERSION;
     active=true;activeSince=clock();onActive(value.data);void pack(socket,serial);}
    else if(value?.type==='ack')acknowledge(value.data);
    else if(value?.type==='event'&&typeof value.event==='string'&&value.data&&typeof value.data==='object')onEvent(value.event,value.data,{eventId:value.id});
@@ -135,6 +140,7 @@ export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,cl
    // changing the page/session identity already encoded in the query string.
    const hashAt=url.indexOf('#'),target=hashAt<0?url:url.slice(0,hashAt),fragment=hashAt<0?'':url.slice(hashAt);
    const queryAt=target.indexOf('?'),query=new URLSearchParams(queryAt<0?'':target.slice(queryAt+1));query.set('textAck','1');query.set('ownedDelta','3');query.set('ownerUploadDelta','1');
+   query.set('compactOwnerAck',String(COMPACT_OWNER_ACK_VERSION));
    if(networkBinary!==false)query.set('networkBinaryVersion',String(NETWORK_BINARY_VERSION));else query.delete('networkBinaryVersion');
    const address=(queryAt<0?target:target.slice(0,queryAt))+'?'+query+fragment;
    socket=new Socket(address,'rf-online-gzip-v1');
@@ -156,7 +162,7 @@ export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,cl
    // small independent record pass an unrelated native event decompressor.
    if(active&&reading&&typeof event.data==='string'&&bytes<=8192){
     try{
-     const value=JSON.parse(event.data);
+     const value=expandEnvelope(JSON.parse(event.data));
      if(value?.type==='ack'&&Object.keys(value).length===2&&Object.hasOwn(value,'data')
        &&value.data&&typeof value.data==='object'&&!Array.isArray(value.data)&&value.data.accepted===true){
       metrics.receivedMessages++;metrics.receivedBytes+=bytes;metrics.independentAckBypasses++;
@@ -181,9 +187,9 @@ export function createOnlineSocket({WebSocket:Socket=globalThis.WebSocket,url,cl
   clearPending(){pending?.onSuperseded?.();pending=null;clearPacking();blockedAt=null;},
   fail(){if(connection)inactive(connection,generation,'coordinator-fallback');},
   close(){stopped=true;generation++;timers.clearTimeout(retry);timers.clearTimeout(openingDeadline);clearPacking();timers.clearTimeout(reading?.deadline);reading=null;pending=null;incoming.length=0;incomingBytes=0;
-   const socket=connection;connection=null;active=false;ownerUploadDelta=false;binaryNegotiated=false;if(socket){socket.onopen=socket.onclose=socket.onerror=socket.onmessage=null;socket.close?.();}},
+   const socket=connection;connection=null;active=false;ownerUploadDelta=false;binaryNegotiated=false;compactOwnerAck=false;if(socket){socket.onopen=socket.onclose=socket.onerror=socket.onmessage=null;socket.close?.();}},
   get active(){return active;},
-  performance(){return {...metrics,initialRetryDelayMs,maximumRetryDelayMs,active,ownerUploadDelta,networkBinaryVersion:binaryNegotiated?NETWORK_BINARY_VERSION:0,bufferedBytes:connection?.bufferedAmount??0,pending:!!pending,
+  performance(){return {...metrics,initialRetryDelayMs,maximumRetryDelayMs,active,ownerUploadDelta,compactOwnerAck,networkBinaryVersion:binaryNegotiated?NETWORK_BINARY_VERSION:0,bufferedBytes:connection?.bufferedAmount??0,pending:!!pending,
    compressionAgeMs:packing?.row?Math.max(0,clock()-packing.startedAt):0,decodeAgeMs:reading?Math.max(0,clock()-reading.startedAt):0,
    decodePending:incoming.length,decodeQueuedBytes:incomingBytes};},
  };

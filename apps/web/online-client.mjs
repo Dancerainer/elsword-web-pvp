@@ -1,7 +1,7 @@
 /** Authenticated room coordinator and optional direct player-state channels. */
 import {OWNERSHIP_PROTOCOL,validateOwnedState,validateCombatPlayback,clearAbsentOwnedLifecycleFields} from '../../packages/online/owned-state.mjs';
 import {createOnlineSocket,compressOnlineText,compressOnlineBytes,packOnlineBinary,decodeOnlineGzip,encodeOnlineEnvelope} from './online-socket.mjs';
-import {encodeNetworkBinary,decodeNetworkBinary,isNetworkBinary,networkJsonByteLength,NETWORK_BINARY_VERSION,NETWORK_BINARY_COMPRESSION_THRESHOLD} from '../../packages/online/network-binary.mjs';
+import {encodeNetworkBinary,decodeNetworkBinary,isNetworkBinary,NETWORK_BINARY_VERSION,NETWORK_BINARY_COMPRESSION_THRESHOLD} from '../../packages/online/network-binary.mjs';
 import {createOwnedRelayDelta} from '../../packages/online/owned-relay-delta.mjs';
 import {ONLINE_POLL_MAXIMUM_BATCH_EVENTS} from '../../packages/online/poll-contract.mjs';
 import {createPeerControl} from './online-peer-control.mjs';
@@ -10,7 +10,7 @@ import {createOwnerUploadDelta} from '../../packages/online/owner-upload-delta.m
 import {buildOwnerUploadPrefix,MAXIMUM_OWNER_UPLOAD_BYTES} from '../../packages/online/owner-upload-prefix.mjs';
 import {encodeOwnedStatus,validateOwnedStatus} from '../../packages/online/owned-status.mjs';
 import {createOwnerBuffSender,createOwnerBuffReceiver,decodeOwnerBuffProtection,OWNER_BUFF_SYNC_VERSION} from '../../packages/online/owner-buff-sync.mjs';
-import {encodeOwnedMotion,validateOwnedMotion} from '../../packages/online/owned-motion.mjs';
+import {encodeOwnedMotion,validateOwnedMotion,packOwnedMotion,unpackOwnedMotion} from '../../packages/online/owned-motion.mjs';
 import {RTC_SIGNAL_VERSION,readRtcSignalIdentity,compareRtcSignalIdentity,rtcSdpUfrag,rtcCandidateUfrag} from '../../packages/online/rtc-signal.mjs';
 import {createBinaryCompressionCache} from '../../packages/online/binary-compression-cache.mjs';
 import {createIceServerRefresh} from './rtc-ice-refresh.mjs';
@@ -339,6 +339,8 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
       if(!activePeer(peer)||peer.channel!==channel)return;
       try{
         if(data.matchId!==peer.context.id||!Number.isSafeInteger(data.sequence)||data.sequence<0)return;
+        const compactMotion=Array.isArray(data.motion);
+        if(compactMotion&&(!peer.control.motionTupleNegotiated||data.motionOnly!==true||Object.keys(data).length!==4)){motionMetrics.rejected++;return;}
         if([1,2].includes(data.motionVersion)){peer.motionSupported=true;peer.motionSupportedVersion=Math.max(peer.motionSupportedVersion,data.motionMaxVersion===2?2:data.motionVersion);}
         if(data.buffSyncVersion===OWNER_BUFF_SYNC_VERSION&&!peer.buffSyncSupported){
           peer.buffSyncSupported=true;
@@ -347,7 +349,7 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
         }
         if(!combatOpen())return;
         if(data.motion){
-          const motion=validateOwnedMotion(data.motion);
+          const motion=compactMotion?unpackOwnedMotion(data.motion,data.sequence):validateOwnedMotion(data.motion);
           if(match?.combatPlaybackVersion!==1||motion.epoch!==roomActors.get(peer.id)?.epoch||motion.frameSeq!==data.sequence){motionMetrics.rejected++;return;}
           if(onEvent('owner-motion',{playerId:peer.id,motion,transport:'rtc-motion'})!==false)motionMetrics.received++;
           if(data.motionOnly===true)return;
@@ -547,9 +549,12 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
       let raw=null;
       try{
         const binary=peer.control.performance().networkBinaryVersion===NETWORK_BINARY_VERSION;
-        const value=typeof event.data==='string'?JSON.parse(event.data):binary&&isNetworkBinary(event.data)
-          ?decodeNetworkBinary(event.data,{maximumBytes:peerMaximumBytes,maximumDecodedBytes:peerMaximumBytes}):null;
-        if(value!==null)raw={value,decodedBytes:typeof event.data==='string'?bytes:networkJsonByteLength(value)};
+        if(typeof event.data==='string')raw={value:JSON.parse(event.data),decodedBytes:bytes};
+        else if(binary&&isNetworkBinary(event.data)){
+          raw=decodeNetworkBinary(event.data,{maximumBytes:peerMaximumBytes,maximumDecodedBytes:peerMaximumBytes,returnMetadata:true});
+        }
+        if(raw?.value===null)raw=null;
+        const value=raw?.value;
         const protocol=['hello','hello-ack','ack','pose-ack'].includes(value?.type);
         if(protocol||value?.type==='actions'){
           if(!protocol&&!combatOpen())return;
@@ -765,7 +770,7 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
         maximumEncodeWaitMs:0,maximumDecodeWaitMs:0,maximumOutboundPending:0,maximumInboundPending:0,sendBackpressureWaits:0,lowWaterWakes:0,rawCriticalBypasses:0,
         criticalBuffBypasses:0,criticalCompressionFallbacks:0,criticalRawFallbackBytes:0,lastFault:null,lastAdapterFault:null},
       route:null,statsJob:null,statsAt:-Infinity,statsUpdatedAt:null,statsStatus:'unavailable'};
-    peer.control=createPeerControl({matchId:ctx.id,clock,gzip:peerGzipEnabled,reliableTransport:true,networkBinary:networkBinaryEnabled,
+    peer.control=createPeerControl({matchId:ctx.id,clock,gzip:peerGzipEnabled,reliableTransport:true,networkBinary:networkBinaryEnabled,motionTuple:true,
       sendValue:(value,metadata)=>{
         if(!activePeer(peer)||!rtcAvailable(peer)||peer.controlChannel?.readyState!=='open'||peer.controlChannel.bufferedAmount>controlHighWater||peer.controlOutbound.length>=64)return false;
         let binary;
@@ -1362,10 +1367,12 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
         // Tiny current movement bypasses action compression/frontier fences.
         // It has no HP, attack/skill state or full-pose receipt authority.
         if(ownerState&&match.combatPlaybackVersion===1&&p.motionSupported){
-          const variant=`${binary}:${p.motionSupportedVersion>=2}`;let wire=motionPayloads.get(variant);
+          const compact=p.control.motionTupleNegotiated;
+          const variant=`${binary}:${p.motionSupportedVersion>=2}:${compact}`;let wire=motionPayloads.get(variant);
           if(wire)directMetrics.sharedMotionEncodings++;
-          else{const value={matchId:p.context.id,sequence:clean.frameSeq,motionVersion:1,motionMaxVersion:2,motionOnly:true,
-              motion:encodeOwnedMotion(latestOwner,{held:clean.held,includeReaction:p.motionSupportedVersion>=2})};
+          else{const motion=encodeOwnedMotion(latestOwner,{held:clean.held,includeReaction:p.motionSupportedVersion>=2});
+            const value={matchId:p.context.id,sequence:clean.frameSeq,...(compact?{}:{motionVersion:1,motionMaxVersion:2}),
+              motionOnly:true,motion:compact?packOwnedMotion(motion):motion};
             wire=encodeOnlineEnvelope(value,{binary,maximumBytes:peerMaximumBytes});motionPayloads.set(variant,wire);directMetrics.motionEncodings++;}
           if(sendPeer(p,wire.binary??wire.text,wire.bytes,{binary:!!wire.binary}))motionMetrics.sent++;
         }

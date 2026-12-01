@@ -285,7 +285,7 @@ for(const compressed of [false,true])test(`negotiated ${compressed?'gzip EWNB':'
   await f.send('a',1);await f.drain();await f.send('b',1);await f.drain();
   await f.send('b',4,true);await f.drain(row=>row.from==='b');
   await f.send('a',7);
-  const delayed=(await f.inputs('a')).findLast(row=>row.value.motionOnly&&row.value.motion.frameSeq===7);
+  const delayed=(await f.inputs('a')).findLast(row=>row.value.motionOnly&&row.value.sequence===7);
   assert.ok(delayed&&isNetworkBinary(delayed.data),'capture actual negotiated production motion');
   f.advance(1501);b.client.send(input,b.report(9));await settle();
   assert.equal(b.client.performance().peerControls.a.failed,true);
