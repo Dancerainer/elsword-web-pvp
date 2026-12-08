@@ -1,8 +1,18 @@
 const $ = id => document.getElementById(id);
-for (const command of ['update','refresh','fullscreen','minimize','maximize','quit','retry','folder','logs']) {
+for (const command of ['change-server','update','refresh','fullscreen','minimize','maximize','quit','retry','folder','logs']) {
   $(command).addEventListener('click', () => window.launcher.action(command).catch(error => { $('message').textContent = error.message; }));
 }
+$('server-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  try{await window.launcher.setServer($('server-address').value);}
+  catch(error){$('message').textContent=error.message;}
+});
 function render(value) {
+  $('change-server').hidden=value.phase!=='checking';
+  const form=$('server-form');
+  const visible=!value.busy && !value.hasGame && ['server','error','full-client-required'].includes(value.phase);
+  if(form.hidden && visible)$('server-address').value=value.serverAddress??'';
+  form.hidden=!visible;
   document.body.classList.toggle('playing', value.phase === 'playing');
   if (value.icon && $('program-icon').getAttribute('src') !== value.icon) {
     $('program-icon').src = value.icon;
@@ -20,7 +30,7 @@ function render(value) {
   $('maximize').textContent = value.maximized ? 'Restore' : 'Maximize';
   if (Number.isFinite(value.progress)) { $('progress').max = 1; $('progress').value = value.progress; }
   else $('progress').removeAttribute('value');
-  $('progress').hidden = ['error','full-client-required'].includes(value.phase);
+  $('progress').hidden = ['server','error','full-client-required'].includes(value.phase);
 }
 window.launcher.onState(render);
 window.launcher.ready().then(render);

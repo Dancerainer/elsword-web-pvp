@@ -29,4 +29,15 @@ async function listenLocalServer(server, preferredPort = 0) {
     return listen(0);
   }
 }
-module.exports = { windowCommand, permittedNavigation, shellSender, listenLocalServer };
+function manualServerOrigin(value) {
+  if(typeof value!=='string' || value.length>2048)throw Error('Enter an IP, hostname or HTTP(S) origin.');
+  const input=value.trim();
+  if(!input)return '';
+  const explicit=/^https?:\/\//i.test(input);
+  const candidate=explicit?input:'http://'+input;
+  if(!/^https?:\/\/(?:\[[a-f0-9:.]+\]|[a-z0-9.-]+)(?::[0-9]+)?\/?$/i.test(candidate))throw Error('Enter an IP, hostname or HTTP(S) origin.');
+  const url=new URL(candidate);
+  if(!explicit && !/:\d+\/?$/.test(input))url.port='4196';
+  return url.origin;
+}
+module.exports = { manualServerOrigin, windowCommand, permittedNavigation, shellSender, listenLocalServer };

@@ -60,11 +60,23 @@ function usesWorldColor(mesh){
 export function createWorldColorView({profile,profileFor}){
   const controller=createWorldColorController({profile,profileFor});
   let materials=[];
+  let origin=[1,1,1];
+  function apply(color){
+    for(const row of materials)for(const [key,base] of row.channels)
+      row.material[key].set(base.r*color[0],base.g*color[1],base.b*color[2]);
+  }
   function restore(){for(const row of materials)for(const [key,base] of row.channels)row.material[key].copyFrom(base);}
   return {
     event(event){controller.event(event);},
-    setEnvironment(environment){
-      restore();controller.clear();materials=[];const seen=new Set();
+    setEnvironment(environment,map){
+      restore();controller.clear();materials=[];
+      const declared=map?.renderWorldSettings?.findLast(row=>row.callee==='SetOriginColor_LUA')?.arguments;
+      origin=map?.sceneId==='elder-wally-castle-roof-stage4' && Array.isArray(declared) &&
+        declared.length===3 && declared.every(c=>Number.isFinite(c) && c>=0 && c<=1)
+        // Scene textures use the glTF linear material pipeline. Convert the
+        // authored display-space modulation before multiplying the material.
+        ? declared.map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4) : [1,1,1];
+      const seen=new Set();
       for(const mesh of environment?.meshes??[]){
         if(!usesWorldColor(mesh))continue;
         const list=mesh.material?.subMaterials??[mesh.material];
@@ -74,11 +86,12 @@ export function createWorldColorView({profile,profileFor}){
           if(channels.length)materials.push({material,channels});
         }
       }
+      apply(origin);
     },
     step(state,dt){const color=controller.step(state,dt);
-      for(const row of materials)for(const [key,base] of row.channels)row.material[key].set(base.r*color[0],base.g*color[1],base.b*color[2]);
+      apply(color.map((channel,index)=>channel*origin[index]));
     },
-    clear(){restore();controller.clear();},
+    clear(){apply(origin);controller.clear();},
     dispose(){restore();materials=[];controller.clear();},
     proof(){return {...controller.proof(),worldMaterials:materials.length};},
   };

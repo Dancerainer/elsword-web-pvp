@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "node tools/build-web.mjs",
-    "start": "node apps/server/dev-server.mjs",
+    "start": "node apps/arena/start.mjs",
+    "start:arena": "node apps/arena/server.mjs",
     "test:source": "node tools/check-public-source.mjs && node --test --test-concurrency=2 tests/combat/core.test.mjs tests/unit/skill-display-v32.test.mjs tests/unit/desktop-launcher.test.mjs tests/server/local-client.test.mjs tests/server/client-update.test.mjs tests/server/online-multimode.test.mjs",
     "test": "node --test tests/server/*.test.mjs tests/integration/*.test.mjs tests/combat/*.test.mjs",
     "test:network": "node --test --test-concurrency=2 tests/unit/netcode-review.test.mjs tests/unit/online-socket-latency.test.mjs tests/unit/playback-start-witness-age-v51.test.mjs tests/server/netcode-review.test.mjs tests/unit/transport-independent-pose-v54.test.mjs tests/unit/relay-ack-priority-v59.test.mjs",

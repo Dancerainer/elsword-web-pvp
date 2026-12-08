@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local arena · Web PvP</title><link rel="stylesheet" href="/arena.css"></head>
+<body><main><header><h1>Local arena</h1><span>Reckless Fist</span></header>
+<section id="setup"><label>Stage <select id="map"><option value="public">Courtyard</option></select></label>
+<button id="practice">Practice</button><button id="duel">Create duel</button>
+<form id="join"><input id="code" placeholder="Room code" aria-label="Room code" required maxlength="12"><button>Join duel</button></form></section>
+<section id="stage" hidden><canvas id="view" aria-label="Arena"></canvas><p id="score"></p><button id="leave">Back to rooms</button></section>
+<p id="status" role="status">Move with the arrow keys. Press Up to jump and Z to strike. The first hit wins.</p>
+</main><script type="module" src="/arena.js"></script></body></html>

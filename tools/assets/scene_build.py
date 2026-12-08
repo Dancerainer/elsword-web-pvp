@@ -212,13 +212,13 @@ def write_glb(exporter, path, extras):
                      struct.pack('<2I', len(buf), 0x004e4942) + buf)
 
 
-def build(source_root, output, source_scene=DEFAULT_SCENE, scene_id=SCENE_ID):
+def build(source_root, output, source_scene=DEFAULT_SCENE, scene_id=SCENE_ID, *, catalog=None):
     source_root, output = source_root.resolve(), output.resolve()
     own_root = Path(__file__).resolve().parents[2]
     if not output.is_relative_to(own_root / 'artifacts' / 'scene'):
         raise ValueError('Generated output must remain inside this worktree artifacts/scene')
     output.mkdir(parents=True, exist_ok=True)
-    catalog = Catalog(source_root)
+    catalog = catalog if catalog is not None else Catalog(source_root)
     scene_path = catalog.lookup(source_scene)
     scene = recover(scene_path.read_bytes())
     line_name = next(c['arguments'][0] for c in scene['calls'] if c['callee'] == 'SetLineMap')

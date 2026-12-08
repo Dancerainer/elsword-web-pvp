@@ -870,7 +870,7 @@ async function loadBattleMap(sceneId,versions={}){
     setNativeMapTransparentLayers(environment.meshes,mapManifest);
     mapUvScroll=createMapUvScroll(environment.meshes,mapManifest);effectsView?.setMap(mapManifest);
     currentMapVersions={sceneId,mapCollisionSha256:mapManifest.collision.sha256,mapGeometrySha256:mapManifest.geometry.sha256};
-    worldColorView.setEnvironment(environment);
+    worldColorView.setEnvironment(environment,mapManifest);
     if(geometry)nativeRuntime={...nativeRuntime,geometry};
     const projection=mapProjection(mapManifest,preset.cameraAdapter.verticalFovRadians);
     camera.minZ=projection.minZ;camera.maxZ=projection.maxZ;camera.fov=projection.fov;cameraTracking=null;resize();

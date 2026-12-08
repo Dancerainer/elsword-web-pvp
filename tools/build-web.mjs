@@ -25,4 +25,5 @@ for (const chunk of previousChunks) {
   const file = path.join(outputDir, chunk.name);
   if (!emitted.has(file)) await unlink(file);
 }
-console.log('Built authenticated profession workbench.');
+await build({entryPoints:[path.join(root,'apps/arena/roof.mjs')],outfile:path.join(outputDir,'arena-roof.js'),bundle:true,format:'esm',target:'es2022',minify:true,legalComments:'eof'});
+console.log('Built web client and local arena.');
