@@ -74,6 +74,7 @@ async function action(command) {
     case 'quit': app.quit(); break;
     case 'logs': await shell.openPath(DATA); break;
     case 'folder': await shell.openPath(app.isPackaged ? path.dirname(process.execPath) : ROOT); break;
+    case 'offline': return beginOffline();
     case 'refresh':
       if (state.busy) return;
       if (!game || !await confirmAction('Reload the game? This may interrupt your current match.','Reload game')) return;
@@ -116,7 +117,14 @@ async function openGame() {
   const contents = view.webContents;
   configureKeys(contents);
   contents.setWindowOpenHandler(() => ({action:'deny'}));
-  contents.on('will-navigate', (event,url) => { if (!permittedNavigation(url,origin)) event.preventDefault(); });
+  contents.on('will-navigate', (event,url) => {
+    if(url===origin+'/offline'&&activePartition!=='persist:offline-practice'){
+      event.preventDefault();void beginOffline();return;
+    }
+    if(url===origin+'/exit'&&activePartition==='persist:offline-practice'){
+      event.preventDefault();void stopGame().then(()=>emit({phase:'server',title:'Choose a server',message:'',detail:'',busy:false}));return;
+    }
+    if (!permittedNavigation(url,origin)) event.preventDefault(); });
   contents.on('will-redirect', (event,url) => { if (!permittedNavigation(url,origin)) event.preventDefault(); });
   contents.on('will-prevent-unload', event => event.preventDefault());
   contents.on('render-process-gone', (_event,details) => {
@@ -190,6 +198,37 @@ async function boot() {
     log('Startup failed: ' + error.message);
     if (!closing) { await stopGame(); emit({phase:'error',title:'Unable to start',message:'Check your connection and files, then try again.\n'+error.message,detail:'Interrupted updates restore the previous files. Check the diagnostic log for details.',progress:undefined,busy:false}); }
   }
+}
+function beginOffline(){
+  if(closing || (state.busy && state.phase!=='checking'))return;
+  const previous=startup;
+  if(state.phase==='checking')controller?.abort();
+  emit({phase:'offline-loading',title:'Offline practice',message:'Opening installed practice resources…',detail:'',busy:true});
+  startup=(async()=>{
+    try{
+      await previous;await stopGame();if(closing)return;
+      const load=file=>import(pathToFileURL(path.join(ROOT,file)).href);
+      const {recoverClientUpdate}=await load('apps/local-client/updater.mjs');
+      await recoverClientUpdate(ROOT);
+      const manifest=JSON.parse(fs.readFileSync(path.join(ROOT,'client-manifest.json'),'utf8'));
+      const {verifyClientFiles}=await load('apps/local-client/client.mjs');
+      await verifyClientFiles(ROOT,manifest);
+      if(closing)return;
+      const {createOfflinePractice}=await load('apps/server/offline-practice.mjs');
+      local=await createOfflinePractice({root:ROOT,assetRoot:path.join(ROOT,'assets'),
+        inventory:manifest.assets,profileDir:path.join(DATA,'offline-practice')});
+      const portFile=path.join(DATA,'offline-port.json');
+      let port=0;
+      try{const value=JSON.parse(fs.readFileSync(portFile,'utf8'));if(Number.isInteger(value)&&value>1023&&value<65536)port=value;}catch{}
+      const assigned=await listenLocalServer(local.server,port);
+      fs.writeFileSync(portFile,JSON.stringify(assigned));
+      activePartition='persist:offline-practice';
+      if(!closing)await openGame();
+    }catch(error){
+      await stopGame();if(!closing)emit({phase:'error',title:'Unable to open local practice',message:error.message,detail:'',busy:false});
+    }
+  })();
+  return startup;
 }
 function begin() {
   if (state.busy && startup) return startup;

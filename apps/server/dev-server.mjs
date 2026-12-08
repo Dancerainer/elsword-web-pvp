@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {offlineEntry} from '../local-client/offline-entry.mjs';
 import {NETWORK_BINARY_VERSION} from '../../packages/online/network-binary.mjs';
 import {realpathSync} from 'node:fs';
 import {isIP} from 'node:net';
@@ -71,7 +72,7 @@ function pollJson(req, res, data) {
 }
 
 export async function createDevServer({ root = ROOT, credentials, additionalCredentials, sessionSeconds = 3600,
-  assetRoot = path.join(root, 'artifacts'), accountRoot = path.join(root, 'runtime'), publicOrigin = null, credentialsFileSystem,
+  requireFullRoster = false, assetRoot = path.join(root, 'artifacts'), accountRoot = path.join(root, 'runtime'), publicOrigin = null, credentialsFileSystem,
   driverFactory, onlineVersions = {}, heartbeatSeconds = 5, heartbeatTimeoutSeconds = 20,
   disconnectGraceMs = 2500, now = Date.now, createPlayerAccount = credentials === undefined, rtcIceServers = [], peerMode = 'hybrid',
   disconnectTimers = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout},
@@ -183,6 +184,10 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
       if (error.code !== 'ERR_MODULE_NOT_FOUND' || !String(error.message).includes('battle-driver.mjs')) throw error;
       driverFactory = null;
     }
+  }
+  if(requireFullRoster){
+    const missing=PROFESSION_IDS.filter(id=>driverFactory?.professions?.[id]!==true);
+    if(missing.length)throw Error('Full server requires all twelve professions. Unavailable: '+missing.join(', '));
   }
   const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
   const streams = new Map(), streamClosures = new Map(), socketRelays=new Map(),downstreamRelays=new Map();
@@ -595,6 +600,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
     try {
       const url = new URL(req.url, 'http://localhost');
       const pathname = decodeURIComponent(url.pathname);
+      if(pathname==='/offline')return openOffline(req,res);
       const cookie = req.headers.cookie?.match(/(?:^|;\s*)rf_session=([A-Za-z0-9_-]+)/)?.[1];
       expireSessions();
       const session = sessions.get(cookie);
@@ -1262,6 +1268,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
     }catch{socket.destroy();}
   });
   const scheduler = setInterval(() => { expireSessions(); online.tick().catch(() => {}); }, 250); scheduler.unref();
+  const openOffline=offlineEntry(server,{root,assetRoot,profileDir:path.join(accountRoot,'offline-practice')});
   server.on('connection',socket=>updateBandwidth.attachSocket(socket));
   const keepAlive = setInterval(() => { for (const stream of streams.values()) if (stream.transport !== 'poll') stream.write(': keepalive\n\n',{replaceKey:'keepalive'}); }, 5000); keepAlive.unref();
   server.once('close', () => {
@@ -1284,6 +1291,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const { server, account, playerAccount } = await createDevServer({
+    requireFullRoster:process.env.RF_REQUIRE_FULL_ROSTER==='1',
     assetRoot: process.env.RF_ASSET_ROOT || path.join(ROOT, 'artifacts'),
     accountRoot: process.env.RF_ACCOUNT_ROOT || path.join(ROOT, 'runtime'),
     clientUpdateRoot:process.env.RF_CLIENT_UPDATE_ROOT||path.join(path.dirname(process.env.RF_ACCOUNT_ROOT||path.join(ROOT,'runtime/accounts')),'client-updates'),

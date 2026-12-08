@@ -50,7 +50,7 @@ export async function startLobbyShell({document=globalThis.document,window=globa
  const gate=createAudioGestureGate({target:window});
  const [audioManifest,feedbackAudio,ui,keyPreferences,mapStatus]=await Promise.all([
   data('/assets/audio/lobby/manifest.json'),data('/assets/audio/feedback-v26/manifest.json'),data('/assets/ui/online/manifest.json'),
-  data('/api/key-preferences'),data('/api/online/maps')]);
+  data('/api/key-preferences'),data(session.offlinePractice?'/api/practice/maps':'/api/online/maps')]);
  Object.assign(audioManifest.files,{queueStart:feedbackAudio.files['Battle_Atena_Start.ogg'],queueCancel:feedbackAudio.files['Battle_Atena_Fail.ogg'],
   matchSuccess:feedbackAudio.files['Battle_Atena_Success.ogg'],skillEquip:feedbackAudio.files['Skill_Equip.ogg'],skillUnequip:feedbackAudio.files['Skill_UnEquip.ogg']});
  const audio=createInterfaceAudio({manifest:audioManifest,storage,canPlay:()=>gate.allowed,target:window,document,
@@ -66,7 +66,7 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   online.close();lobby?.dispose();configPanel?.dispose();keyDialog?.destroy();guildPanel?.dispose();audio.dispose();gate.dispose();
   document.body.classList.remove('light-lobby');window.removeEventListener('pagehide',pagehide);return true;
  }
- const release=createLobbyHandoffRelease({requestHandoff:()=>online.api('/api/online/handoff','POST',{pageInitToken}),
+ const release=session.offlinePractice ? async()=>{closeLocal();return null;} : createLobbyHandoffRelease({requestHandoff:()=>online.api('/api/online/handoff','POST',{pageInitToken}),
   acceptToken:token=>{app.dataset.pageInitToken=token;if(window.webpvpLobbyHandoff)window.webpvpLobbyHandoff.pageInitToken=token;
     window.dispatchEvent(new window.Event('webpvp-page-identity'));},
   closeLocal,isClosed:()=>released});
@@ -146,7 +146,7 @@ export async function startLobbyShell({document=globalThis.document,window=globa
  async function confirmConfiguration(){if(!canEdit()||configPanel.busy)throw Error('Skill setup is saving or locked');
   const selected=professionId;await configuration.confirm(selected);
   if(!canEdit()||professionId!==selected)throw Error('Class changed. Review your setup and try again.');return selected;}
- lobby=createOnlineLobby({host,username:session.username,role:session.role,nickname:session.nickname??session.username,
+ lobby=createOnlineLobby({offline:session.offlinePractice,host,username:session.username,role:session.role,nickname:session.nickname??session.username,
   initialStatus:session.online,modes:session.modes??session.online?.modes,maps:mapStatus.maps,defaultSceneId:mapBackground?.sceneId??mapStatus.defaultSceneId??DEFAULT_SCENE_ID,
   professionId,professions:session.professions,professionFlags:session.professionFlags,professionDiagnostics:session.professionDiagnostics,
   costumes,assetUrl,resourceDelivery:session.resourceDelivery,
@@ -169,11 +169,13 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   onModeChange:(mode,enabled)=>online.api('/api/online/modes','POST',{mode,enabled}),
   onCapacitySave:limits=>online.setRoomCapacity(limits),onMapChange:(mapId,enabled)=>online.api('/api/online/maps','POST',{mapId,enabled}),
   onAccountCreate:(username,password)=>online.api('/api/admin/accounts','POST',{username,password})});
- workbench.querySelector('#logout').onclick=async()=>{if(transitioning)return;await online.api('/api/logout','POST');closeLocal();window.location.assign('/');};
+ if(session.offlinePractice)workbench.querySelector('#logout').textContent='Leave offline practice';
+ workbench.querySelector('#logout').onclick=async()=>{if(session.offlinePractice){closeLocal();window.location.assign('/exit');return;}if(transitioning)return;await online.api('/api/logout','POST');closeLocal();window.location.assign('/');};
  window.webpvpLobby={proof:()=>({mode:transitioning||preparingMatch?'loading':'lobby',professionId,modelLoads:0,nativeRuntimeLoads:0,
   background:{sceneId:mapBackground?.sceneId??mapStatus.defaultSceneId??DEFAULT_SCENE_ID,kind:mapBackground?'retired-map-image':'default-image'},battleRetirement,
-  configuration:configuration.proof(),onlineConnected:!released,transitioning,released,preparingMatchId:preparingMatch?.id??null}),events:()=>structuredClone(events)};
- await online.open();if(!transitioning&&!released){status.textContent='';lobby.history(await online.api('/api/history'));}
+  configuration:configuration.proof(),onlineConnected:!session.offlinePractice&&!released,transitioning,released,preparingMatchId:preparingMatch?.id??null}),events:()=>structuredClone(events)};
+ if(session.offlinePractice)status.textContent='Offline practice';
+ else await online.open();if(!session.offlinePractice&&!transitioning&&!released){status.textContent='';lobby.history(await online.api('/api/history'));}
  if(session.online?.match&&!transitioning)void handoff({kind:'online',match:session.online.match});
  return {configuration,lobby,configPanel,keyDialog,guildPanel,online,handoff,release};
 }

@@ -618,7 +618,7 @@ $('#export').onclick=async()=>{
     const saved=await response.json();if(!response.ok)throw Error(saved.error);say('Trace saved: '+saved.file);
   }catch(error){say('Failed to save trace: '+error.message);}
 };
-$('#logout').onclick=async()=>{active=false;resultPresentation.clear();professionSwitch.dispose();closeDiagnostics();guildPanel.dispose();interfaceAudio?.dispose();stopSounds();inputBuffer.clear();awakeningBeadView?.dispose();wayOfSwordParticles?.dispose();wayOfSwordHud?.dispose();addSummonView?.dispose();engine.stopRenderLoop();await fetch('/api/logout',{method:'POST',headers:sessionRequestHeaders()});location.reload();};
+$('#logout').onclick=async()=>{if(bootSession.offlinePractice){location.assign('/exit');return;}active=false;resultPresentation.clear();professionSwitch.dispose();closeDiagnostics();guildPanel.dispose();interfaceAudio?.dispose();stopSounds();inputBuffer.clear();awakeningBeadView?.dispose();wayOfSwordParticles?.dispose();wayOfSwordHud?.dispose();addSummonView?.dispose();engine.stopRenderLoop();await fetch('/api/logout',{method:'POST',headers:sessionRequestHeaders()});location.reload();};
 
 function cleanName(name){return cleanSkillText(name).replace(/\s+/g,' ');}
 function collectPresentationProof(){
@@ -781,7 +781,7 @@ function returnToLobby(){
   if(onlineTransportError){
     lobby?.error(onlineTransportError.message);say(onlineTransportError.message);
     for(const action of ['queue1v1','queue','queue3v3']){const button=lobby?.root?.querySelector('[data-action="'+action+'"]');if(button)button.disabled=true;}
-  }else online?.api('/api/history').then(h=>{if(!onlineTransportError)lobby.history(h);}).catch(e=>{if(!onlineTransportError)lobby.error(e.message);});
+  }else if(!bootSession.offlinePractice)online?.api('/api/history').then(h=>{if(!onlineTransportError)lobby.history(h);}).catch(e=>{if(!onlineTransportError)lobby.error(e.message);});
 }
 // A lobby return owns no battle renderer. Capture the current map after all
 // actors, shadows and effects are removed, then retire the entire battle scope.
@@ -799,11 +799,13 @@ async function returnToLightLobby(){
     // the acknowledged page identity; no second session is opened early.
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     const token=document.querySelector('#app').dataset.pageInitToken;
+    if(!bootSession.offlinePractice){
     const ack=await online.api('/api/online/handoff','POST',{pageInitToken:token});
     if(ack?.ok!==true||typeof ack.pageInitToken!=='string'||!/^[A-Za-z0-9_-]{8,100}$/.test(ack.pageInitToken))
       throw TypeError('Invalid lobby handoff acknowledgement');
     document.querySelector('#app').dataset.pageInitToken=ack.pageInitToken;
     window.dispatchEvent(new Event('webpvp-page-identity'));
+    }
     online.close();online.clearMatch();mapGeneration++;practiceGeneration++;pvpPractice?.stop();
     engine.stopRenderLoop();resizeObserver.disconnect();battleLifetime.abort();
     professionSwitch.dispose();pickerDialog.destroy();keyDialog?.destroy();guildPanel.dispose();
@@ -1343,8 +1345,8 @@ async function initializeOnline(session){
       }
     }
   }});
-  const mapStatus=await online.api('/api/online/maps');
-  lobby=createOnlineLobby({host:$('.viewport'),username:session.username,role:session.role,nickname:session.nickname??session.username,initialStatus:session.online,modes:session.modes??session.online?.modes,maps:mapStatus.maps,defaultSceneId:currentMapVersions.sceneId??selectedPracticeMap,
+  const mapStatus=await online.api(session.offlinePractice?'/api/practice/maps':'/api/online/maps');
+  lobby=createOnlineLobby({offline:session.offlinePractice,host:$('.viewport'),username:session.username,role:session.role,nickname:session.nickname??session.username,initialStatus:session.online,modes:session.modes??session.online?.modes,maps:mapStatus.maps,defaultSceneId:currentMapVersions.sceneId??selectedPracticeMap,
     resourceDelivery:session.resourceDelivery, onResourceDeliverySave:enabled=>online.api('/api/admin/resource-delivery','POST',{enabled}),
     professionId:session.professionId??professionId,professions:session.professions,professionFlags:session.professionFlags,professionDiagnostics:session.professionDiagnostics,
     costumes:costumePreferences,onCostumeChange:selectCostume,assetUrl,
@@ -1373,7 +1375,7 @@ async function initializeOnline(session){
   for(const id of diagnosticIds){const button=$('#'+id),callback=button?.onclick;if(button&&callback)button.onclick=(...args)=>{if(mode==='practice'&&(session.role==='gm'||practiceControlIds.has(id)))return callback(...args);};}
   mode=lobbyHandoff?'loading':'lobby';paused=true;lobby.show(mode==='lobby');updateModeControls();
   try{const handedOff=await lobbyHandoff?.release?.();if(handedOff?.pageInitToken){online.setPageInitToken(handedOff.pageInitToken);currentSession.pageInitToken=handedOff.pageInitToken;}
-    await online.open();if(!onlineTransportError)lobby.history(await online.api('/api/history'));}
+    if(!session.offlinePractice)await online.open();if(!session.offlinePractice&&!onlineTransportError)lobby.history(await online.api('/api/history'));}
   catch(error){if(!onlineTransportError){handleOnlineError(error);if(!onlineTransportError)throw error;}}
 }
 

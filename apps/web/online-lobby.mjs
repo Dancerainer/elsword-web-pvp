@@ -6,7 +6,7 @@ import {DEFAULT_SCENE_ID,mapDisplayName} from '../../packages/online/map-pool.mj
 import {PROFESSION_IDS,PROFESSION_DISPLAY_ORDER,PROFESSIONS,effectiveProfessionFlags,normalizeProfessionId,selectEnabledProfession} from '../../packages/professions/catalog.mjs';
 import {createLobbyModePreference,availableLobbyMode} from './lobby-mode-preference.mjs';
 
-export function createOnlineLobby({host,username,role,nickname=username,initialStatus,modes=DEFAULT_MODE_FLAGS,maps=[],defaultSceneId=DEFAULT_SCENE_ID,professionId='RF',professions,professionFlags=professions,professionDiagnostics=[],costumes={},resourceDelivery,onResourceDeliverySave,onCostumeChange,onProfessionChange,onProfessionToggle,onEffectiveProfessionChange,onNicknameSave,onSkills,onKeys,onGuild,onPractice,onPractice2v2,onQueue,onCancel,onModeChange,onCapacitySave,onMapChange,onAccountCreate,assetUrl=url=>url,clock}){
+export function createOnlineLobby({offline=false,host,username,role,nickname=username,initialStatus,modes=DEFAULT_MODE_FLAGS,maps=[],defaultSceneId=DEFAULT_SCENE_ID,professionId='RF',professions,professionFlags=professions,professionDiagnostics=[],costumes={},resourceDelivery,onResourceDeliverySave,onCostumeChange,onProfessionChange,onProfessionToggle,onEffectiveProfessionChange,onNicknameSave,onSkills,onKeys,onGuild,onPractice,onPractice2v2,onQueue,onCancel,onModeChange,onCapacitySave,onMapChange,onAccountCreate,assetUrl=url=>url,clock}){
   const document=host.ownerDocument,root=document.createElement('section');root.className='online-lobby';
   const browser=document.defaultView??globalThis;
   let storage=null;try{storage=browser.localStorage;}catch{}
@@ -251,6 +251,10 @@ export function createOnlineLobby({host,username,role,nickname=username,initialS
       const control=modeButtons.get(matchMode);if(control){control.disabled=busy;control.textContent=matchMode+': '+(enabled?'Enabled':'Disabled');control.setAttribute('aria-checked',String(enabled));control.title=enabled?'Disable '+matchMode+' matchmaking':'Enable '+matchMode+' matchmaking';}
     }
     matchStart.disabled||=buttons.get(queueActions[selectedMode]).disabled;
+    if(offline){
+      for(const action of [...Object.values(queueActions),'cancel'])buttons.get(action).disabled=true;
+      matchStart.disabled=true;gmEntry.disabled=true;matchDescription.textContent='Offline practice';
+    }
     showAccount();
   }
   function setNickname(value){saved=value?.nickname??value??username;input.value=saved;render();}

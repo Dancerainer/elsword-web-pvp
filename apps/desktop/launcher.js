@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-for (const command of ['change-server','update','refresh','fullscreen','minimize','maximize','quit','retry','folder','logs']) {
+for (const command of ['offline','change-server','update','refresh','fullscreen','minimize','maximize','quit','retry','folder','logs']) {
   $(command).addEventListener('click', () => window.launcher.action(command).catch(error => { $('message').textContent = error.message; }));
 }
 $('server-form').addEventListener('submit',async event=>{
@@ -9,6 +9,7 @@ $('server-form').addEventListener('submit',async event=>{
 });
 function render(value) {
   $('change-server').hidden=value.phase!=='checking';
+  $('offline').hidden=!['checking','server','error','full-client-required'].includes(value.phase);
   const form=$('server-form');
   const visible=!value.busy && !value.hasGame && ['server','error','full-client-required'].includes(value.phase);
   if(form.hidden && visible)$('server-address').value=value.serverAddress??'';

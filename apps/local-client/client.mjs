@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {offlineEntry} from '../local-client/offline-entry.mjs';
 import https from 'node:https';
 import path from 'node:path';
 import {createReadStream} from 'node:fs';
@@ -69,6 +70,7 @@ export async function createLocalClient({root=ROOT,manifest,remoteOrigin,configP
     if(!allowed(req))return json(res,403,{error:'local-origin-denied'});
     try{
       const url=new URL(req.url,'http://local'),pathname=decodeURIComponent(url.pathname);
+      if(pathname==='/offline')return openOffline(req,res);
       if(pathname==='/api/local-client')return json(res,200,{schemaVersion:1,localResourceClient:true,buildSha256:manifest.buildSha256,assetCount:Object.keys(manifest.assets).length,updateState});
       if(updateState?.status==='full-client-required'){
         if(pathname==='/'&&req.method==='GET'){
@@ -146,6 +148,7 @@ export async function createLocalClient({root=ROOT,manifest,remoteOrigin,configP
     request.on('response',response=>{response.resume();socket.end('HTTP/1.1 '+response.statusCode+' Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');});
     request.on('error',()=>socket.destroy());socket.once('close',()=>request.destroy());request.end();
   });
+  const openOffline=offlineEntry(server,{root,assetRoot:path.join(root,'assets'),inventory:manifest.assets,profileDir:path.join(root,'runtime/offline-practice')});
   return {server,close:async()=>{for(const request of upstreams)request.destroy();for(const socket of sockets)socket.destroy();agent.destroy();if(server.listening)await new Promise(resolve=>server.close(resolve));}};
 }
 

@@ -2,23 +2,27 @@
 
 web pvp is a browser-based reconstruction of arena combat from the North American 2016 Elsword client. The current roster covers twelve professions across Elsword, Raven, Elesis and Add. Players can practice locally and join online rooms. The combat runtime can also replay input without a browser.
 
-## Play from a clean checkout
+## Host the full twelve-class game
 
-With Node.js 24, run `node apps/arena/server.mjs`, then open the local address printed in the terminal. The Courtyard, RF combat profile and first-hit duel use only tracked source. Choose **Practice** for a stationary opponent. For two players, choose **Create duel**, copy the room code, then join from a second tab or browser. Arrow keys move and jump; Z strikes. The server decides the result for both players.
-
-To play with your extracted 2016 NA files, see [Import the castle roof and RF](docs/LOCAL_ARENA.md). The arena has its own stage art, contact shapes and first-hit rules. The full twelve-profession client and its native modules have additional input requirements.
-
-## Run a development server
-
-Use Node.js 24 and pnpm 10. Run commands from the repository root.
+Install Node.js 24 and pnpm 10. From the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-pnpm start
+node apps/arena/start.mjs --client "/path/to/your/full-web-pvp-desktop-package"
 ```
 
-The development server listens on `http://127.0.0.1:4196` by default. The full twelve-profession client requires prepared game resources and native modules in `artifacts/`. The repository contains the source code, converters and configuration contracts. Supply your own authorized game inputs or a compatible prepared resource tree. The web bundle alone cannot supply models, maps, audio or native modules. See the [source guide](docs/SOURCES.md) and [native build guide](docs/NATIVE_SOURCE_ROUTE.md).
+The command reads the package's asset manifest and verifies each local asset before starting the server. It accepts the extracted desktop directory or its content directory. If prepared full assets are already in `artifacts/`, run `pnpm start`. You can also set `RF_ASSET_ROOT` to a prepared full asset tree. Startup checks availability of all twelve professions. The default listener is loopback; open the address printed by the server. Login accounts and settings are created on your own computer.
+
+A source checkout alone currently lacks the 2016 graphics, animation, sound and native runtime binaries. Game assets and reference-code binaries are outside the project's MIT grant. The extracted KOM files alone cannot replace the native runtime. Complete source-only hosting remains pending a redistributable full input set.
+
+## Offline practice
+
+On a computer with the full local assets, choose **Offline practice** on the local login page or desktop update screen. The desktop shortcut also works with the network disconnected. Choose a class and costume, save a nickname, edit skill slots and keys, select a map and enter practice. Matchmaking controls are disabled. The offline host listens on loopback, creates no login account and keeps your practice preferences separate from online accounts. Use **Leave offline practice** to return.
+
+## Source-only sample arena
+
+For a two-player first-hit sample without external game inputs, run `node apps/arena/server.mjs`. [Import the castle roof and RF](docs/LOCAL_ARENA.md) describes that sample's optional asset import.
 
 ## Connect to your server
 

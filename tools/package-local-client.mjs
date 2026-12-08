@@ -37,7 +37,8 @@ export async function packageLocalClient({root=ROOT,snapshot,destination,nodeBin
     await copy(path.join(root,file),file);
   }
   await browser('dist/game.js');await copy(path.join(root,'dist/game.css'),'dist/game.css');
-  for(const file of ['apps/web/index.html','apps/web/login.mjs','apps/web/login.css','apps/local-client/client.mjs','apps/local-client/server-config.mjs','apps/local-client/updater.mjs','apps/local-client/update-contract.mjs','apps/local-client/update-messages.mjs','apps/server/asset-path-aliases.mjs'])await copy(path.join(root,file),file);
+  await copy(path.join(root,'dist/offline-practice.mjs'),'apps/server/offline-practice.mjs');
+  for(const file of ['apps/local-client/offline-entry.mjs','apps/web/index.html','apps/web/login.mjs','apps/web/login.css','apps/local-client/client.mjs','apps/local-client/server-config.mjs','apps/local-client/updater.mjs','apps/local-client/update-contract.mjs','apps/local-client/update-messages.mjs','apps/server/asset-path-aliases.mjs'])await copy(path.join(root,file),file);
   for(const file of ['Start-Client.bat','Open-Client.ps1'])await copy(path.join(root,'apps/local-client',file),file);
   await copy(nodeBinary,'runtime/node.exe');
   // Bundle an installed runtime, no npm install or administrator setup on player PCs.

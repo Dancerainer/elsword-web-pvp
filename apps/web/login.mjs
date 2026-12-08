@@ -1,4 +1,6 @@
 const app = document.querySelector('#app');
+const offlineEntry=document.querySelector('#offline-entry');
+if(offlineEntry && ['127.0.0.1','localhost','[::1]'].includes(globalThis.location?.hostname))offlineEntry.hidden=false;
 // Original UI click cue; login shares the saved, quiet-at-low-values volume.
 let loginClickAudio=null;
 app.addEventListener?.('click',event=>{

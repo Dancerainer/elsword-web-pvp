@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 await import('./validation/build-lobby-config-v45.mjs');
 await mkdir(`${root}dist`, { recursive: true });
+await build({entryPoints:[path.join(root,'apps/server/offline-practice.mjs')],outfile:path.join(root,'dist/offline-practice.mjs'),platform:'node',format:'esm',bundle:true,target:'node24',minifyWhitespace:true});
 const outputDir = path.join(root, 'dist');
 const previousChunks = (await readdir(outputDir, {withFileTypes: true}))
   .filter(entry => entry.isFile() && /-[A-Z0-9]{8}\.js(?:\.map)?$/.test(entry.name));
