@@ -1,4 +1,5 @@
 import path from 'node:path';
+import {installRuntime} from './install-runtime.mjs';
 import {access,readFile} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -19,9 +20,20 @@ if(args.length){
     if(hash.digest('hex')!==digest)throw Error('Damaged full client asset: '+name);
   }
 }
-try{await access(path.join(assets,'native/manifest.json'));}
-catch{throw Error('Full twelve-class resources are missing. Use --client with an authorized full Web PvP package, or set RF_ASSET_ROOT to a prepared asset tree.');}
 await access(path.join(root,'dist/game.js')).catch(()=>{throw Error('Build the web client first with pnpm build.');});
+try {
+  await access(path.join(assets,'native/manifest.json'));
+  if (!args.length && process.env.RF_ASSET_ROOT === undefined) {
+    // Ignore leftovers from the sample arena and incomplete native builds.
+    await access(path.join(assets,'scene/catalog.json'));
+    await access(path.join(assets,'ui/skills/de/catalog.json'));
+  }
+} catch (error) {
+  if (args.length || process.env.RF_ASSET_ROOT !== undefined || error.code !== 'ENOENT') {
+    throw Error('Cannot read native/manifest.json from the selected asset root.', {cause: error});
+  }
+  assets = await installRuntime();
+}
 process.env.RF_ASSET_ROOT=assets;
 process.env.RF_REQUIRE_FULL_ROSTER='1';
 if(process.env.RF_RESOURCE_DELIVERY===undefined && ['127.0.0.1','localhost','::1'].includes(process.env.RF_HOST??'127.0.0.1'))process.env.RF_RESOURCE_DELIVERY='1';

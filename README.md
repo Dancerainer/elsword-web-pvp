@@ -4,17 +4,27 @@ web pvp is a browser-based reconstruction of arena combat from the North America
 
 ## Host the full twelve-class game
 
-Install Node.js 24 and pnpm 10. From the repository root:
+Use Node.js 24, pnpm 10 or 11 and `tar` on PATH. A fresh checkout needs internet access for dependencies and the first runtime download. Allow about 2 GB of free space for the runtime during installation.
 
 ```sh
+git clone https://github.com/Dancerainer/elsword-web-pvp.git
+cd elsword-web-pvp
 pnpm install --frozen-lockfile
 pnpm build
-node apps/arena/start.mjs --client "/path/to/your/full-web-pvp-desktop-package"
+pnpm start
 ```
 
-The command reads the package's asset manifest and verifies each local asset before starting the server. It accepts the extracted desktop directory or its content directory. If prepared full assets are already in `artifacts/`, run `pnpm start`. You can also set `RF_ASSET_ROOT` to a prepared full asset tree. Startup checks availability of all twelve professions. The default listener is loopback; open the address printed by the server. Login accounts and settings are created on your own computer.
+Open [the local server](http://127.0.0.1:4196/) in your browser. Choose **Offline practice** to play immediately. For online rooms, use the locally generated player credentials in `runtime/dev-player-account.json`. Keep the admin account, passwords and server settings private. The default listener accepts local connections only. See [server setup](docs/PUBLIC_ONLINE.md) to let other people connect.
 
-A source checkout alone currently lacks the 2016 graphics, animation, sound and native runtime binaries. Game assets and reference-code binaries are outside the project's MIT grant. The extracted KOM files alone cannot replace the native runtime. Complete source-only hosting remains pending a redistributable full input set.
+The first start fetches the [v11 runtime](https://github.com/Dancerainer/elsword-web-pvp/releases/tag/runtime-v11-20261213) from GitHub Releases. It includes all twelve professions, converted assets and ten precompiled WebAssembly modules. No desktop installation, KOM extraction or native compiler is needed. The download is about 514 MB in 34 archives. The installer checks each SHA-256 and the extracted file tree against the [pinned inventory](apps/arena/runtime-release.json). Later starts verify the local cache without downloading it again. These game materials and reference-derived binaries are outside the project MIT license.
+
+### Download options and troubleshooting
+
+- To prepare just the runtime, run `pnpm run runtime:install`. To retry an interrupted download, repeat the command. Completed archives are reused. If a cached installation is damaged, move its `assets` directory aside before retrying.
+- If GitHub downloads are blocked on the server, copy the 34 release `.tar.gz` files into one folder. Set `RF_RUNTIME_ARCHIVES` to that folder and run `pnpm run runtime:install`. Leave them compressed. The local installer performs the same checks.
+- With a prepared asset tree, set `RF_ASSET_ROOT` to the directory containing `native/` and `scene/`. An existing full `artifacts/` tree also takes precedence over automatic installation. Move old partial builds aside before switching to release assets.
+- With a full Web PvP desktop package, run `node apps/arena/start.mjs --client "/path/to/desktop-package"` after the build. This checks the package manifest and skips the release download.
+- For the ten modules alone, see [the native runtime guide](docs/NATIVE_SOURCE_ROUTE.md) and [the v11 ABI](docs/NATIVE_ABI.md).
 
 ## Offline practice
 
