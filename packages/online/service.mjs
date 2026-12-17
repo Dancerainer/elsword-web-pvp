@@ -501,7 +501,7 @@ export function createOnlineService({driverFactory = null, accountStore, version
       for(const p of match.players)if(p.connected)emit(p.username,'match',publicMatch(match));
       return {ok:true};
     },
-    submitInput(username, body, {ownerReceipt:requestOwnerReceipt=false}={}) {
+    submitInput(username, body, {ownerReceipt:requestOwnerReceipt=false,inputBytes}={}) {
       const envelope=inputEnvelope(body),match=activeMatch(username,envelope.matchId),remote=match.driver?.inputValidation==='room-worker-v1';
       const batch = remote?envelope:validateInputBatch(body);
       const player = match.players.find(row => row.id === username);
@@ -518,7 +518,8 @@ export function createOnlineService({driverFactory = null, accountStore, version
       const submittedOwner=batch.owner?{epoch:batch.owner.epoch,frameSeq:batch.owner.frameSeq}:null;
       const suppliedActions=new Set(Array.isArray(batch.owner?.actions)&&batch.owner.actions.length<=16?batch.owner.actions.map(action=>action.id):[]);
       const suppliedHits=new Set(Array.isArray(batch.owner?.hits)&&batch.owner.hits.length<=128?batch.owner.hits.map(hit=>hit.id):[]);
-      const accepted = consumer?consumer(username,batch):match.driver.submitInput(username, batch);
+      // Byte reservations are local transport metadata, never a client field.
+      const accepted = consumer?consumer(username,batch):remote?match.driver.submitInput(username,batch,inputBytes):match.driver.submitInput(username,batch);
       const complete=value=>{
         if(value===false||value?.accepted===false)throw new OnlineError('input-rejected',409);
         if(closed||matches.get(match.id)!==match||!['starting','playing'].includes(match.status)||!player.connected)

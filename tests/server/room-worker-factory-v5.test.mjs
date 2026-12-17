@@ -6,6 +6,36 @@ const root=fileURLToPath(new URL('../../',import.meta.url)),workerEntry=fileURLT
 const metadataFactory=Object.assign(()=>{}, {ownership:'local-owner-v1',professions:{RF:true},versions:{fixture:true},maps:[]});
 const match=id=>({id,players:[{id:'a'},{id:'b'}]});
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+test('small decoded inputs share the byte budget across players without lifting count limits',async t=>{
+  const factory=await createRoomWorkerFactory({root,assetRoot:root,metadataFactory,workerEntry});
+  const players=['a','b','c','d'].map(id=>({id}));
+  const room=await factory({match:{id:'burst',players},emit(){},finish(){}});
+  t.after(()=>room.stop());
+  const requests=[];let total=0;
+  for(let sequence=0;sequence<64;sequence++){
+    const batch={matchId:'burst',sequence,frames:[{held:[],frameSeq:sequence}]};
+    const bytes=Buffer.byteLength(JSON.stringify(batch));
+    total+=bytes;requests.push(room.submitInput(players[sequence%4].id,batch,bytes));
+  }
+  const peak=room.diagnostics(),results=await Promise.allSettled(requests);
+  assert.equal(results.filter(row=>row.status==='fulfilled').length,64);
+  assert.equal(peak.pendingInputs,64);assert.equal(peak.pendingBytes,total);
+  assert.equal(room.diagnostics().pendingBytes,0);
+});
+test('reservations include the exact limit and release on reply, while missing or invalid sizes fail conservatively',async t=>{
+  const factory=await createRoomWorkerFactory({root,assetRoot:root,metadataFactory,workerEntry,maxPendingBytes:100});
+  const room=await factory({match:match('bytes'),emit(){},finish(){}});
+  t.after(()=>room.stop());
+  for(const bytes of [undefined,0,-1,NaN,0.5,Infinity,'1',128*1024+1])
+    await assert.rejects(room.submitInput('a',{sequence:0,decodedBytes:1},bytes),/room-worker-input-busy/);
+  const first=room.submitInput('a',{sequence:1,delay:30},60),second=room.submitInput('b',{sequence:2},40);
+  assert.equal(room.diagnostics().pendingBytes,100);
+  await assert.rejects(room.submitInput('b',{sequence:3},1),/room-worker-input-busy/);
+  await Promise.all([first,second]);
+  assert.equal(room.diagnostics().pendingBytes,0);
+  await room.submitInput('a',{sequence:4},100);
+  assert.equal(room.diagnostics().maxPendingBytes,100);
+});
 test('room factories use distinct OS processes with independent snapshots and bounded input RPC',async t=>{
   const factory=await createRoomWorkerFactory({root,assetRoot:root,metadataFactory,workerEntry,maxPendingPerPlayer:2});
   const a=await factory({match:match('a'),emit(){},finish(){}}),b=await factory({match:match('b'),emit(){},finish(){}});t.after(()=>{a.stop();b.stop();});

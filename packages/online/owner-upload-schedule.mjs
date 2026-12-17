@@ -3,6 +3,29 @@
  * removes or rewrites an event, pose, resource or protection value. */
 export const OWNER_CHECKPOINT_INTERVAL_MS=100;
 
+// The live client defers only redundant coordinator uploads on healthy RTC.
+// Snapshot the v39 fields as scalars, including list lengths and order. This
+// keeps the last send independent of later mutations without hashing or
+// serializing a nested array for every candidate.
+export function captureDirectUploadCheckpoint(report){
+  const a=report.actor;
+  const fields=[report.epoch,a.hp,a.state,a.stateSerial,a.facing,a.grounded,a.lineId,a.animationName,a.animationTransitionSerial,
+    a.invincible,a.superArmor,a.superArmorNotRed,a.skillSuperArmorNotRed,a.pvpDead,
+    a.fired?.length??null,a.buffs?.length??0,report.effects.length];
+  if(a.fired)for(const id of a.fired)fields.push(id);
+  if(a.buffs)for(const b of a.buffs)fields.push(b.id,b.name,b.level,b.stacks,b.sourceId);
+  for(const e of report.effects)fields.push(e.id,e.name,e.setName,e.active,e.dead,e.combatRetired);
+  return fields;
+}
+
+export function sameDirectUploadCheckpoint(current,previous){
+  if(!previous||current.length!==previous.length)return false;
+  // Missing optional fields and explicit null shared a JSON array slot.
+  for(let i=0;i<current.length;i++)if((current[i]??null)!==(previous[i]??null))return false;
+  return true;
+}
+
+// The v40 experiment below tracks additional resource and frontier changes.
 export function ownerUploadCheckpointKey(report){
   const a=report.actor;
   return JSON.stringify([report.epoch,report.actionFrontierComplete!==false,

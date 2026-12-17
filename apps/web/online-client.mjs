@@ -14,7 +14,7 @@ import {encodeOwnedMotion,validateOwnedMotion,packOwnedMotion,unpackOwnedMotion}
 import {RTC_SIGNAL_VERSION,readRtcSignalIdentity,compareRtcSignalIdentity,rtcSdpUfrag,rtcCandidateUfrag} from '../../packages/online/rtc-signal.mjs';
 import {createBinaryCompressionCache} from '../../packages/online/binary-compression-cache.mjs';
 import {createIceServerRefresh} from './rtc-ice-refresh.mjs';
-import {OWNER_CHECKPOINT_INTERVAL_MS} from '../../packages/online/owner-upload-schedule.mjs';
+import {OWNER_CHECKPOINT_INTERVAL_MS,captureDirectUploadCheckpoint,sameDirectUploadCheckpoint} from '../../packages/online/owner-upload-schedule.mjs';
 // Shared by client replacements in one page. A reload gets a new authenticated
 // coordinator sourceEpoch; this local number is never treated as a page epoch.
 let nextSignalGeneration=0;
@@ -43,6 +43,7 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
   let latestOwner=null,ownerFrameBase=0;const ownerHits=new Map(),ownerActions=new Map(),ownerActionSizes=new Map();
   const encoder=new TextEncoder(),maximumPendingActions=128,maximumPendingActionBytes=2*1024*1024;
   let pendingActionBytes=0,ownerFatal=null;
+  const trackDirectCheckpoints=!!Peer&&peerMode==='hybrid'&&uploadCheckpointIntervalMs>0;
   let lastOwnerUploadAt=-Infinity,lastOwnerCheckpointKey=null;let directCheckpointsDeferred=0;
   const peerCodec='rtc-owner-gzip-v1',peerMaximumBytes=128*1024,peerReceiptAgeMs=350;
   const controlHighWater=128*1024,controlLowWater=64*1024;
@@ -174,13 +175,6 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
     row.promise=Promise.resolve().then(()=>peerCompress(text)).then(value=>{row.settled=true;return value;}).catch(error=>{
       if(controlCompressionCache.get(text)===row){controlCompressionCache.delete(text);controlCompressionBytes-=bytes;}throw error;
     });controlCompressionCache.set(text,row);controlCompressionBytes+=bytes;return row.promise;
-  }
-  function checkpointKey(report){
-    const a=report.actor;
-    return JSON.stringify([report.epoch,a.hp,a.state,a.stateSerial,a.facing,a.grounded,a.lineId,a.animationName,a.animationTransitionSerial,
-      a.invincible,a.superArmor,a.superArmorNotRed,a.skillSuperArmorNotRed,a.fired,a.pvpDead,
-      (a.buffs??[]).map(b=>[b.id,b.name,b.level,b.stacks,b.sourceId]),
-      report.effects.map(e=>[e.id,e.name,e.setName,e.active,e.dead,e.combatRetired])]);
   }
   function healthyDirectUpload(report){
     const live=match.players.filter(player=>player.id!==match.localPlayerId&&!disconnectedPlayers.has(player.id)&&player.connected!==false);
@@ -957,8 +951,8 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
       if(acknowledgements.size>=maximumOwnerCredits)return;
     }else if(clock()<httpRetryAt)return;
     const candidate=ownerWire();if(latestOwner&&!candidate)return;
-    const key=candidate?checkpointKey(candidate):null;
-    if(candidate&&!candidate.hits.length&&!candidate.actions.length&&key===lastOwnerCheckpointKey
+    const key=candidate&&trackDirectCheckpoints?captureDirectUploadCheckpoint(candidate):null;
+    if(key&&!candidate.hits.length&&!candidate.actions.length&&sameDirectUploadCheckpoint(key,lastOwnerCheckpointKey)
       &&healthyDirectUpload(candidate)&&clock()-lastOwnerUploadAt<uploadCheckpointIntervalMs){directCheckpointsDeferred++;return;}
     // No await or receipt mutation separates this measured snapshot from its
     // upload. Reuse it only within this flush, never across a later ACK/epoch.

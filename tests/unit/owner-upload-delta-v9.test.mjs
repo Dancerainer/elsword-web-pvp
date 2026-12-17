@@ -11,7 +11,8 @@ const sim=createSimulation({profile,map:{sceneId:'upload-fixture',lines:[{lineId
 const report=(frameSeq=1,epoch=1)=>encodeOwnedState(sim,'a',{epoch,frameSeq});
 const settle=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
 function accept(sender,receiver,owner){const carrier=sender.encode(owner),candidate=receiver.decode(carrier);
-  assert.deepEqual(candidate.report,owner);candidate.commit();assert.equal(sender.acknowledge(candidate.ownerReceipt),true);return carrier;}
+  assert.deepEqual(candidate.report,owner);assert.equal(candidate.reportBytes,Buffer.byteLength(JSON.stringify(owner)));
+  candidate.commit();assert.equal(sender.acknowledge(candidate.ownerReceipt),true);return carrier;}
 
 test('confirmed raw pose compresses uploads while exact canonical histories and frontier remain separate',()=>{
   const sender=createOwnerUploadDelta(),receiver=createOwnerUploadDelta(),first=report();first.actions=[encodeCriticalAction(first,{id:1})];
@@ -21,6 +22,7 @@ test('confirmed raw pose compresses uploads while exact canonical histories and 
   const carrier=sender.encode(second),candidate=receiver.decode(carrier);
   assert.equal(carrier.pose.full,false);assert.deepEqual(carrier.actions,second.actions);assert.deepEqual(carrier.hits,second.hits);
   assert.equal(carrier.actionFrontierComplete,false);assert.deepEqual(candidate.report,second);
+  assert.equal(candidate.reportBytes,Buffer.byteLength(JSON.stringify(second)));
   assert.ok(JSON.stringify(carrier).length<JSON.stringify(second).length);
   const expected=structuredClone(second);carrier.actions[0].actor.x+=123;carrier.hits[0].damage+=123;
   assert.deepEqual(second,expected,'wire canonical arrays are detached from the producer');

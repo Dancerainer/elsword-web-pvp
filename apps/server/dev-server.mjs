@@ -52,10 +52,11 @@ export function safePath(root, relative) {
   return result.startsWith(path.resolve(root) + path.sep) ? result : null;
 }
 
-async function readBody(req, limit=8192) {
+async function readBody(req, limit=8192, {withSize=false}={}) {
   const chunks=[];let length=0;
   for await (const chunk of req) { length+=chunk.length;if(length>limit)throw Error('body-too-large');chunks.push(chunk); }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  const body=JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  return withSize?{body,inputBytes:length}:body;
 }
 function json(res, status, data, headers = {}) {
   res.writeHead(status, { 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store', ...headers });
@@ -249,6 +250,9 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
     const relay={sessionId,pageGeneration,epochs:new Map(),deltas:createOwnedRelayDelta(),token:randomBytes(16).toString('hex'),
       sourceClocks:new Map(),sourceLives:new Map(),sourceControllers:new Map(),roomLives:new Map(),peerReceipts:new Map(),bindingGeneration:0,...capability};
     relay.pacer=createOwnedRelayPacer({clock:ownedRelayClock,timers:ownedRelayTimers,intervalMs:relayPacerIntervalMs,
+      earlyToleranceMs:relayPacerIntervalMs===50?1000/60:0,
+      canAdvance:(_value,{stream})=>stream.transport==='poll'
+        ?!stream.channel.closed&&stream.channel.queuedEvents===0:stream.idleForPose(),
       canSend:(value,context)=>{
         const current=streams.get(user.username),source=relay.sourceClocks.get(value.playerId);
         if(downstreamRelays.get(user.username)!==relay||sessions.get(sessionId)!==user||user.pageGeneration!==pageGeneration
@@ -1087,8 +1091,9 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
           return json(res,200,value);
         }
         if (pathname === '/api/online/input' && req.method === 'POST') {
-          const body=await readBody(req,131072);requireCurrentSession();const receipts=preparePeerReceipts(user,body);
-          const value=await online.submitInput(user.username,body);acceptPeerReceipts(user,body,receipts);
+          const {body,inputBytes}=await readBody(req,128*1024,{withSize:true});
+          requireCurrentSession();const receipts=preparePeerReceipts(user,body);
+          const value=await online.submitInput(user.username,body,{inputBytes});acceptPeerReceipts(user,body,receipts);
           return json(res,200,value);
         }
         if (pathname === '/api/online/signal' && req.method === 'POST') {
@@ -1209,7 +1214,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
       relay.channel=createWebSocketStream(socket,{head,textMessageBytes:textAck?1024:0,
         networkBinaryVersion:url.searchParams.get('networkBinaryVersion')===String(NETWORK_BINARY_VERSION)?NETWORK_BINARY_VERSION:0,
         maximumConsumerInFlight:driverFactory?.orderedInputDispatch==='synchronous-owner-ipc-v1'&&driverFactory.ownership==='local-owner-v1'?8:1,
-        onMessage:async body=>{
+        onMessage:async (body,inputBytes)=>{
         if(sessions.get(cookie)!==user||!validSession(user)||user.pageGeneration!==pageGeneration||socketRelays.get(user.username)!==relay){relay.channel.close(1008);return;}
         let acknowledgement,uploadCandidate=null,uploadCodec=null,obsoleteBaseline=false;
         try{
@@ -1224,16 +1229,21 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
               relay.ownerUploadMatchId=body.matchId;relay.ownerUploadCodec=createOwnerUploadDelta();
             }
             uploadCodec=relay.ownerUploadCodec;uploadCandidate=uploadCodec.decode(body.ownerUpload);
-            const {ownerUpload,...envelope}=body;body={...envelope,owner:uploadCandidate.report};
-            // The transport's decompressed limit applies to the compact wire.
-            // Restore the complete original limits before validation or IPC.
-            if(Buffer.byteLength(JSON.stringify(body))>128*1024)throw new OnlineError('input-batch-too-large');
+            const {ownerUpload,...envelope}=body;
+            // The validator already measured the full report. Replace a
+            // four-byte null placeholder in the small envelope's byte count.
+            // IPC retains EWNB undefined fields, so budget them as null too.
+            envelope.owner=null;
+            inputBytes=Buffer.byteLength(JSON.stringify(envelope,(_key,value)=>value===undefined?null:value))
+              -4+uploadCandidate.reportBytes;
+            if(inputBytes>128*1024)throw new OnlineError('input-batch-too-large');
+            envelope.owner=uploadCandidate.report;body=envelope;
           }
           // validateInputBatch validates shape/size. Only this authenticated
           // receiver's already issued room/life identities can suppress its
           // duplicate dynamic relay; reliable actions and births still flow.
           const receipts=preparePeerReceipts(user,body);
-          const value=await online.submitInput(user.username,body,{ownerReceipt:relay.ownerUploadDelta});
+          const value=await online.submitInput(user.username,body,{ownerReceipt:relay.ownerUploadDelta,inputBytes});
           if(sessions.get(cookie)!==user||user.pageGeneration!==pageGeneration||socketRelays.get(user.username)!==relay)return;
           if(uploadCandidate&&(uploadCodec!==relay.ownerUploadCodec||relay.ownerUploadMatchId!==body.matchId))return;
           if(uploadCandidate&&value.accepted===true&&value.ignored===undefined

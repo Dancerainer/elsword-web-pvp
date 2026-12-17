@@ -76,6 +76,19 @@ async function fixture(t,worker,options={}){
 }
 function decode(events,codec){return events.filter(row=>row.type==='owned-state').map(row=>codec.decode(row.data)).filter(Boolean);}
 
+for(const worker of [false,true])test(`idle ${worker?'worker':'local'} relay advances one isolated pose but keeps a busy mailbox paced`,async t=>{
+  const f=await fixture(t,worker),receiver=f.peers[1],codec=createOwnedRelayDelta();
+  await f.send(3);decode(await receiver.poll(),codec);
+  await receiver.poll(); // Acknowledge the initial baseline and empty the mailbox.
+  f.setTime(40);await f.send(6,{x:40});
+  assert.equal(f.scheduled.size,0);
+  f.setTime(85);await f.send(9,{x:85});
+  assert.equal([...f.scheduled][0].due,90);
+  assert.equal(decode(await receiver.poll(),codec).at(-1).frameSeq,6);
+  f.advance(90);assert.equal(decode(await receiver.poll(),codec).at(-1).frameSeq,9);
+  assert.ok(f.ctx.transportDiagnostics().ownedRelayPacers.some(row=>row.earlySent===1&&row.earlyMs===10));
+});
+
 for(const interval of [33,50])test(`server wiring honors an explicit ${interval}ms relay interval`,async t=>{
   const f=await fixture(t,false,{relayPacerIntervalMs:interval}),receiver=f.peers[1],codec=createOwnedRelayDelta();
   await f.send(3);decode(await receiver.poll(),codec);

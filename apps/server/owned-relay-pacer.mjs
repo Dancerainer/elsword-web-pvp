@@ -1,16 +1,24 @@
 // Only independently decodable owned-state v2 clock packets belong here.
 // Birth templates and reliable battle events must use the immediate path.
-export function createOwnedRelayPacer({intervalMs=50,maxSources=5,clock=Date.now,
+export function createOwnedRelayPacer({intervalMs=50,maxSources=5,clock=Date.now,earlyToleranceMs=0,canAdvance=()=>true,
   timers={setTimeout:globalThis.setTimeout,clearTimeout:globalThis.clearTimeout},send,canSend=()=>true}={}) {
   if(!Number.isFinite(intervalMs)||intervalMs<=0||!Number.isSafeInteger(maxSources)||maxSources<1
-    ||typeof clock!=='function'||typeof send!=='function'||typeof canSend!=='function'
+    ||typeof clock!=='function'||typeof send!=='function'||typeof canSend!=='function'||typeof canAdvance!=='function'
+    ||!Number.isFinite(earlyToleranceMs)||earlyToleranceMs<0||earlyToleranceMs>Math.min(intervalMs/2,1000/60)
     ||typeof timers?.setTimeout!=='function'||typeof timers?.clearTimeout!=='function')throw Error('invalid-owned-relay-pacer');
-  const rows=new Map(),stats={offered:0,sent:0,replaced:0,cancelled:0,staleDropped:0,sourceLimitDropped:0,maxPending:0};
+  const rows=new Map(),stats={offered:0,sent:0,earlySent:0,earlyMs:0,replaced:0,cancelled:0,staleDropped:0,sourceLimitDropped:0,maxPending:0};
   const cancelTimer=row=>{if(row.timer!==null){timers.clearTimeout(row.timer);row.timer=null;}};
-  const deliver=(row,packet)=>{
+  const deliver=(row,packet,immediate=false)=>{
     if(!canSend(packet.value,packet.context)){stats.staleDropped++;return false;}
     if(send(packet.value,packet.context)===false){stats.staleDropped++;return false;}
-    row.lastSentAt=clock();stats.sent++;return true;
+    const at=clock();
+    if(!immediate&&at<row.deadline){stats.earlySent++;stats.earlyMs+=row.deadline-at;}
+    // Keep the unshifted slot as the budget for future advances, but cap
+    // the next ordinary wait at one interval from this actual send. A burst
+    // after an early pose cannot inherit an extra frame of queueing delay.
+    row.slotAt=immediate?at:Math.max(at,row.slotAt+intervalMs);
+    row.deadline=at+intervalMs;
+    stats.sent++;return true;
   };
   const schedule=(source,row,deadline)=>{
     const timer=timers.setTimeout(()=>{
@@ -28,16 +36,20 @@ export function createOwnedRelayPacer({intervalMs=50,maxSources=5,clock=Date.now
       let row=rows.get(source);
       if(!row){
         if(rows.size>=maxSources){stats.sourceLimitDropped++;return false;}
-        row={lastSentAt:null,pending:null,timer:null};rows.set(source,row);
+        row={slotAt:-Infinity,deadline:-Infinity,lastOfferAt:-Infinity,pending:null,timer:null};rows.set(source,row);
       }
-      const packet={value,context};
-      if(immediate||row.lastSentAt===null||clock()>=row.lastSentAt+intervalMs){
+      const packet={value,context},now=clock(),gap=now-row.lastOfferAt;
+      row.lastOfferAt=now;
+      if(immediate||now>=row.deadline){
         cancelTimer(row);if(row.pending){row.pending=null;stats.replaced++;}
-        return deliver(row,packet);
+        return deliver(row,packet,immediate);
       }
+      // Leave bursts and slow receivers on the newest-only queue.
+      if(!row.pending&&row.slotAt+intervalMs-now<=earlyToleranceMs&&gap>=intervalMs-earlyToleranceMs
+        &&canAdvance(value,context))return deliver(row,packet);
       if(row.pending)stats.replaced++;
       row.pending=packet;
-      if(row.timer===null)schedule(source,row,row.lastSentAt+intervalMs);
+      if(row.timer===null)schedule(source,row,row.deadline);
       stats.maxPending=Math.max(stats.maxPending,[...rows.values()].filter(item=>item.pending).length);
       return true;
     },

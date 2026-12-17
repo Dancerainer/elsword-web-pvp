@@ -1,5 +1,44 @@
 # Network protocol update
 
+## Input queues and relay timing
+
+The December 18 review used public commit `c55e3b4` as the baseline. The wire format, client capabilities, combat rules and authority model are unchanged.
+
+### Room admission
+
+The coordinator used to reserve 128 KiB per input until its worker replied. It now uses the HTTP body length, decompressed WebSocket JSON length or EWNB expansion count. The server measures these sizes independently of any client fields. For compact uploads the size includes the reconstructed owner report. The validator returns its UTF-8 byte count, so the coordinator only measures the remaining envelope. EWNB object members with undefined values count as null for queue admission because IPC retains those keys. These counters describe decoded payloads. They exclude V8 overhead and IPC framing.
+
+Limits remain 128 KiB per input, 4 MiB pending per room, 64 pending inputs per room and 16 per player. Calls without a valid size reserve 128 KiB. Four players submitting 16 small inputs each in a controlled worker burst now fit all 64 requests. The old byte budget admitted 32. A production WebSocket has at most eight concurrent submissions, so four such sockets alone could reach 32 but could not exceed it. The worker test measures admission headroom, not a doubling of match capacity.
+
+The receive path also skips joining socket buffers when a read begins on a frame boundary and skips fragment assembly for complete frames. Unmasking still creates a private payload. The tests cover split reads, mixed frames, interleaved ping, invalid input and bounded decompression.
+
+### Ordinary relay movement
+
+At the default 50 ms interval an idle receiver can take an isolated movement sample up to one simulation tick (16.67 ms) early. The pacer tracks the original slot to prevent repeated advances from increasing the sustained rate. A separate deadline limits the next scheduled wait to one interval from the actual send. Pending movement, a nonempty poll mailbox, an SSE batch or flush in progress, and output pressure disable early delivery. Life and controller edges retain their immediate path. The decision still checks the current lease, epoch and peer receipts. Custom intervals such as 33 ms keep strict pacing.
+
+Run `node tools/validation/measure-relay-pacing.mjs` to replay the comparison. Each row uses a 60-second input trace with 1,200 ordinary samples, 30 ms of fixed transit, seeded jitter and a writable receiver. The last row adds 100 ms of ordered blocking every 40 samples. Wait is time spent in the server pacer for delivered samples. Age measures the latest delivered source timestamp every millisecond, including gaps caused by coalescing.
+
+| Injected timing | Mean wait, ms | P95 wait, ms | P95 age, ms | Samples sent |
+| --- | ---: | ---: | ---: | ---: |
+| No jitter | 0 to 0 | 0 to 0 | 77 to 77 | 1,200 to 1,200 |
+| +/-5 ms | 5.15 to 0 | 10 to 0 | 82 to 77 | 1,200 to 1,200 |
+| +/-15 ms | 15.41 to 7.12 | 29 to 23 | 92 to 85 | 1,200 to 1,200 |
+| +/-25 ms with blocking | 21.35 to 15.80 | 47 to 41 | 123 to 123 | 1,143 to 1,146 |
+
+An early send may prevent coalescing. For arrivals at 0, 40 and 49 ms, strict pacing sends the last pose at 50 ms. The new policy can send the middle pose at 40 ms and the last at 90 ms. The existing 33 ms option further reduced mean wait in the blocked trace to 3.24 ms but sent 1,166 samples and allows a higher sustained rate under dense input. These virtual-clock experiments exclude compression, socket writes, downstream transit and rendering. They cannot predict cross-ISP latency.
+
+### Upload checkpoints
+
+The production client now compares detached scalar snapshots of the same actor, fired ID, Buff and effect fields in order. It avoids hash collisions and skips capturing the snapshot when direct deferral is disabled. The separate v40 experiment still includes additional resource fields.
+
+Run `node tools/validation/measure-upload-checkpoints.mjs` for the local comparison. With the tracked MM simulation fixture and 44 effects, median capture and comparison cost fell from 9.54 to 3.27 microseconds on Node.js 24.24.0 over nine alternating trials. With effects removed it fell from 0.54 to 0.14 microseconds. This measures one scheduling decision. Overall frame time and player experience require separate testing.
+
+### Scope of the review
+
+The current WebSocket carries upload receipts and a welcome. Negotiated small receipts already bypass synchronous gzip. The authenticated SSE or poll lease carries downstream state and survives socket recovery. Replacing both transports, changing compression, splitting reliable RTC control or pooling workers would require new interoperability, ordering, pressure and fault-isolation measurements. STUN and TURN remain deployment choices.
+
+Current combat playback v1 already advances remote actors on fixed ticks and bounds motion projection. The three-sample filter in the older actor clock also informs historical contact checks in that mode. This update leaves both movement models, hit confirmation and the 400 ms age limit intact. Cross-frame skill and movement enforcement would require verified exceptions for each profession, map and lifecycle transition.
+
 ## Compact movement and owner receipts
 
 Peers with a reliable RTC control channel advertise `motionTupleVersion: 1` in the existing hello and hello-ack messages. Each capable pair sends movement checkpoints as ordered field values. The input envelope carries the match ID and source frame once. Each checkpoint carries its own life, coordinates, velocities, facing, ground and line state, landing position, held movement keys and any supported reaction or locomotion state. A lost checkpoint creates no dependency for the next one. The receiver checks the negotiated version, envelope, field types and current actor life before dispatch. A peer using the previous English client receives the object form. The capability costs 23 extra application bytes per handshake message.
