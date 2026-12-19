@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {OWNERSHIP_PROTOCOL} from '../../packages/online/owned-state.mjs';
 
 const ENTRY = fileURLToPath(new URL('./room-worker-entry.mjs', import.meta.url));
+const MAX_INPUT_BYTES=128*1024;
 export async function createRoomWorkerFactory({root,assetRoot,metadataFactory,workerEntry=ENTRY,
   requestTimeoutMs=5000,startTimeoutMs=90000,maxPendingInputs=64,maxPendingPerPlayer=16,maxPendingBytes=4*1024*1024,
   onFailure=diagnostic=>console.error(JSON.stringify({event:'room-worker-failure',...diagnostic}))}={}) {
@@ -89,9 +90,12 @@ export async function createRoomWorkerFactory({root,assetRoot,metadataFactory,wo
     send({kind:'initialize',root,assetRoot,match,bindings:factory.relayBindings?.(match)??[]});
     await startup;
     const driver={ownership:OWNERSHIP_PROTOCOL,inputValidation:'room-worker-v1',cachedSnapshot:true,
-      // Transports already enforce 128 KiB decoded input. Reserve that upper
-      // bound without serializing the complete tree again on the coordinator.
-      submitInput(id,batch){return rpc('submitInput',[id,batch],{input:true,playerId:id,bytes:128*1024});},
+      // Reuse the server's decoded batch size without serializing it again.
+      // Direct callers without a measurement still reserve the full bound.
+      submitInput(id,batch,inputBytes){
+        const bytes=Number.isSafeInteger(inputBytes)&&inputBytes>0&&inputBytes<=MAX_INPUT_BYTES?inputBytes:MAX_INPUT_BYTES;
+        return rpc('submitInput',[id,batch],{input:true,playerId:id,bytes});
+      },
       ready(id){return rpc('ready',[id]);},
       disconnect(id,options){if(!stopped)rpc('disconnect',[id,options]).catch(()=>{});},
       reconnect(id){return stopped?Promise.resolve({resumed:false}):rpc('reconnect',[id]);},

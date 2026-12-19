@@ -15,9 +15,10 @@ const input={held:[],pressed:[],released:[]};
 const settle=async()=>{for(let n=0;n<40;n++)await Promise.resolve();await new Promise(resolve=>setImmediate(resolve));};
 const gate=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 const decode=data=>typeof data==='string'?JSON.parse(data):decodeNetworkBinary(data);
-async function fixture(t,{compress=null,binary=true}={}){
+async function fixture(t,{compress=null,binary=true,ids=['a','b']}={}){
   const sources=[],peers=[],events=[],errors=[],timers=new Map();let now=0,serial=0;
-  t.mock.method(globalThis,'setInterval',()=>1);t.mock.method(globalThis,'clearInterval',()=>{});
+  let pump;
+  t.mock.method(globalThis,'setInterval',fn=>{pump=fn;return 1;});t.mock.method(globalThis,'clearInterval',()=>{});
   class Channel{constructor(label){this.label=label;this.readyState='open';this.bufferedAmount=0;this.sent=[];}
     send(value){this.sent.push({value,at:now});}receive(value){this.onmessage?.({data:typeof value==='string'||ArrayBuffer.isView(value)?value:JSON.stringify(value)});}}
   class Peer{constructor(){this.connectionState='connected';this.channels=new Map();peers.push(this);}
@@ -26,7 +27,7 @@ async function fixture(t,{compress=null,binary=true}={}){
     close(){this.connectionState='closed';}}
   class Source{constructor(){this.listeners=new Map();sources.push(this);}addEventListener(type,callback){this.listeners.set(type,callback);}
     emit(type,data){this.listeners.get(type)?.({data:JSON.stringify(data)});}close(){}}
-  const match={id:'critical-v55',ownership:'local-owner-v1',continuousAuraVersion:2,combatPlaybackVersion:1,ownerStatusVersion:1,players:[{id:'a',team:0},{id:'b',team:1}]};
+  const match={id:'critical-v55',ownership:'local-owner-v1',continuousAuraVersion:2,combatPlaybackVersion:1,ownerStatusVersion:1,players:ids.map((id,i)=>({id,team:i%2}))};
   const sim=createSimulation({profile,map:{sceneId:'critical-v55',lines:[{lineId:0,start:[-10000,0,0],end:[10000,0,0],type:'LINE_TYPE.LT_NORMAL'}]},
     networkOwnerId:'a',actors:match.players.map((p,i)=>({...p,position:[i*2000,0,0],lineId:0,loadout:Array(8).fill(null)}))});
   const client=createOnlineClient({EventSource:Source,RTCPeerConnection:Peer,WebSocket:null,clock:()=>now,
@@ -36,14 +37,15 @@ async function fixture(t,{compress=null,binary=true}={}){
     onEvent(type,data){events.push({type,data,at:now});if(type==='owner-actions')return true;
       if(type==='peer-owned-state')return {validated:true,applied:true,playerId:data.playerId,epoch:data.report.epoch,frameSeq:data.report.frameSeq};return true;}});
   t.after(()=>client.close());await client.open();await client.setMatch(match,'a');
-  const state=(epoch=1)=>sources[0].emit('state',{matchId:match.id,snapshot:sim.snapshot(),ownership:{actors:{a:{epoch},b:{epoch}}}});state();await settle();
-  const control=peers[0].channels.get('control'),motion=peers[0].channels.get('input');
-  control.receive({v:1,matchId:match.id,type:'hello-ack',gzip:true,controlDelta:1,...(binary?{networkBinaryVersion:NETWORK_BINARY_VERSION}:{})});
+  const state=(epoch=1)=>sources[0].emit('state',{matchId:match.id,snapshot:sim.snapshot(),ownership:{actors:Object.fromEntries(ids.map(id=>[id,{epoch}]))}});state();await settle();
+  const links=peers.map((peer,i)=>({id:ids[i+1],control:peer.channels.get('control'),motion:peer.channels.get('input')}));
+  for(const {control} of links)control.receive({v:1,matchId:match.id,type:'hello-ack',gzip:true,controlDelta:1,...(binary?{networkBinaryVersion:NETWORK_BINARY_VERSION}:{})});
   const report=(frame,{id='b',epoch=1,actions=true}={})=>{const result=encodeOwnedState(sim,id,{epoch,frameSeq:frame});
     result.actor.sourceStatusClock={version:1,revision:1,frameSeq:frame};
     if(actions){const action=encodeCriticalAction(result,{id:frame});action.playback={version:1,start:true,held:[]};result.actions=[action];}return result;};
   const action=(sequence,opts={})=>({v:1,matchId:match.id,type:'actions',sequence,report:report(sequence,opts)});
-  return {client,control,motion,events,errors,sim,match,report,action,state,
+  return {client,links,control:links[0].control,motion:links[0].motion,events,errors,sim,match,report,action,state,
+    async pump(){await pump();await settle();},
     async advance(ms){now+=ms;for(const [id,row]of [...timers])if(row.at<=now){timers.delete(id);row.fn();}await settle();},
     accepted:()=>events.filter(row=>row.type==='owner-actions'),wire:()=>client.performance().peerControls.b.wire};
 }
@@ -129,6 +131,119 @@ test('small action overtakes only an independent Buff encoder and respects real 
   assert.ok(actions[0].value.byteLength<=8192);assert.equal(actions[0].at,90);
   held.resolve(new Uint8Array(gzipSync(jobs[0].bytes)));await settle();
   assert.equal(f.control.sent.filter(row=>typeof row.value!=='string').length,2,'one action and one repair, no extra packet');assert.deepEqual(f.errors,[]);
+});
+
+async function controlledQueue(t,ids){
+  const first=gate(),buff=gate(),jobs=[];
+  const f=await fixture(t,{ids,compress:async bytes=>{
+    const value=decode(bytes);
+    if(value.type==='actions'||value.type==='buff-sync')jobs.push({type:value.type,bytes:bytes.byteLength});
+    if(value.type==='actions'&&value.sequence===1)await first.promise;
+    if(value.type==='buff-sync')await buff.promise;
+    return new Uint8Array(gzipSync(bytes));
+  }});
+  t.after(()=>{first.resolve();buff.resolve();});
+  for(const {motion} of f.links)motion.receive({matchId:f.match.id,sequence:0,packet:input,buffSyncVersion:2});
+  f.sim.actor('a').buffs=Array.from({length:16},(_,i)=>({schemaVersion:1,templateId:i+1,skillLevel:1,accumulationLimit:1,resistance:0,durationMultiplier:1,
+    behaviors:[],finalizers:[],displayer:{},sourceActorId:'a',targetActorId:'a',factorId:i+1,accumulationCount:1}));
+  const sent=(channel=f.control)=>channel.sent.filter(row=>typeof row.value!=='string').map(({at,value})=>{
+    const packet=decodeNetworkBinary(value[0]===0x45?value:new Uint8Array(gunzipSync(value)));
+    return {at,type:packet.type,sequence:packet.sequence,bytes:value.byteLength,snapshot:packet.snapshot,report:packet.report};
+  });
+  return {...f,jobs,first,buff,sent,async queuePair(){
+    const large=f.report(3,{id:'a'});large.actor.fired=Array.from({length:120},(_,i)=>i+'-'+'abcdefghijklmnop'.repeat(6));
+    large.actions=[{...encodeCriticalAction(large,{id:3}),playback:{version:1,start:true,held:[]}}];
+    f.client.send(input,large);await settle();assert.ok(jobs[0].bytes>8192);
+    await f.advance(50);await f.pump();f.client.send(input,f.report(6,{id:'a'}));await settle();
+    assert.equal(f.wire().outboundRetained,3,'action, independent snapshot, action');
+  }};
+}
+
+test('a small action bypasses a queued Buff encoder as the preceding large action drains',async t=>{
+  const f=await controlledQueue(t);await f.queuePair();
+  await f.advance(14);f.first.resolve();await settle();
+  await f.advance(36);await f.pump();
+  await f.advance(44);f.buff.resolve();await settle();
+  const jobs=f.jobs,sent=f.sent().map(({snapshot,report,...wire})=>wire);
+  t.diagnostic(JSON.stringify({secondQueuedMs:50,firstReadyMs:64,pumpMs:100,buffReadyMs:144,jobs,sent}));
+  assert.deepEqual(sent.map(row=>row.type),['actions','actions','buff-sync']);
+  assert.deepEqual(sent.map(row=>row.sequence),[1,2,undefined]);
+  assert.deepEqual(sent.map(row=>row.at),[64,64,144]);
+  assert.equal(f.wire().criticalRawFallbackBytes,sent[1].bytes);
+  assert.equal(f.wire().criticalBuffBypasses,1);
+  assert.equal(f.client.performance().peerActionLedgers.b.pending,2,'transport alone does not acknowledge either action');
+  f.control.receive({v:1,matchId:f.match.id,type:'ack',epoch:1,sequence:2});
+  assert.equal(f.client.performance().peerActionLedgers.b.pending,0);assert.deepEqual(f.errors,[]);
+});
+
+test('2v2 control fanout drains each action and snapshot once while one peer is backpressured',async t=>{
+  const f=await controlledQueue(t,['a','b','c','d']);await f.queuePair();
+  const [b,c,d]=f.links;
+  const pending=()=>{const {peerActionLedgers}=f.client.performance();return f.links.map(({id})=>peerActionLedgers[id].pending);};
+  function acknowledge({control,id}){
+    const rows=f.sent(control),decoder=createPeerControlDelta();
+    assert.deepEqual(rows.map(row=>row.type),['actions','actions','buff-sync']);
+    assert.deepEqual(rows.slice(0,2).map(row=>row.sequence),[1,2]);
+    assert.deepEqual(rows.slice(0,2).flatMap(row=>decoder.decode(row.report).actions.map(action=>action.id)),[3,6]);
+    control.receive({v:1,matchId:f.match.id,type:'ack',epoch:1,sequence:2});
+    const {epoch,revision,frameSeq}=rows[2].snapshot;
+    control.receive({v:2,matchId:f.match.id,type:'buff-sync',ownerId:'a',requesterId:id,kind:'ack',epoch,revision,frameSeq});
+  }
+  d.control.bufferedAmount=128*1024+1;
+  await f.advance(14);f.first.resolve();await settle();
+  assert.deepEqual(f.links.map(({control})=>f.sent(control).map(row=>row.at)),[[64,64],[64,64],[]]);
+  await f.advance(80);f.buff.resolve();await settle();assert.deepEqual(pending(),[2,2,2]);
+  acknowledge(b);assert.deepEqual(pending(),[0,2,2]);
+  acknowledge(c);assert.deepEqual(pending(),[0,0,2]);
+  await f.advance(106);await f.pump();
+  assert.equal(f.client.performance().peerControls.d.wire.outboundRetained,3);
+  d.control.bufferedAmount=0;d.control.onbufferedamountlow();await settle();
+  assert.deepEqual(f.sent(d.control).map(row=>row.at),[250,250,250]);
+  acknowledge(d);assert.deepEqual(pending(),[0,0,0]);
+  await f.advance(300);await f.pump();
+  assert.deepEqual(f.links.map(({control})=>f.sent(control).length),[3,3,3]);
+  assert.equal(f.client.performance().ownerBuffSync.rejected,0);assert.deepEqual(f.errors,[]);
+});
+
+test('a queue handoff still waits for SCTP low water after the large action fills the buffer',async t=>{
+  const f=await controlledQueue(t);await f.queuePair();
+  const send=f.control.send;
+  f.control.send=function(value){send.call(this,value);this.bufferedAmount=128*1024+1;this.send=send;};
+  await f.advance(14);f.first.resolve();await settle();
+  await f.advance(36);await f.pump();assert.deepEqual(f.sent().map(row=>row.sequence),[1]);
+  assert.equal(f.wire().criticalBuffBypasses,0);assert.equal(f.wire().outboundRetained,2);
+  f.control.bufferedAmount=0;f.control.onbufferedamountlow();await settle();
+  assert.deepEqual(f.sent().map(row=>row.sequence),[1,2]);
+  f.buff.resolve();await settle();assert.deepEqual(f.sent().map(row=>row.sequence),[1,2,undefined]);
+  assert.equal(f.wire().outboundRetained,0);assert.deepEqual(f.errors,[]);
+});
+
+test('Buff retries do not duplicate a still-queued snapshot and resume only after its real send',async t=>{
+  const f=await controlledQueue(t);
+  f.client.send(input,f.report(3,{id:'a',actions:false}));await settle();
+  for(let i=0;i<3;i++){await f.advance(250);await f.pump();}
+  const retained=f.wire().outboundRetained;
+  f.buff.resolve();await settle();
+  const burst=f.sent();await f.advance(50);await f.pump();
+  t.diagnostic(JSON.stringify({holdMs:750,retained,burst:burst.length,bytes:burst.reduce((n,row)=>n+row.bytes,0)}));
+  assert.equal(retained,1);assert.equal(burst.length,1);assert.equal(f.sent().length,1);
+  await f.advance(200);await f.pump();
+  assert.deepEqual(f.sent().map(row=>row.at),[750,1000],'missing ACK still triggers a retry');
+  const {epoch,revision,frameSeq}=burst[0].snapshot;
+  f.control.receive({v:2,matchId:f.match.id,type:'buff-sync',ownerId:'a',requesterId:'b',kind:'ack',epoch,revision,frameSeq});
+  await f.advance(250);await f.pump();assert.equal(f.sent().length,2);assert.deepEqual(f.errors,[]);
+});
+
+test('a newer Buff mutation behind a pending snapshot retains its own reliable send',async t=>{
+  const f=await controlledQueue(t);
+  f.client.send(input,f.report(3,{id:'a',actions:false}));await settle();
+  f.sim.actor('a').buffs=[];
+  f.client.send(input,f.report(6,{id:'a',actions:false}));await settle();
+  await f.advance(250);await f.pump();assert.equal(f.wire().outboundRetained,2);
+  f.buff.resolve();await settle();
+  const snapshots=f.sent().map(row=>row.snapshot);
+  assert.deepEqual(snapshots.map(row=>row.buffs.length),[16,0]);assert.ok(snapshots[1].revision>snapshots[0].revision);
+  assert.deepEqual(f.errors,[]);
 });
 
 test('large action keeps compression and prevents a later small action overtaking its causal sequence',async t=>{

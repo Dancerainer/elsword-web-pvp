@@ -143,6 +143,9 @@ export function createSseStream(req, response, {maximumQueuedBytes = 512 * 1024,
       sampledAtWallMs:Date.now(),compressed,ended,ending,queuedBytes:queuedBytes(),queuedEvents:pending.length,queueAgeMs:age(),
       pendingQueueAgeMs:pending.length?Math.max(0,clock()-pending[0].at):0,transportBlockedAgeMs:blockedAt===null?0:Math.max(0,clock()-blockedAt),
       compressionInFlight:compressionStartedAt!==null,compressionAgeMs:compressionAge(),compressionInputBytes,batchWindowMs};},
+    // Leases copy the stream object. Query live pressure through a method.
+    idleForPose(){return !ending&&!ended&&!response.destroyed&&!writer.destroyed&&!stalled()
+      &&compressionStartedAt===null&&!pending.length&&queuedBytes()===0;},
     get queuedBytes() { return queuedBytes(); },
     get queuedEvents() {return pending.length;},
   };

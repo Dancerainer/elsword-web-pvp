@@ -77,6 +77,21 @@ test('SSE-first legal direct duplicate ACKs delivery and restores the direct che
   assert.equal(arrival.pairedSamples,1);assert.equal(arrival.relativeArrivalMedianMs,5);assert.equal(arrival.relayPreferred,false);assert.deepEqual(f.errors,[]);
 });
 
+test('healthy direct pacing defers repeated poses but sends in-place fired and effect changes immediately',async t=>{
+  const f=await fixture(t),owner=encodeOwnedState(f.sim,'a',{epoch:1,frameSeq:100});
+  const send=async frameSeq=>{owner.frameSeq=frameSeq;f.client.send(packet,owner);await settle();};
+  await send(100);f.control.receive({v:1,matchId:f.match.id,type:'pose-ack',epoch:1,frameSeq:100});
+  await f.advance(10);owner.actor.x++;await send(101);
+  owner.actor.fired.push(17);await send(102);
+  owner.effects.push({id:7,name:'effect',active:true});await send(103);
+  owner.effects[0].combatRetired=true;await send(104);
+  await f.advance(99);await send(105);
+  await f.advance(1);await send(106);
+  assert.deepEqual(f.posts.map(row=>row.owner.frameSeq),[100,102,103,104,106]);
+  assert.equal(f.client.performance().directCheckpointsDeferred,2);
+  assert.deepEqual(f.errors,[]);
+});
+
 test('shape-valid but invalid state references cannot create ACK, receipt or arrival comparison',async t=>{
   const f=await fixture(t),report=f.report(100);report.actor.state='not-a-real-state';f.deliver(report);
   assert.deepEqual(f.acks(),[]);assert.deepEqual(f.client.performance().peerReceipts,[]);

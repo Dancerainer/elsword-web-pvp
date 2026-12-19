@@ -141,7 +141,9 @@ test('physical socket loss clears upload baselines and a new negotiated connecti
   assert.equal(f.uploads.length,1,'latest raw owner remains available for HTTP recovery');
   assert.ok(f.uploads[0].body.owner);assert.equal(f.uploads[0].body.ownerUpload,undefined);
   f.uploads[0].resolve(response({accepted:true,consumedActionIds:[],consumedHitIds:[]}));await settle();
-  await f.runTimeouts(1000);assert.equal(f.sockets.length,2);
+  // The first reconnect uses the documented 250 ms backoff. This fixture
+  // runs only callbacks registered for the exact delay supplied.
+  await f.runTimeouts(250);assert.equal(f.sockets.length,2);
   const next=f.report(9);await f.send(next);const fresh=f.sockets[1],batch=fresh.sent[0];
   assert.equal(batch.ownerUpload.pose.full,true);assert.deepEqual(fresh.decode(batch),next);
   assert.equal(f.client.performance().ownerUpload.acknowledgedFrame,-1);assert.deepEqual(f.errors,[]);

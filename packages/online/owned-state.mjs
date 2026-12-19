@@ -601,9 +601,15 @@ function inspectOwnedState(value){
       ||!Number.isFinite(hit.damage)||hit.damage<=0||hit.damage>1e9)throw new TypeError('invalid-owner-hit');hits.add(hit.id);
   }
   jsonValue(value);
-  if(new TextEncoder().encode(JSON.stringify(value)).byteLength>MAX_OWNER_BYTES)throw new TypeError('owner-state-too-large');
+  const bytes=new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  if(bytes>MAX_OWNER_BYTES)throw new TypeError('owner-state-too-large');
+  return bytes;
 }
 export function validateOwnedState(value){inspectOwnedState(value);return copy(value);}
+export function validateOwnedStateWithSize(value){
+  const reportBytes=inspectOwnedState(value);
+  return {report:copy(value),reportBytes};
+}
 /** Resource intervals and MP gain modifiers belong to the affected player.
  * Observers need the identity/lifetime and attack, defence and control effects,
  * but never compute another player's HP/MP results. Retain a typed empty row

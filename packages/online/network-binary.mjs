@@ -286,5 +286,8 @@ export function decodeNetworkBinary(value,{maximumBytes=DEFAULT_MAXIMUM_BYTES,ma
  // explicitly permits a larger binary expansion.
  const decodedBytes=needsJsonMeasurement?networkJsonByteLength(result):allocated;
  if(decodedBytes>DEFAULT_DECODED_BYTES)throw Error('network-binary-decoded-size');
+ // IPC preserves undefined members. Keep the expansion budget for queue
+ // admission even when the JSON-equivalent traffic statistic omits them.
+ if(returnMetadata==='transport')return {value:result,decodedBytes,expandedBytes:allocated};
  return {value:result,decodedBytes};
 }

@@ -16,6 +16,19 @@ test('server negotiated raw/gzip binary and legacy JSON retain ordered applicati
  f.socket.emit('data',masked(encodeNetworkBinary(one)));f.socket.emit('data',masked(gzipSync(encodeNetworkBinary(two))));f.socket.emit('data',masked(gzipSync(JSON.stringify({sequence:3}))));
  await until(()=>f.messages.length===3);assert.deepEqual(f.messages,[one,two,{sequence:3}]);assert.equal(f.stream.performance().decodeQueuedMessages,0);
 });
+test('mixed frames reserve expanded bytes, including EWNB fields omitted by JSON',async t=>{
+ const seen=[],f=fixture(t,{networkBinaryVersion:NETWORK_BINARY_VERSION,onMessage:(value,bytes)=>seen.push([value,bytes])});
+ const one={sequence:1,description:'\u00e9'},two={sequence:2,x:'x'.repeat(1500)},three={sequence:3,hidden:undefined};
+ const text=JSON.stringify(one)+'  ',frame=masked(text);frame[0]=0x81;
+ const tail=masked(encodeNetworkBinary(three));
+ const chunk=Buffer.concat([frame,masked(gzipSync(encodeNetworkBinary(two))),tail.subarray(0,3)]);
+ f.socket.emit('data',chunk);
+ f.socket.emit('data',tail.subarray(3));
+ await until(()=>seen.length===3);
+ assert.deepEqual(seen,[[one,Buffer.byteLength(text)],[two,Buffer.byteLength(JSON.stringify(two))],
+   [three,Buffer.byteLength('{"sequence":3,"hidden":null}')]]);
+ assert.equal(f.stream.performance().decodedBytes,Buffer.byteLength(text+JSON.stringify(two)+JSON.stringify(three)));
+});
 test('unnegotiated binary and decoded JSON amplification fail before the room callback',async t=>{
  const a=fixture(t);a.socket.emit('data',masked(encodeNetworkBinary({sequence:1})));assert.equal(a.stream.closed,true);assert.deepEqual(a.messages,[]);
  const b=fixture(t,{networkBinaryVersion:NETWORK_BINARY_VERSION,maximumDecodedBytes:100});

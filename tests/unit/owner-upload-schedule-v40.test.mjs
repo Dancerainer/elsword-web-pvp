@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ownerUploadCheckpointKey as key,ownerUploadDeferral as defer,hasUnsentOwnerEvents,deferPeerOwnerPose} from '../../packages/online/owner-upload-schedule.mjs';
+import {ownerUploadCheckpointKey as key,ownerUploadDeferral as defer,hasUnsentOwnerEvents,deferPeerOwnerPose,
+  captureDirectUploadCheckpoint as capture,sameDirectUploadCheckpoint as same} from '../../packages/online/owner-upload-schedule.mjs';
 import {createOnlineClient} from '../../apps/web/online-client.mjs';
 
 const input={held:[],pressed:[],released:[]};
@@ -59,6 +60,30 @@ test('inactive experiment: v2 motion and ACK freshness permit a 100 ms full-pose
     {control:{...options.control,poseAckAgeMs:250}},{control:{...options.control,acknowledgedPoseEpoch:2}},
     {key:'changed'},{last:null},
   ])assert.equal(deferPeerOwnerPose({...options,...altered}),false,JSON.stringify(altered));
+});
+
+test('production checkpoint preserves actor boundaries and ordered scalar lists independently of the source',()=>{
+  const actor={hp:100,state:'RSI_WAIT',stateSerial:1,facing:1,grounded:true,lineId:0,animationName:'wait',animationTransitionSerial:1,
+    invincible:false,superArmor:false,superArmorNotRed:false,skillSuperArmorNotRed:false,pvpDead:false};
+  const buff={id:1,name:'buff',level:1,stacks:2,sourceId:'a'};
+  const effect={id:1,name:'effect',setName:'set',active:true,dead:false,combatRetired:false};
+  const r=report(3,{actor:{...actor,fired:[1,'2'],buffs:[buff]},effects:[effect,{...effect,id:2}]});
+  const before=capture(r);
+  assert.equal(same(before,null),false);
+  assert.equal(same(capture(structuredClone(r)),before),true);
+  for(const [row,fields] of [[r,['epoch']],[r.actor,Object.keys(actor)],[buff,Object.keys(buff)],[effect,Object.keys(effect)]]){
+    for(const field of fields){
+      const saved=row[field];row[field]=null;
+      assert.equal(same(capture(r),before),false,field);
+      row[field]=saved;
+    }
+  }
+  r.actor.fired[1]=2;assert.equal(same(capture(r),before),false,'numeric and string IDs are distinct');
+  r.actor.fired[1]='2';r.effects.reverse();assert.equal(same(capture(r),before),false,'effect order');
+  r.effects.reverse();r.actor.mp=1;r.frameSeq++;effect.age=1;
+  assert.equal(same(capture(r),before),true,'unchanged v39 checkpoint despite motion and resource updates');
+  r.actor.lineId=null;const noLine=capture(r);delete r.actor.lineId;
+  assert.equal(same(capture(r),noLine),true,'nullable fields keep their JSON array semantics');
 });
 
 // The real client fixture below verifies the retained v39 production policy.

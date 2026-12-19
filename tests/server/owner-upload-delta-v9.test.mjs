@@ -16,6 +16,7 @@ import {createLocalOwnerBattleDriver} from '../../apps/server/local-owner-driver
 import {createNodeOnlineSocketClass} from '../../tools/node-online-socket.mjs';
 import {encodeOwnedState,encodeCriticalAction} from '../../packages/online/owned-state.mjs';
 import {createOwnerUploadDelta} from '../../packages/online/owner-upload-delta.mjs';
+import {encodeNetworkBinary,NETWORK_BINARY_VERSION} from '../../packages/online/network-binary.mjs';
 import profile from '../../packages/combat-core/rf-profile.json' with {type:'json'};
 const root=fileURLToPath(new URL('../../',import.meta.url));
 async function until(check){const deadline=performance.now()+7000;while(!check()){if(performance.now()>deadline)throw Error('upload fixture timed out');await new Promise(resolve=>setTimeout(resolve,5));}}
@@ -60,7 +61,8 @@ async function fixture(t,{worker=false,mutateInput=false,lateReply=false}={}){
     const stream=await fetch(base+'/api/online/events?ownedDelta=3',{headers:{Cookie:cookie},signal:abort.signal});assert.equal(stream.status,200);
     void stream.body.pipeTo(new WritableStream({write(){}})).catch(()=>{});
     const Socket=createNodeOnlineSocketClass({base,cookie:()=>cookie});
-    const open=async(capability=true)=>{const socket=new Socket('/api/online/socket?ownedDelta=3&textAck=1'+(capability?'&ownerUploadDelta=1':''),'rf-online-gzip-v1'),values=[];
+    const open=async(capability=true,binary=false)=>{const socket=new Socket('/api/online/socket?ownedDelta=3&textAck=1'+(capability?'&ownerUploadDelta=1':'')
+      +(binary?'&networkBinaryVersion='+NETWORK_BINARY_VERSION:''),'rf-online-gzip-v1'),values=[];
       socket.onmessage=event=>values.push(JSON.parse(typeof event.data==='string'?event.data:gunzipSync(Buffer.from(event.data))));sockets.push(socket);
       await until(()=>values.some(value=>value.type==='transport'));return {socket,values};};
     clients.push({request,open});assert.equal((await request('/api/online/queue',{mode:'1v1'})).status,200);
@@ -97,6 +99,35 @@ for(const worker of [false,true])test(`${worker?'actual child':'in-process'} neg
   ack=await f.send(connection,complete);assert.deepEqual(ack.ownerReceipt,{epoch:1,frameSeq:12});assert.deepEqual(ack.consumedActionIds,[9]);
   const oldLife={...structuredClone(complete),epoch:0,frameSeq:15};const oldCarrier={v:1,pose:{v:1,full:true,epoch:0,frameSeq:15,report:{...oldLife,actions:[],hits:[]}},actions:oldLife.actions,hits:[]};
   ack=await f.send(connection,oldLife,{carrier:oldCarrier});assert.equal(Object.hasOwn(ack,'ownerReceipt'),false);
+});
+
+test('real worker reserves HTTP and WS input bytes after decompression and owner reconstruction',async t=>{
+  const f=await fixture(t,{worker:true}),client=f.clients[0],connection=await client.open(true,true);
+  const peak=()=>f.ctx.transportDiagnostics().roomWorkers.workers[0].maxPendingBytes;
+  const small={matchId:f.match.id,sequence:0,frames:[{held:[],frameSeq:1}]};
+  const response=await client.request('/api/online/input',small);
+  assert.equal(response.status,200);
+  assert.equal(peak(),Buffer.byteLength(JSON.stringify(small)));
+  // A new upload fixture starts at sequence zero. Submit the next sequence directly.
+  const send=async (sequence,owner,binary=false)=>{
+    const frames=[{held:[],frameSeq:owner.frameSeq}];
+    if(binary)frames[0].sampledDevice=undefined;
+    const batch={matchId:f.match.id,sequence,frames,ownerUpload:f.sender.encode(owner)};
+    connection.socket.send(gzipSync(binary?encodeNetworkBinary(batch):JSON.stringify(batch)));
+    await until(()=>connection.values.some(value=>value.type==='ack'&&value.data.sequence===sequence));
+    const ack=connection.values.find(value=>value.type==='ack'&&value.data.sequence===sequence).data;
+    assert.equal(ack.accepted,true);assert.ok(f.sender.acknowledge(ack.ownerReceipt));
+    if(binary)frames[0].sampledDevice=null; // IPC reserves the omitted member.
+    return {compact:Buffer.byteLength(JSON.stringify(batch)),restored:Buffer.byteLength(JSON.stringify({matchId:f.match.id,sequence,frames,owner}))};
+  };
+  const first=f.report(3),base=await send(1,first);
+  assert.equal(peak(),base.restored);
+  const next={...structuredClone(first),frameSeq:6};
+  next.actions=[encodeCriticalAction(next,{id:6})];
+  const delta=await send(2,next,true);
+  assert.ok(delta.compact<delta.restored&&base.restored<delta.restored);
+  assert.equal(peak(),delta.restored);
+  assert.equal(f.ctx.transportDiagnostics().roomWorkers.workers[0].pendingBytes,0);
 });
 
 test('driver-side request mutation cannot poison a subsequent delta raw baseline',async t=>{

@@ -3,7 +3,7 @@
  * Queue replacement and packet loss cannot promote an unacknowledged pose.
  */
 import {createOwnerPoseDelta} from './owner-pose-delta.mjs';
-import {validateOwnedState} from './owned-state.mjs';
+import {validateOwnedState,validateOwnedStateWithSize} from './owned-state.mjs';
 export const OWNER_UPLOAD_DELTA_VERSION=1;
 const integer=value=>Number.isSafeInteger(value)&&value>=0;
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&[Object.prototype,null].includes(Object.getPrototypeOf(value));
@@ -46,9 +46,9 @@ export function createOwnerUploadDelta({poseOptions={},poseVersion:defaultPoseVe
       if(Object.hasOwn(value,'actionFrontierComplete'))report.actionFrontierComplete=value.actionFrontierComplete;
       // The production validator detaches this whole report once before any
       // caller sees it. A preliminary clone of each array would be discarded.
-      const checked=validateOwnedState(report);counts.decodedUploads++;
+      const {report:checked,reportBytes}=validateOwnedStateWithSize(report);counts.decodedUploads++;
       const epoch=checked.epoch,frameSeq=checked.frameSeq;
-      return {report:checked,ownerReceipt:{epoch,frameSeq},commit(){
+      return {report:checked,reportBytes,ownerReceipt:{epoch,frameSeq},commit(){
         // A legally accepted old-life RPC can complete after a new-life one.
         // Keep its canonical ACK, but never install its obsolete raw base.
         if(committedEpoch!==null&&epoch<committedEpoch)return false;

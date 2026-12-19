@@ -71,11 +71,11 @@ export function createWebSocketStream(socket,{head=Buffer.alloc(0),onMessage=()=
    if(decoded.length>maximumDecodedBytes){close(1009);return;}
    const binary=binaryAllowed&&isNetworkBinary(decoded);
    if(binary&&!binaryEnabled){close(1007,'network-binary-not-negotiated');return;}
-   const {value,decodedBytes}=binary
-    ?decodeNetworkBinary(decoded,{maximumBytes:maximumDecodedBytes,maximumDecodedBytes,returnMetadata:true})
+   const {value,decodedBytes,expandedBytes=decodedBytes}=binary
+    ?decodeNetworkBinary(decoded,{maximumBytes:maximumDecodedBytes,maximumDecodedBytes,returnMetadata:'transport'})
     :{value:JSON.parse(utf8.decode(decoded)),decodedBytes:decoded.length};
    if(!value||typeof value!=='object'||Array.isArray(value)){close(1007);return;}
-   metrics.decodedBytes+=decodedBytes;return onMessage(value);
+   metrics.decodedBytes+=decodedBytes;return onMessage(value,expandedBytes);
   }catch{close(1007,'invalid-json');}
  }
  function decodeNext(){
@@ -126,7 +126,8 @@ export function createWebSocketStream(socket,{head=Buffer.alloc(0),onMessage=()=
   if(chunk.length>maximumMessageBytes+14){close(1009);return;}
   // A TCP read may contain many complete frames; consume before retaining its
   // partial suffix. The suffix and fragment chain independently stay bounded.
-  input=Buffer.concat([input,chunk]);
+  // Complete frames already live in a socket Buffer. Only join split reads.
+  input=input.length||!Buffer.isBuffer(chunk)?Buffer.concat([input,chunk]):chunk;
   while(input.length>=2&&!closed&&!closing){
    const first=input[0],second=input[1],fin=!!(first&128),opcode=first&15;
    if(first&112||!(second&128)||![0,1,2,8,9,10].includes(opcode)){close(1002);return;}
@@ -149,6 +150,7 @@ export function createWebSocketStream(socket,{head=Buffer.alloc(0),onMessage=()=
    }
    if(opcode===0){if(fragmentOpcode===null){close(1002);return;}}
    else if(fragmentOpcode!==null){close(1002);return;}
+   else if(fin){message(opcode,payload);continue;} // Already detached while unmasking.
    else fragmentOpcode=opcode;
    fragments.push(payload);fragmentBytes+=length;
    if(fragments.length>256){close(1009);return;}

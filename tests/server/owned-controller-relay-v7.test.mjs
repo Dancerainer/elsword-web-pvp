@@ -76,6 +76,42 @@ async function fixture(t,worker,options={}){
 }
 function decode(events,codec){return events.filter(row=>row.type==='owned-state').map(row=>codec.decode(row.data)).filter(Boolean);}
 
+for(const worker of [false,true])test(`idle ${worker?'worker':'local'} relay advances one isolated pose but keeps a busy mailbox paced`,async t=>{
+  const f=await fixture(t,worker),receiver=f.peers[1],codec=createOwnedRelayDelta();
+  await f.send(3);decode(await receiver.poll(),codec);
+  await receiver.poll(); // Acknowledge the initial baseline and empty the mailbox.
+  f.setTime(40);await f.send(6,{x:40});
+  assert.equal(f.scheduled.size,0);
+  f.setTime(85);await f.send(9,{x:85});
+  assert.equal([...f.scheduled][0].due,90);
+  assert.equal(decode(await receiver.poll(),codec).at(-1).frameSeq,6);
+  f.advance(90);assert.equal(decode(await receiver.poll(),codec).at(-1).frameSeq,9);
+  assert.ok(f.ctx.transportDiagnostics().ownedRelayPacers.some(row=>row.earlySent===1&&row.earlyMs===10));
+});
+
+for(const worker of [false,true])test(`steady ${worker?'worker':'local'} relay absorbs successive advances after the mailbox drains`,async t=>{
+  const f=await fixture(t,worker),receiver=f.peers[1],codec=createOwnedRelayDelta();
+  for(const [at,seq] of [[0,3],[40,6],[80,9]]){
+    f.setTime(at);await f.send(seq,{x:at});
+    assert.equal(decode(await receiver.poll(),codec).at(-1)?.frameSeq,seq);
+    await receiver.poll();
+  }
+  assert.equal(f.scheduled.size,0);
+  assert.ok(f.ctx.transportDiagnostics().ownedRelayPacers.some(row=>row.adaptiveSent===1));
+});
+
+for(const mode of ['bounded','strict'])test(`server wiring retains ${mode} relay timing for comparisons`,async t=>{
+  const f=await fixture(t,false,{relayPacerMode:mode}),receiver=f.peers[1],codec=createOwnedRelayDelta();
+  await f.send(3);decode(await receiver.poll(),codec);await receiver.poll();
+  f.setTime(40);await f.send(6,{x:40});
+  if(mode==='strict'){
+    assert.equal([...f.scheduled][0].due,50);f.advance(50);
+  }
+  assert.equal(decode(await receiver.poll(),codec).at(-1).frameSeq,6);await receiver.poll();
+  f.setTime(80);await f.send(9,{x:80});
+  assert.equal([...f.scheduled][0].due,mode==='strict'?100:90);
+});
+
 for(const interval of [33,50])test(`server wiring honors an explicit ${interval}ms relay interval`,async t=>{
   const f=await fixture(t,false,{relayPacerIntervalMs:interval}),receiver=f.peers[1],codec=createOwnedRelayDelta();
   await f.send(3);decode(await receiver.poll(),codec);

@@ -20,13 +20,17 @@ class HeldResponse extends EventEmitter {
 }
 test('backpressured SSE replaces only stale snapshots and preserves intervening critical events in order',()=>{
   const response=new HeldResponse(),stream=createSseStream({headers:{}},response);
+  const lease={...stream};assert.equal(lease.idleForPose(),true);
   stream.write('first');
+  assert.equal(lease.idleForPose(),false);
   for(let i=0;i<1000;i++)stream.write('old-state-'+i,{replaceKey:'state:match'});
   assert.equal(response.written.length,1);assert.equal(stream.queuedEvents,1);assert.ok(stream.queuedBytes<100);
   stream.write('hit-history');stream.write('latest-state',{replaceKey:'state:match'});stream.write('result');
   for(let i=0;i<3;i++)response.release();
   assert.deepEqual(response.written,['first','hit-history','latest-state','result']);assert.equal(stream.queuedEvents,0);
-  stream.end();assert.equal(response.listenerCount('drain'),0);assert.equal(stream.write('late'),false);
+  response.release();assert.equal(lease.idleForPose(),true);
+  stream.end();assert.equal(lease.idleForPose(),false);
+  assert.equal(response.listenerCount('drain'),0);assert.equal(stream.write('late'),false);
 });
 test('critical SSE pressure remains byte bounded and closes rather than discarding actions',()=>{
   const response=new HeldResponse(),stream=createSseStream({headers:{}},response,{maximumQueuedBytes:20});
@@ -119,6 +123,7 @@ test('gzip waits for real flush completion, coalesces pending movement and drain
   const latest='event: owned-state\ndata: {"frame":100}\n\n',result='event: result\ndata: {}\n\n';
   stream.write(first);await until(()=>held.completions.length===1);
   assert.equal(held.writer.writableLength,0,'zero-byte zlib flush callback remains outstanding');
+  assert.equal(stream.idleForPose(),false);
   now=200;
   for(let frame=0;frame<100;frame++)stream.write('old'+frame,{replaceKey:'owner:a'});
   stream.write(hit);stream.write(latest,{replaceKey:'owner:a'});stream.write(result);

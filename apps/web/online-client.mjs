@@ -14,7 +14,7 @@ import {encodeOwnedMotion,validateOwnedMotion,packOwnedMotion,unpackOwnedMotion}
 import {RTC_SIGNAL_VERSION,readRtcSignalIdentity,compareRtcSignalIdentity,rtcSdpUfrag,rtcCandidateUfrag} from '../../packages/online/rtc-signal.mjs';
 import {createBinaryCompressionCache} from '../../packages/online/binary-compression-cache.mjs';
 import {createIceServerRefresh} from './rtc-ice-refresh.mjs';
-import {OWNER_CHECKPOINT_INTERVAL_MS} from '../../packages/online/owner-upload-schedule.mjs';
+import {OWNER_CHECKPOINT_INTERVAL_MS,captureDirectUploadCheckpoint,sameDirectUploadCheckpoint} from '../../packages/online/owner-upload-schedule.mjs';
 // Shared by client replacements in one page. A reload gets a new authenticated
 // coordinator sourceEpoch; this local number is never treated as a page epoch.
 let nextSignalGeneration=0;
@@ -43,6 +43,7 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
   let latestOwner=null,ownerFrameBase=0;const ownerHits=new Map(),ownerActions=new Map(),ownerActionSizes=new Map();
   const encoder=new TextEncoder(),maximumPendingActions=128,maximumPendingActionBytes=2*1024*1024;
   let pendingActionBytes=0,ownerFatal=null;
+  const trackDirectCheckpoints=!!Peer&&peerMode==='hybrid'&&uploadCheckpointIntervalMs>0;
   let lastOwnerUploadAt=-Infinity,lastOwnerCheckpointKey=null;let directCheckpointsDeferred=0;
   const peerCodec='rtc-owner-gzip-v1',peerMaximumBytes=128*1024,peerReceiptAgeMs=350;
   const controlHighWater=128*1024,controlLowWater=64*1024;
@@ -174,13 +175,6 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
     row.promise=Promise.resolve().then(()=>peerCompress(text)).then(value=>{row.settled=true;return value;}).catch(error=>{
       if(controlCompressionCache.get(text)===row){controlCompressionCache.delete(text);controlCompressionBytes-=bytes;}throw error;
     });controlCompressionCache.set(text,row);controlCompressionBytes+=bytes;return row.promise;
-  }
-  function checkpointKey(report){
-    const a=report.actor;
-    return JSON.stringify([report.epoch,a.hp,a.state,a.stateSerial,a.facing,a.grounded,a.lineId,a.animationName,a.animationTransitionSerial,
-      a.invincible,a.superArmor,a.superArmorNotRed,a.skillSuperArmorNotRed,a.fired,a.pvpDead,
-      (a.buffs??[]).map(b=>[b.id,b.name,b.level,b.stacks,b.sourceId]),
-      report.effects.map(e=>[e.id,e.name,e.setName,e.active,e.dead,e.combatRetired])]);
   }
   function healthyDirectUpload(report){
     const live=match.players.filter(player=>player.id!==match.localPlayerId&&!disconnectedPlayers.has(player.id)&&player.connected!==false);
@@ -473,10 +467,16 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
     void encodeControls(peer);return true;
   }
   function sendBuffSnapshot(peer){
+    // A retry cannot repair an anchor that has yet to leave our own queue.
+    // Later mutations and refreshes have a different revision or frame.
+    if(peer.controlOutbound.some(row=>{
+      const pending=row.buffEnvelope?.snapshot;
+      return pending&&pending.epoch===buffMarker?.epoch&&pending.revision===buffMarker.revision&&pending.frameSeq===buffMarker.frameSeq;
+    }))return false;
     const snapshot=buffSender.snapshot();
     if(!snapshot||snapshot.epoch!==roomActors.get(peer.context.localPlayerId)?.epoch)return false;
     if(sendBuffAux(peer,{kind:'snapshot',snapshot})){peer.buffSentEpoch=snapshot.epoch;peer.buffSentRevision=snapshot.revision;peer.buffSentFrame=snapshot.frameSeq;
-      peer.buffLastSentAt=clock();buffMetrics.snapshotsSent++;return true;}return false;
+      buffMetrics.snapshotsSent++;return true;}return false;
   }
   const unsentBuffSnapshot=peer=>buffMarker&&(peer.buffSentEpoch!==buffMarker.epoch||peer.buffSentRevision!==buffMarker.revision||peer.buffSentFrame!==buffMarker.frameSeq);
   function requestBuffRepair(peer,status){
@@ -624,6 +624,7 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
   }
   function recordControlSend(peer,row,value,bytes){
     peer.controlChannel.send(value);peer.controlWire.sentBytes+=bytes;peer.controlWire.sentMessages++;
+    if(row.buffEnvelope?.kind==='snapshot')peer.buffLastSentAt=clock();
     if(row.rawFallback){criticalRawCredit(peer,bytes,{consume:true});peer.controlWire.criticalRawFallbackBytes+=bytes;}
     if(row.binary){peer.controlWire.binaryMessages++;if(isNetworkBinary(value))peer.controlWire.binaryRawMessages++;else peer.controlWire.compressedMessages++;}
     else if(value!==row.text)peer.controlWire.compressedMessages++;
@@ -666,6 +667,10 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
       if(!currentControlRow(peer,row)){peer.controlOutbound.shift();continue;}
       peer.controlWire.maximumEncodeWaitMs=Math.max(peer.controlWire.maximumEncodeWaitMs,job.startedAt-row.at);
       if(row.encoded===undefined&&peer.control.performance().compressed&&bytes>=(row.binary?NETWORK_BINARY_COMPRESSION_THRESHOLD+1:512)){
+        // A snapshot and a small action may have both queued behind an
+        // earlier action. Recheck the existing bounded bypass as the snapshot
+        // reaches the encoder, without waiting for another send or timer.
+        if(row.buffEnvelope?.kind==='snapshot'&&peer.controlOutbound.length>1)sendCriticalAheadOfBuff(peer);
         const boundedAction=row.type==='actions'&&bytes<=criticalRawMaximum&&bytes<=peerPoseLimit(peer)&&criticalRawCredit(peer,bytes);
         let result;
         if(boundedAction&&peer.controlNativePending)result={raw:true};
@@ -957,8 +962,8 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
       if(acknowledgements.size>=maximumOwnerCredits)return;
     }else if(clock()<httpRetryAt)return;
     const candidate=ownerWire();if(latestOwner&&!candidate)return;
-    const key=candidate?checkpointKey(candidate):null;
-    if(candidate&&!candidate.hits.length&&!candidate.actions.length&&key===lastOwnerCheckpointKey
+    const key=candidate&&trackDirectCheckpoints?captureDirectUploadCheckpoint(candidate):null;
+    if(key&&!candidate.hits.length&&!candidate.actions.length&&sameDirectUploadCheckpoint(key,lastOwnerCheckpointKey)
       &&healthyDirectUpload(candidate)&&clock()-lastOwnerUploadAt<uploadCheckpointIntervalMs){directCheckpointsDeferred++;return;}
     // No await or receipt mutation separates this measured snapshot from its
     // upload. Reuse it only within this flush, never across a later ACK/epoch.
