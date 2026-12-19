@@ -12,14 +12,14 @@ function trace(jitterMs,stallMs){
     // An ordered connection releases delayed samples before newer ones.
     const arrival=Math.max(previous,source+30+jitter+stall);
     previous=arrival;
-    return {index,source,arrival};
+    return {index,source,arrival,epoch:1,frameSeq:3*(index+1)};
   });
 }
 
-function run(samples,intervalMs,earlyToleranceMs){
+function run(samples,intervalMs,earlyToleranceMs,adaptive=false){
   let now=0,timer=null;
   const sent=[];
-  const pacer=createOwnedRelayPacer({intervalMs,earlyToleranceMs,clock:()=>now,
+  const pacer=createOwnedRelayPacer({intervalMs,earlyToleranceMs,adaptive,clock:()=>now,
     timers:{
       setTimeout(callback,delay){assert.equal(timer,null);return timer={callback,due:now+delay};},
       clearTimeout(handle){if(handle===timer)timer=null;},
@@ -47,12 +47,12 @@ function run(samples,intervalMs,earlyToleranceMs){
   age.sort((a,b)=>a-b);
   const p95=sorted=>sorted[Math.ceil(sorted.length*.95)-1];
   const mean=values=>Number((values.reduce((a,b)=>a+b,0)/values.length).toFixed(2));
-  return {intervalMs,earlyToleranceMs,sent:sent.length,early:pacer.performance().earlySent,
+  return {intervalMs,earlyToleranceMs,adaptive,sent:sent.length,early:pacer.performance().earlySent,
     meanWait:mean(waits),p95Wait:p95(waits),maxWait:waits.at(-1),meanAge:mean(age),p95Age:p95(age)};
 }
 
 for(const [jitterMs,stallMs] of [[0,0],[5,0],[15,0],[25,100]]){
   const samples=trace(jitterMs,stallMs);
   console.log(JSON.stringify({jitterMs,stallMs,samples:samples.length,
-    trials:[[50,0],[50,8],[50,1000/60],[33,0]].map(options=>run(samples,...options))}));
+    trials:[[50,0],[50,1000/60],[50,1000/60,true],[33,0]].map(options=>run(samples,...options))}));
 }

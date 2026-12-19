@@ -80,12 +80,13 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
   onlineEventTransport = 'sse', pollWaitMs = 10_000, trustLoopbackProxy = false, resourceValidation = 'metadata',
   pollTimers = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout},
   roomWorkers = true, roomCapacity = DEFAULT_ROOM_CAPACITY, resourceDeliveryEnabled = true, clientUpdateRoot=null,
-  updateBandwidthOptions = {}, rtcTurn = null, relayPacerIntervalMs = 50,
+  updateBandwidthOptions = {}, rtcTurn = null, relayPacerIntervalMs = 50, relayPacerMode = 'adaptive',
   ownedRelayClock = Date.now, ownedRelayTimers = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout} } = {}) {
   const iceServers = normalizeIceServers(rtcIceServers);
   const iceConfig=createTurnIceConfig({iceServers,turn:rtcTurn,now});
   const sessionIce=user=>iceConfig.issue(user.rtcTurnTag??=randomBytes(16).toString('hex'));
   if(!Number.isFinite(relayPacerIntervalMs)||relayPacerIntervalMs<16||relayPacerIntervalMs>100)throw Error('invalid-owned-relay-pacer-interval');
+  if(!['strict','bounded','adaptive'].includes(relayPacerMode))throw Error('invalid-owned-relay-pacer-mode');
   if(!['hybrid','relay'].includes(peerMode))throw Error('invalid-peer-mode');
   // Old launchers may still pass the retired aggregate limits. They must not
   // silently reinstate a hidden total-room/player cap behind the GM controls.
@@ -250,7 +251,8 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
     const relay={sessionId,pageGeneration,epochs:new Map(),deltas:createOwnedRelayDelta(),token:randomBytes(16).toString('hex'),
       sourceClocks:new Map(),sourceLives:new Map(),sourceControllers:new Map(),roomLives:new Map(),peerReceipts:new Map(),bindingGeneration:0,...capability};
     relay.pacer=createOwnedRelayPacer({clock:ownedRelayClock,timers:ownedRelayTimers,intervalMs:relayPacerIntervalMs,
-      earlyToleranceMs:relayPacerIntervalMs===50?1000/60:0,
+      earlyToleranceMs:relayPacerIntervalMs===50&&relayPacerMode!=='strict'?1000/60:0,
+      adaptive:relayPacerIntervalMs===50&&relayPacerMode==='adaptive',
       canAdvance:(_value,{stream})=>stream.transport==='poll'
         ?!stream.channel.closed&&stream.channel.queuedEvents===0:stream.idleForPose(),
       canSend:(value,context)=>{
@@ -1310,6 +1312,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     rtcIceServers: process.env.RF_RTC_ICE_SERVERS ? JSON.parse(process.env.RF_RTC_ICE_SERVERS) : [],
     rtcTurn: turnOptionsFromEnvironment(),
     relayPacerIntervalMs: Number(process.env.RF_RELAY_PACER_INTERVAL_MS??50),
+    relayPacerMode: process.env.RF_RELAY_PACER_MODE??'adaptive',
     peerMode: process.env.RF_NETWORK_PEER_MODE || 'hybrid',
     onlineEventTransport: process.env.RF_ONLINE_EVENT_TRANSPORT || 'sse',
     trustLoopbackProxy: process.env.RF_TRUST_LOOPBACK_PROXY === '1',

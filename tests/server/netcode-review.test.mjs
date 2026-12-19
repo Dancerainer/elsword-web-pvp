@@ -67,4 +67,5 @@ test('session ICE remains identical when TURN is disabled',async t=>{
 
 test('invalid relay timing is rejected before a server starts',async()=>{
  for(const relayPacerIntervalMs of [0,15,101,NaN,Infinity])await assert.rejects(createDevServer({relayPacerIntervalMs}),/invalid-owned-relay-pacer-interval/);
+ for(const relayPacerMode of ['','fast',true,null])await assert.rejects(createDevServer({relayPacerMode}),/invalid-owned-relay-pacer-mode/);
 });

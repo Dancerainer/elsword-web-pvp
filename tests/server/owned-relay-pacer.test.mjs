@@ -31,6 +31,68 @@ test('idle relay can absorb one frame of arrival jitter without accumulating rat
   f.setTime(120);f.pacer.offer('a',3);assert.equal([...f.timers][0].due,135);
 });
 
+const adaptiveOptions={earlyToleranceMs:1000/60,adaptive:true};
+const pose=(frameSeq,epoch=1)=>({frameSeq,epoch});
+function steadyRelay(options={}){
+  const f=fixture({...adaptiveOptions,...options});
+  f.pacer.offer('a',pose(3));f.setTime(40);f.pacer.offer('a',pose(6));
+  return f;
+}
+
+test('adaptive catch-up requires recent ordinary progress and retains the sustained 20 Hz budget',()=>{
+  const f=steadyRelay();
+  f.setTime(80);f.pacer.offer('a',pose(9));
+  assert.deepEqual(f.sent.map(row=>row.at),[0,40,80]);
+  assert.equal(f.pacer.performance().adaptiveSent,1);
+  for(let i=3;i<300;i++){
+    // A fast producer cannot carry an early slot forward indefinitely.
+    f.advance(40*i);f.pacer.offer('a',pose(3*(i+1)));
+    const timer=[...f.timers][0];
+    if(timer?.due<40*(i+1))f.advance(timer.due);
+  }
+  f.advance(12050);
+  for(const [i,row] of f.sent.entries()){
+    assert.ok(row.at>=i*50-2000/60);
+    if(i>0)assert.ok(row.at-f.sent[i-1].at>=1000/30);
+  }
+  assert.equal(f.sent.at(-1).value.frameSeq,900);
+  assert.ok(f.pacer.performance().replaced>0);
+  assert.equal(f.pacer.performance().maxPending,1);
+});
+
+test('adaptive timer checks current pressure, replacements and receiver identity at flush',()=>{
+  for(const change of ['idle','busy','replaced','retired','receipt']){
+    let idle=true,live=true;
+    const f=steadyRelay({canAdvance:()=>idle,canSend:()=>live});
+    f.setTime(60);f.pacer.offer('a',pose(9));
+    const timer=[...f.timers][0];assert.equal(timer.due,74);
+    f.setTime(65);
+    if(change==='busy')idle=false;
+    if(change==='replaced')f.pacer.offer('a',pose(12));
+    if(change==='retired')live=false;
+    if(change==='receipt')f.pacer.clear('a',{resetClock:false});
+    f.advance(74);assert.equal(f.sent.length,change==='idle'?3:2,change);
+    if(change==='busy'||change==='replaced'){
+      assert.equal([...f.timers][0].due,90);
+      f.advance(90);assert.equal(f.sent.at(-1).value.frameSeq,change==='busy'?9:12);
+    }
+    timer.fn();assert.equal(f.timers.size,0);
+    assert.equal(f.pacer.performance().adaptiveSent,change==='idle'?1:0);
+  }
+});
+
+test('an epoch, receipt, short frame step or controller edge disarms adaptive delivery',()=>{
+  for(const change of ['epoch','receipt','short-step','controller','burst']){
+    const f=steadyRelay();
+    if(change==='receipt')f.pacer.clear('a',{resetClock:false});
+    if(change==='controller')f.pacer.offer('a',pose(7),undefined,{immediate:true});
+    f.setTime(change==='burst'?45:65);
+    f.pacer.offer('a',pose(change==='short-step'?8:10,change==='epoch'?2:1));
+    assert.equal([...f.timers][0].due,90,change);
+  }
+  assert.throws(()=>fixture({...adaptiveOptions,intervalMs:33}),/invalid-owned-relay-pacer/);
+});
+
 test('the last ordinary pose in a sudden burst waits at most one interval after an advance',()=>{
   const f=fixture({earlyToleranceMs:1000/60});
   f.pacer.offer('a',0);f.setTime(40);f.pacer.offer('a',1);

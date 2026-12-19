@@ -1,5 +1,72 @@
 # Network protocol update
 
+## Adaptive relay and reliable action delivery
+
+These local experiments compare the changes below with `eecb518`. The default three-frame owner report schedule, wire format, action ordering and combat rules are unchanged. The [December 18 review](#input-queues-and-relay-timing) describes the earlier one-tick policy.
+
+### Relay settings
+
+At the default 50 ms interval, `RF_RELAY_PACER_MODE` controls ordinary movement independently for each source and receiver.
+
+| Mode | Behavior |
+| --- | --- |
+| `strict` | Wait for the full interval between sends. |
+| `bounded` | Allow an isolated report up to one simulation tick early on an idle transport. |
+| `adaptive` (default) | Start with bounded timing. After two recent ordinary deliveries in the same life with at least three frames of progress, allow up to two ticks of cumulative lead against the 50 ms slots. |
+
+Adaptive timing keeps ordinary sends at least two ticks (33.33 ms) apart and retains the long-run 20 Hz budget. Reports less than one tick apart cannot request an earlier timer. A replacement or a busy receiver at that timer keeps the original deadline. Each source still has at most one pending movement update. A fresh direct receipt cancels pending work and resets the history. Life and controller edges remain immediate. Non-default intervals, including `RF_RELAY_PACER_INTERVAL_MS=33`, always use strict timing. Changing this interval alone does not increase the client's report frequency.
+
+Run `node tools/validation/measure-relay-pacing.mjs` for the seeded 1,200-report experiment described below. The table compares bounded and adaptive timing. Wait measures the server queue for delivered reports. Source age includes coalescing.
+
+| Arrival jitter | Mean wait, ms | P95 wait, ms | Mean source age, ms | P95 source age, ms | Delivered |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| None | 0 to 0 | 0 to 0 | 54.54 to 54.54 | 77 to 77 | 1,200 to 1,200 |
+| +/-5 ms | 0 to 0 | 0 to 0 | 54.39 to 54.39 | 77 to 77 | 1,200 to 1,200 |
+| +/-15 ms | 7.12 to 0.50 | 23 to 4 | 61.21 to 54.59 | 85 to 82 | 1,200 to 1,200 |
+| +/-25 ms and periodic blocking | 15.80 to 6.48 | 41 to 35 | 74.81 to 65.77 | 123 to 121 | 1,146 to 1,151 |
+
+### Local transport comparison
+
+Run `node tools/validation/measure-relay-loopback.mjs --seconds=12 --rounds=2`. Two authenticated clients use a WebSocket upload and gzip SSE delivery in an isolated 1v1 room. The proxy adds 30 ms plus or minus 15 ms per TCP read in each direction with a shared 625,000 B/s downstream limit. The second round reverses the order of the five configurations. Read boundaries, compression, OS timers and CPU scheduling vary between runs.
+
+One scripted owner moves and turns once a second. Source age is the time since the newest received pose was submitted to the sending client, sampled every 5 ms after a 500 ms startup window. The test checks action IDs in order, the last pose and drained acknowledgments. Traffic includes protocol framing, heartbeat requests and the final drain. It excludes setup, IP headers, rendering and public network conditions.
+
+The two Windows runs on Node.js 24.24.0 produced the following results. Each row combines two equal observation windows. P95 values are shown separately for each run. Byte counts cover both clients upstream and just the receiving client downstream.
+
+| Mode | Source Hz | Mean age, ms | P95 age, ms | Poses received / sent | Upstream B | Receiver B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Strict 50 ms | 20 | 152.3 | 211.75 / 194.15 | 409 / 480 | 109,945 | 34,145 |
+| Bounded 50 ms | 20 | 141.8 | 188.34 / 187.72 | 436 / 480 | 106,802 | 35,059 |
+| Adaptive 50 ms | 20 | 127.5 | 172.80 / 157.45 | 469 / 480 | 107,401 | 35,898 |
+| Strict 33 ms | 20 | 122.9 | 154.55 / 153.59 | 480 / 480 | 107,777 | 36,038 |
+| Strict 33 ms | 30 | 131.7 | 169.46 / 168.07 | 568 / 720 | 152,129 | 39,179 |
+
+All 120 scripted actions arrived once and in order. Relative to bounded timing, adaptive timing reduced mean age by about 14 ms with 2.4% more receiver bytes. Strict 33 ms gave the lowest age here but permits sustained traffic above 20 Hz from a dense source. It remains optional. Raising the source to 30 Hz increased upstream bytes by about 42% over the adaptive default. These short runs establish neither a WAN improvement nor a reduction in upload acknowledgment time.
+
+### Reliable action queue
+
+The sender checks for eligible small actions when a queued Buff snapshot starts compression. An action can use the existing raw byte allowance at that point, including when a large action previously held the encoder. Earlier actions, fragments, life checks and channel backpressure still take precedence. Sending raw can cost more bytes when compression would have finished quickly. This change affects the application queue before SCTP transmission. It cannot bypass a lost packet already in the ordered channel.
+
+In the controlled codec test, a 15,097 B action held the encoder until 64 ms. A snapshot and a 727 B action arrived at 50 ms. The small action left at 64 ms instead of the 100 ms pump. Its local wait fell from 50 to 14 ms. Both runs sent three messages totaling 2,480 B, with the snapshot at 144 ms.
+
+The sender also recognizes a pending snapshot by life, revision and source frame. It starts the retry clock on actual transmission. With a 750 ms codec hold, four copies totaling 776 B fell to one 194 B snapshot. A missing acknowledgment still caused a retry after 250 ms and a new revision retained its own send. Run `node --test tests/unit/transport-critical-v55.test.mjs` to exercise these cases with controlled data channels and clocks.
+
+A 2v2 fixture uses one real sender and three simulated peer channels. Two peers received the actions at 64 ms. The third drained after its buffer cleared at 250 ms. Each peer decoded both action IDs in order, received one snapshot and acknowledged its own ledger independently.
+
+### Concurrent room workers
+
+Set `RF_ASSET_ROOT` to a prepared twelve-profession runtime and run `node tools/validation/measure-room-load.mjs`. The tool creates a deterministic RF, LK, GM and MM trace from a fight snapshot and replays it through production 2v2 child processes. Each stage warms up for two seconds and measures five seconds. Checks cover cross-room rejection, action and hit receipts, packet preparation for the three other players, empty queues and child exit. The benchmark excludes sockets, rendering and peer feedback.
+
+The Windows run used Node.js 24.24.0 on a 16-logical-processor host, Garpai Rock, seed 2016 and the trace with SHA-256 `d51ddbf91d332564efebcc36b2d02396617f471811f5fe092583f71b860bcb8b`. The tool also prints the program, native module and resource identities. Input time runs from coordinator submission to the worker's reply. CPU is expressed as a percentage of one logical processor, summed for the workers. RSS sums per-worker sampled peaks, which can occur at different times. The event loop column shows the worst one-second worker P95 and includes the 20 ms histogram sampling interval.
+
+| 2v2 rooms | Accepted / submitted | Input P95 / P99, ms | Worker CPU | Worker RSS, MiB | Loop P95, ms | Coordinator CPU | Coordinator RSS, MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 469 / 469 | 7.50 / 10.21 | 14.0% | 882 | 31.98 | 17.8% | 689 |
+| 2 | 938 / 938 | 7.82 / 9.63 | 21.4% | 1,768 | 31.82 | 8.1% | 701 |
+| 4 | 1,876 / 1,876 | 9.47 / 12.46 | 68.0% | 3,259 | 31.67 | 13.7% | 714 |
+
+Four rooms prepared 7,080 recipient packets and acknowledged 484 actions. The peak pending count per worker including warmup was six. Starting four workers in pairs took 23.7 seconds before the ready gate. Worker memory and startup deserve attention as room counts grow. This short trace did not show CPU saturation or a growing input backlog. It gives no production room limit or evidence that a thread pool would reduce resident memory. The current design keeps process isolation.
+
 ## Input queues and relay timing
 
 The December 18 review used public commit `c55e3b4` as the baseline. The wire format, client capabilities, combat rules and authority model are unchanged.
@@ -14,7 +81,7 @@ The receive path also skips joining socket buffers when a read begins on a frame
 
 ### Ordinary relay movement
 
-At the default 50 ms interval an idle receiver can take an isolated movement sample up to one simulation tick (16.67 ms) early. The pacer tracks the original slot to prevent repeated advances from increasing the sustained rate. A separate deadline limits the next scheduled wait to one interval from the actual send. Pending movement, a nonempty poll mailbox, an SSE batch or flush in progress, and output pressure disable early delivery. Life and controller edges retain their immediate path. The decision still checks the current lease, epoch and peer receipts. Custom intervals such as 33 ms keep strict pacing.
+In the bounded mode at 50 ms an idle receiver can take an isolated movement sample up to one simulation tick (16.67 ms) early. The pacer tracks the original slot to prevent repeated advances from increasing the sustained rate. A separate deadline limits the next scheduled wait to one interval from the actual send. Pending movement, a nonempty poll mailbox, an SSE batch or flush in progress, and output pressure disable early delivery. Life and controller edges retain their immediate path. The decision still checks the current lease, epoch and peer receipts. Custom intervals such as 33 ms keep strict pacing.
 
 Run `node tools/validation/measure-relay-pacing.mjs` to replay the comparison. Each row uses a 60-second input trace with 1,200 ordinary samples, 30 ms of fixed transit, seeded jitter and a writable receiver. The last row adds 100 ms of ordered blocking every 40 samples. Wait is time spent in the server pacer for delivered samples. Age measures the latest delivered source timestamp every millisecond, including gaps caused by coalescing.
 

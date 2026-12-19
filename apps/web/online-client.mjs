@@ -467,10 +467,16 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
     void encodeControls(peer);return true;
   }
   function sendBuffSnapshot(peer){
+    // A retry cannot repair an anchor that has yet to leave our own queue.
+    // Later mutations and refreshes have a different revision or frame.
+    if(peer.controlOutbound.some(row=>{
+      const pending=row.buffEnvelope?.snapshot;
+      return pending&&pending.epoch===buffMarker?.epoch&&pending.revision===buffMarker.revision&&pending.frameSeq===buffMarker.frameSeq;
+    }))return false;
     const snapshot=buffSender.snapshot();
     if(!snapshot||snapshot.epoch!==roomActors.get(peer.context.localPlayerId)?.epoch)return false;
     if(sendBuffAux(peer,{kind:'snapshot',snapshot})){peer.buffSentEpoch=snapshot.epoch;peer.buffSentRevision=snapshot.revision;peer.buffSentFrame=snapshot.frameSeq;
-      peer.buffLastSentAt=clock();buffMetrics.snapshotsSent++;return true;}return false;
+      buffMetrics.snapshotsSent++;return true;}return false;
   }
   const unsentBuffSnapshot=peer=>buffMarker&&(peer.buffSentEpoch!==buffMarker.epoch||peer.buffSentRevision!==buffMarker.revision||peer.buffSentFrame!==buffMarker.frameSeq);
   function requestBuffRepair(peer,status){
@@ -618,6 +624,7 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
   }
   function recordControlSend(peer,row,value,bytes){
     peer.controlChannel.send(value);peer.controlWire.sentBytes+=bytes;peer.controlWire.sentMessages++;
+    if(row.buffEnvelope?.kind==='snapshot')peer.buffLastSentAt=clock();
     if(row.rawFallback){criticalRawCredit(peer,bytes,{consume:true});peer.controlWire.criticalRawFallbackBytes+=bytes;}
     if(row.binary){peer.controlWire.binaryMessages++;if(isNetworkBinary(value))peer.controlWire.binaryRawMessages++;else peer.controlWire.compressedMessages++;}
     else if(value!==row.text)peer.controlWire.compressedMessages++;
@@ -660,6 +667,10 @@ export function createOnlineClient({fetch:request=(...args)=>globalThis.fetch(..
       if(!currentControlRow(peer,row)){peer.controlOutbound.shift();continue;}
       peer.controlWire.maximumEncodeWaitMs=Math.max(peer.controlWire.maximumEncodeWaitMs,job.startedAt-row.at);
       if(row.encoded===undefined&&peer.control.performance().compressed&&bytes>=(row.binary?NETWORK_BINARY_COMPRESSION_THRESHOLD+1:512)){
+        // A snapshot and a small action may have both queued behind an
+        // earlier action. Recheck the existing bounded bypass as the snapshot
+        // reaches the encoder, without waiting for another send or timer.
+        if(row.buffEnvelope?.kind==='snapshot'&&peer.controlOutbound.length>1)sendCriticalAheadOfBuff(peer);
         const boundedAction=row.type==='actions'&&bytes<=criticalRawMaximum&&bytes<=peerPoseLimit(peer)&&criticalRawCredit(peer,bytes);
         let result;
         if(boundedAction&&peer.controlNativePending)result={raw:true};
