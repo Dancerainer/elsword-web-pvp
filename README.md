@@ -22,9 +22,11 @@ The first start fetches the [v11 runtime](https://github.com/Dancerainer/elsword
 
 ### Download options and troubleshooting
 
+Server settings accept both `WEB_PVP_` and the legacy `RF_` prefix. When both are set for the same option, `WEB_PVP_` takes precedence. See [environment settings](docs/PUBLIC_ONLINE.md#environment-settings) for details.
+
 - To prepare just the runtime, run `pnpm run runtime:install`. To retry an interrupted download, repeat the command. Completed archives are reused. If a cached installation is damaged, move its `assets` directory aside before retrying.
-- If GitHub downloads are blocked on the server, copy the 34 release `.tar.gz` files into one folder. Set `RF_RUNTIME_ARCHIVES` to that folder and run `pnpm run runtime:install`. Leave them compressed. The local installer performs the same checks.
-- With a prepared asset tree, set `RF_ASSET_ROOT` to the directory containing `native/` and `scene/`. An existing full `artifacts/` tree also takes precedence over automatic installation. Move old partial builds aside before switching to release assets.
+- If GitHub downloads are blocked on the server, copy the 34 release `.tar.gz` files into one folder. Set `WEB_PVP_RUNTIME_ARCHIVES` to that folder and run `pnpm run runtime:install`. Leave them compressed. The local installer performs the same checks.
+- With a prepared asset tree, set `WEB_PVP_ASSET_ROOT` to the directory containing `native/` and `scene/`. An existing full `artifacts/` tree also takes precedence over automatic installation. Move old partial builds aside before switching to release assets.
 - With a full Web PvP desktop package, run `node apps/arena/start.mjs --client "/path/to/desktop-package"` after the build. This checks the package manifest and skips the release download.
 - For the ten modules alone, see [the native runtime guide](docs/NATIVE_SOURCE_ROUTE.md) and [the v11 ABI](docs/NATIVE_ABI.md).
 

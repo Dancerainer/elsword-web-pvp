@@ -1,4 +1,4 @@
-/** Local 2v2 room-worker measurement. Set RF_ASSET_ROOT to a prepared runtime.
+/** Local 2v2 room-worker measurement. Set WEB_PVP_ASSET_ROOT to a prepared runtime.
  * Only actor generation is offline. Production child processes validate the
  * same trace at wall-clock speed and prepare three recipients per report.
  * No network listeners, clients, accounts, downloads or service changes. */
@@ -10,6 +10,7 @@ import {monitorEventLoopDelay, performance} from 'node:perf_hooks';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {createRoomWorkerFactory} from '../../apps/server/room-worker-factory.mjs';
+import {serverSetting} from '../../apps/server/environment.mjs';
 import {createLocalOwnershipSync} from '../../apps/web/input-prediction.mjs';
 import {loadServerCombatAssets} from '../../packages/combat-assets/server-assets.mjs';
 import {createSimulation} from '../../packages/combat-core/index.mjs';
@@ -18,7 +19,7 @@ import {createNetworkPeerSimulation} from '../network-room-peer-v5.mjs';
 import {canonicalPlaybackReport} from './measure-combat-playback-v12.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
-const assetRoot=resolve(process.env.RF_ASSET_ROOT??resolve(root,'artifacts'));
+const assetRoot=resolve(serverSetting('ASSET_ROOT')??resolve(root,'artifacts'));
 const players=['RF','LK','GM','MM'].map((professionId,i)=>({professionId,id:'owner'+i,team:i<2?0:1}));
 const capabilities={ownerStatusVersion:1,continuousAuraVersion:2,combatPlaybackVersion:1};
 const seed=2016,hz=60,warmupSeconds=2,seconds=5;

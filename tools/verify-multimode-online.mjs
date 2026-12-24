@@ -2,6 +2,7 @@
  * Uses private disposable accounts. It never writes deployed player history.
  */
 import {createDevServer} from '../apps/server/dev-server.mjs';
+import {serverSetting} from '../apps/server/environment.mjs';
 import {createBattleDriverFactory} from '../apps/server/battle-driver.mjs';
 import {loadServerCombatAssets} from '../packages/combat-assets/server-assets.mjs';
 import {createSimulation} from '../packages/combat-core/index.mjs';
@@ -13,7 +14,7 @@ import {randomBytes} from 'node:crypto';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
-const root=fileURLToPath(new URL('../',import.meta.url)),assetRoot=process.env.RF_ASSET_ROOT??path.join(root,'artifacts');
+const root=fileURLToPath(new URL('../',import.meta.url)),assetRoot=serverSetting('ASSET_ROOT')??path.join(root,'artifacts');
 await mkdir(path.join(root,'runtime'),{recursive:true});
 const assets=await loadServerCombatAssets({root,assetRoot}),driverFactory=await createBattleDriverFactory({root,assetRoot});
 assert.ok(driverFactory,'Real frozen battle resources are required');

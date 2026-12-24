@@ -1,6 +1,7 @@
 /** Real production loader over a small authored pose fixture and unchanged
  * sealed Native modules. This is a storage/host parity contract, not an
  * original-client combat trajectory or an eight-player capacity measurement. */
+import {serverSetting} from '../../apps/server/environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
@@ -15,7 +16,7 @@ import counterWait from '../../contracts/lk-counter-visual-v49.json' with {type:
 import {FEEDBACK_FIXTURE_REFERENCE,FEEDBACK_FIXTURE_POSE_PATHS,writeFeedbackVisualFixture} from '../helpers/player-feedback-visual-fixture-v45.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
-const sourceAssets=path.resolve(process.env.RF_ASSET_ROOT??path.join(root,'artifacts'));
+const sourceAssets=path.resolve(serverSetting('ASSET_ROOT')??path.join(root,'artifacts'));
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
 function pose(){

@@ -10,6 +10,13 @@ foreach ($assetFile in @('artifacts/native/manifest.json','artifacts/rf/manifest
 }
 & $nodePath tools/build-web.mjs
 if ($LASTEXITCODE -ne 0) { throw 'Web build failed.' }
-$env:RF_PORT = [string]$Port
-& $nodePath apps/server/dev-server.mjs
+$previousPort = $env:WEB_PVP_PORT
+$legacyPort = $env:RF_PORT
+try {
+  $env:WEB_PVP_PORT = $env:RF_PORT = [string]$Port
+  & $nodePath apps/server/dev-server.mjs
+} finally {
+  $env:WEB_PVP_PORT = $previousPort
+  $env:RF_PORT = $legacyPort
+}
 exit $LASTEXITCODE

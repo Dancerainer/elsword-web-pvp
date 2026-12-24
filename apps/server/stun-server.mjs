@@ -2,6 +2,7 @@
  * It receives no game/session data and performs no TURN allocation or forwarding.
  */
 import dgram from 'node:dgram';
+import {serverSetting} from './environment.mjs';
 import {isIP} from 'node:net';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -61,15 +62,15 @@ export function createStunBindingServer({host='127.0.0.1',port=0,family,
 }
 
 export function stunOptionsFromEnvironment(env=process.env){
-  const value=env.RF_RTC_STUN_PORT;
+  const value=serverSetting('RTC_STUN_PORT', env);
   if(value===undefined||value==='')return null;
   if(!/^\d+$/.test(String(value))||Number(value)<1||Number(value)>65535)throw new TypeError('invalid-stun-env-port');
-  return {host:env.RF_RTC_STUN_HOST||'127.0.0.1',port:Number(value)};
+  return {host:serverSetting('RTC_STUN_HOST', env)||'127.0.0.1',port:Number(value)};
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   const options=stunOptionsFromEnvironment();
-  if(!options)console.log('STUN sidecar disabled; set RF_RTC_STUN_PORT explicitly to enable local discovery.');
+  if(!options)console.log('STUN sidecar disabled. Set WEB_PVP_RTC_STUN_PORT explicitly to enable local discovery.');
   else{
     const server=createStunBindingServer(options);
     const stop=()=>{process.off('SIGINT',stop);process.off('SIGTERM',stop);void server.close();};

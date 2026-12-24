@@ -141,8 +141,13 @@ try {
     if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify the release commit.' }
   } finally { Pop-Location }
   $deployment = Get-Content -LiteralPath (Join-Path $deployRoot 'dist/deployment.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  # Managed launch options must win for both current and rollback releases.
   $previousEnv = @{}
-  foreach ($name in @('RF_PORT','RF_ASSET_ROOT','RF_ACCOUNT_ROOT','RF_PUBLIC_ORIGIN','RF_ONLINE_EVENT_TRANSPORT','RF_ACCESS_LOG')) { $previousEnv[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
+  foreach ($key in @('PORT','ASSET_ROOT','ACCOUNT_ROOT','PUBLIC_ORIGIN','ONLINE_EVENT_TRANSPORT','ACCESS_LOG')) {
+    foreach ($name in @("WEB_PVP_$key", "RF_$key")) {
+      $previousEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    }
+  }
   $serverProcess = $null; $tunnelProcess = $null; $serverIdentity = $null; $tunnelIdentity = $null
   try {
     if (Test-Path -LiteralPath $statePath) { Remove-Item -LiteralPath $statePath }
@@ -164,12 +169,12 @@ try {
       Start-Sleep -Milliseconds 250
     }
     if (-not $publicUrl) { throw "No public URL was received. See $tunnelLog" }
-    $env:RF_PORT = [string]$port
-    $env:RF_ASSET_ROOT = $deployment.assetRoot
-    $env:RF_ACCOUNT_ROOT = $accounts
-    $env:RF_PUBLIC_ORIGIN = $publicUrl
-    $env:RF_ONLINE_EVENT_TRANSPORT = 'poll'
-    $env:RF_ACCESS_LOG = '0'
+    $env:WEB_PVP_PORT = $env:RF_PORT = [string]$port
+    $env:WEB_PVP_ASSET_ROOT = $env:RF_ASSET_ROOT = $deployment.assetRoot
+    $env:WEB_PVP_ACCOUNT_ROOT = $env:RF_ACCOUNT_ROOT = $accounts
+    $env:WEB_PVP_PUBLIC_ORIGIN = $env:RF_PUBLIC_ORIGIN = $publicUrl
+    $env:WEB_PVP_ONLINE_EVENT_TRANSPORT = $env:RF_ONLINE_EVENT_TRANSPORT = 'poll'
+    $env:WEB_PVP_ACCESS_LOG = $env:RF_ACCESS_LOG = '0'
     $serverProcess = Start-Process -FilePath $nodePath -WindowStyle Hidden -PassThru -WorkingDirectory $deployRoot -ArgumentList @(('"'+(Join-Path $deployRoot 'apps/server/dev-server.mjs')+'"')) -RedirectStandardOutput (Join-Path $runtimeRoot 'public-server.stdout.log') -RedirectStandardError (Join-Path $runtimeRoot 'public-server.stderr.log')
     $serverIdentity = Get-ProcessIdentity $serverProcess
     $deadline = (Get-Date).AddSeconds(20)

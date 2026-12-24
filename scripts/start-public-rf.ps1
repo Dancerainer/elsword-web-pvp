@@ -55,9 +55,13 @@ $AssetRoot = $deployment.assetRoot
 @{assetRoot=$assetSourceRoot} | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath $settingsPath
 $tunnelProcess = $null
 $serverProcess = $null
-$previousPort = $env:RF_PORT
-$previousAssets = $env:RF_ASSET_ROOT
-$previousOrigin = $env:RF_PUBLIC_ORIGIN
+# Managed launch options must win for both current and rollback releases.
+$previousEnv = @{}
+foreach ($key in @('PORT','ASSET_ROOT','PUBLIC_ORIGIN')) {
+  foreach ($name in @("WEB_PVP_$key", "RF_$key")) {
+    $previousEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+  }
+}
 try {
   $tunnelLog = Join-Path $runtimeRoot 'tunnel.stderr.log'
   $emptyConfig = Join-Path $runtimeRoot 'cloudflared-empty.yml'
@@ -80,9 +84,9 @@ try {
     Start-Sleep -Milliseconds 500
   }
   if (-not $publicUrl) { throw "Tunnel URL timed out. See $tunnelLog" }
-  $env:RF_PORT = [string]$Port
-  $env:RF_ASSET_ROOT = $AssetRoot
-  $env:RF_PUBLIC_ORIGIN = $publicUrl
+  $env:WEB_PVP_PORT = $env:RF_PORT = [string]$Port
+  $env:WEB_PVP_ASSET_ROOT = $env:RF_ASSET_ROOT = $AssetRoot
+  $env:WEB_PVP_PUBLIC_ORIGIN = $env:RF_PUBLIC_ORIGIN = $publicUrl
   $serverProcess = Start-Process -FilePath $nodePath -WindowStyle Hidden -PassThru -WorkingDirectory $taskRoot `
     -ArgumentList @(('"' + (Join-Path $taskRoot 'apps/server/dev-server.mjs') + '"')) `
     -RedirectStandardOutput (Join-Path $runtimeRoot 'server.stdout.log') -RedirectStandardError (Join-Path $runtimeRoot 'server.stderr.log')
@@ -110,7 +114,5 @@ try {
   }
   throw
 } finally {
-  $env:RF_PORT = $previousPort
-  $env:RF_ASSET_ROOT = $previousAssets
-  $env:RF_PUBLIC_ORIGIN = $previousOrigin
+  foreach ($name in $previousEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $previousEnv[$name], 'Process') }
 }

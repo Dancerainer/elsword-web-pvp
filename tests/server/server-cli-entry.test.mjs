@@ -28,7 +28,9 @@ async function fixture(t){
     await rm(target,{recursive:true,force:true});
   });
   await symlink(repository,alias,process.platform==='win32'?'junction':'dir');
-  const env=accountRoot=>({...process.env,RF_ACCOUNT_ROOT:accountRoot,RF_ASSET_ROOT:path.join(temporary,'absent-assets'),
+  // Keep either form of operator configuration away from the temporary test server.
+  const clean=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(WEB_PVP_|RF_)/i.test(key)));
+  const env=accountRoot=>({...clean,RF_ACCOUNT_ROOT:accountRoot,RF_ASSET_ROOT:path.join(temporary,'absent-assets'),
     RF_PUBLIC_ORIGIN:'',RF_ONLINE_EVENT_TRANSPORT:'sse',RF_RTC_ICE_SERVERS:'[]',RF_TRUST_LOOPBACK_PROXY:'0'});
   return {temporary,alias,entry:path.join(alias,'apps/server/dev-server.mjs'),env,
     launch(args,extraEnv={}){child=spawn(process.execPath,args,{cwd:temporary,env:{...env(path.join(temporary,'accounts')),...extraEnv},stdio:['ignore','pipe','pipe']});return child;}};
@@ -39,8 +41,14 @@ async function freePort(){
 }
 function get(url){return new Promise((resolve,reject)=>{const request=http.get(url,response=>{const chunks=[];response.on('data',chunk=>chunks.push(chunk));response.on('end',()=>resolve({status:response.statusCode,body:Buffer.concat(chunks).toString('utf8')}));});request.on('error',reject);request.setTimeout(2000,()=>request.destroy(Error('HTTP smoke timeout')));});}
 
-test('CLI runs through a current release junction and actually serves the login page', {timeout:15000},async t=>{
-  const f=await fixture(t),port=await freePort(),child=f.launch([f.entry],{RF_PORT:String(port)});
+for(const prefix of ['RF_','WEB_PVP_']){
+test(prefix+'CLI runs through a current release junction and actually serves the login page', {timeout:15000},async t=>{
+  const f=await fixture(t),port=await freePort();
+  const accounts=path.join(f.temporary,'accounts');
+  const child=f.launch([f.entry],{
+    RF_PORT:'0',RF_ACCOUNT_ROOT:path.join(f.temporary,'ignored-accounts'),
+    [prefix+'PORT']:String(port),[prefix+'ACCOUNT_ROOT']:accounts,
+  });
   let output='';child.stderr.on('data',chunk=>{output+=chunk.toString();});
   await new Promise((resolve,reject)=>{
     const timeout=setTimeout(()=>{child.kill();reject(Error('CLI did not start listening: '+output));},10000);
@@ -51,12 +59,15 @@ test('CLI runs through a current release junction and actually serves the login 
   const response=await get('http://127.0.0.1:'+port+'/');assert.equal(response.status,200);
   assert.match(response.body,/id="login-form"/);assert.match(response.body,/1v1 \/ 2v2 \/ 3v3/);
   assert.equal(await realpath(f.entry),await realpath(path.join(repository,'apps/server/dev-server.mjs')));
-  await access(path.join(f.temporary,'accounts','account-roles.json'));
+  await access(path.join(accounts,'account-roles.json'));
+  await assert.rejects(access(path.join(f.temporary,'ignored-accounts')),error=>error.code==='ENOENT');
 });
+}
 
 test('importing the aliased server module exports its factory without starting CLI or creating accounts', {timeout:10000},async t=>{
   const f=await fixture(t),script=path.join(f.temporary,'import-smoke.mjs'),accountRoot=path.join(f.temporary,'import-accounts');
-  await writeFile(script,`import {createDevServer} from ${JSON.stringify(pathToFileURL(f.entry).href)};\nif(typeof createDevServer!=='function')throw Error('missing server factory');\nconsole.log('import-only-ok');\n`);
+  const launcher=path.join(f.alias,'apps/arena/start.mjs');
+  await writeFile(script,`import {createDevServer} from ${JSON.stringify(pathToFileURL(f.entry).href)};\nimport ${JSON.stringify(pathToFileURL(launcher).href)};\nif(typeof createDevServer!=='function')throw Error('missing server factory');\nconsole.log('import-only-ok');\n`);
   const child=f.launch([script],{RF_ACCOUNT_ROOT:accountRoot,RF_PORT:String(await freePort())});let output='';
   child.stdout.on('data',chunk=>{output+=chunk.toString();});child.stderr.on('data',chunk=>{output+=chunk.toString();});
   const [code]=await once(child,'exit');assert.equal(code,0,output);assert.equal(output.trim(),'import-only-ok');

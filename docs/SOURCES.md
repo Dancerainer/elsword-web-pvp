@@ -8,7 +8,7 @@
 | Target-client trace | Independent evidence of a particular input, state transition, contact or timing under specified conditions. |
 | Web simulation and browser tests | Verify the current implementation under controlled inputs, renderers and network conditions. |
 
-Keep the original installation and upstream references read-only. For a local conversion, place an extracted asset workspace with its catalog at `asset_work/`, or pass the converter's source argument. Keep reference source under a private cache and write derived runtime data to `artifacts/`. For a prepared resource tree, point the server at its root with `RF_ASSET_ROOT`. Required directories include the character and scene manifests, UI atlases, audio and the native manifest and modules referenced by it.
+Keep the original installation and upstream references read-only. For a local conversion, place an extracted asset workspace with its catalog at `asset_work/`, or pass the converter's source argument. Keep reference source under a private cache and write derived runtime data to `artifacts/`. For a prepared resource tree, point the server at its root with `WEB_PVP_ASSET_ROOT`. Required directories include the character and scene manifests, UI atlases, audio and the native manifest and modules referenced by it.
 
 ```powershell
 ./scripts/build-assets.ps1 -Source ./asset_work

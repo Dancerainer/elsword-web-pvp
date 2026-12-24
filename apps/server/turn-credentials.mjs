@@ -1,4 +1,5 @@
 import {createHmac} from 'node:crypto';
+import {serverSetting} from './environment.mjs';
 import {normalizeIceServers} from '../../packages/online/rtc-config.mjs';
 
 /** coturn REST credentials. The shared secret stays on the server. */
@@ -28,8 +29,11 @@ export function createTurnIceConfig({iceServers=[],turn=null,now=Date.now}={}){
 }
 
 export function turnOptionsFromEnvironment(env=process.env){
-  if(!env.RF_RTC_TURN_URLS&&!env.RF_RTC_TURN_SECRET)return null;
-  if(!env.RF_RTC_TURN_URLS||!env.RF_RTC_TURN_SECRET)throw Error('incomplete-turn-config');
-  let urls;try{urls=JSON.parse(env.RF_RTC_TURN_URLS);}catch{throw Error('invalid-turn-urls');}
-  return {urls,secret:env.RF_RTC_TURN_SECRET,ttlSeconds:Number(env.RF_RTC_TURN_TTL_SECONDS??600)};
+  const rawUrls = serverSetting('RTC_TURN_URLS', env);
+  const secret = serverSetting('RTC_TURN_SECRET', env);
+  if (!rawUrls && !secret) return null;
+  if (!rawUrls || !secret) throw Error('incomplete-turn-config');
+  let urls;
+  try { urls = JSON.parse(rawUrls); } catch { throw Error('invalid-turn-urls'); }
+  return {urls, secret, ttlSeconds: Number(serverSetting('RTC_TURN_TTL_SECONDS', env) ?? 600)};
 }
