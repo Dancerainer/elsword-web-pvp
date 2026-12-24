@@ -100,7 +100,7 @@ test('all-disabled first boot reads both missing configurations without a forbid
   assert.deepEqual(loaded,[config('RF'),config('LK')]);assert.equal(f.requests.filter(row=>row.method==='PUT').length,0);
   let session=await (await f.request('/api/session')).json();assert.equal(session.professionId,'RF');assert.equal(session.selectedProfessionId,'LK');
   assert.equal((await (await f.request('/api/skill-preferences?professionId=LK')).json()).preferences,null);
-  await assert.rejects(clients.LK.save(config('LK',6)),/Skill setupsave failed/);
+  await assert.rejects(clients.LK.save(config('LK',6)),{message:'Skill setup save failed. Try again later.'});
   await f.configureProfessions({RF:true,LK:true});session=await (await f.request('/api/session')).json();assert.equal(session.professionId,'LK');
   assert.deepEqual(await clients.LK.save(config('LK',6)),config('LK',6));
   assert.deepEqual(await clients.RF.save(config('RF',1)),config('RF',1));await f.restart();
@@ -112,7 +112,7 @@ test('preparing both missing configurations while queued performs only GET and e
   assert.equal(queued.status,200);const clients={RF:f.createClient(),LK:f.createClient()};
   for(const id of ['RF','LK'])assert.deepEqual(await clients[id].load({...args(id),persistDefaults:false}),config(id));
   assert.equal(f.requests.filter(row=>row.method==='PUT').length,0);
-  await assert.rejects(clients.RF.save(config('RF',7)),/Skill setupsave failed/);
+  await assert.rejects(clients.RF.save(config('RF',7)),{message:'Skill setup save failed. Try again later.'});
   assert.equal((await f.request('/api/online/queue',{method:'DELETE'})).status,200);
   assert.deepEqual(await clients.RF.save(config('RF',7)),config('RF',7));
   assert.deepEqual(await clients.LK.save(config('LK',3)),config('LK',3));

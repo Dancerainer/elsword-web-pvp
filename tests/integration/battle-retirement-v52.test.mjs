@@ -30,6 +30,8 @@ function fixture({locked=false}={}){
  const makeView=()=>({root:{enabled:true,setEnabled(value){this.enabled=value;}},dispose(){calls.push('actor-dispose');}});
  const view=makeView(),other=makeView(),cache={disposed:false,dispose(){this.disposed=true;},proof(){return {disposed:this.disposed,containers:0,images:0,professions:0,json:0};}};
  const c={console:{error(){}},Event,active:true,paused:false,configurationLocked:locked,mode:'practice',launchIntent:{kind:'practice'},
+  bootSession:{offlinePractice:false},
+  networkRouteView:{update({visible}){calls.push(['route-visibility',visible]);}},
   $:select,document:{querySelector:key=>key==='#app'?app:select(key),createElement:node},
   requestAnimationFrame:callback=>{raf.push(callback);return raf.length;},
   online:{api(url,method,body){calls.push(['handoff',url,method,body.pageInitToken]);return new Promise(resolve=>acknowledgements.push(resolve));},
@@ -75,6 +77,7 @@ async function reachAck(f){await f.frame();assert.equal(count(f,'handoff'),0,'fi
 test('return paints a locked lobby for two RAFs, awaits handoff and releases every battle owner once',async()=>{
  const f=fixture(),pending=f.c.returnToLightLobby(),duplicate=f.c.returnToLightLobby();
  assert.equal(f.c.lobby.shown,true);assert.equal(f.c.lobby.locked,true);assert.equal(f.c.configurationLocked,true);
+ assert.ok(f.calls.some(call=>call[0]==='route-visibility'&&call[1]===false),'Hide the network route while retiring the battle');
  assert.equal(count(f,'handoff'),0);assert.equal(f.view.root.enabled,true,'resources stay owned until authenticated acknowledgement');
  await reachAck(f);assert.equal(f.calls.includes('engine-dispose'),false);assert.equal(f.c.lobby.locked,true);
  f.resolveAck({ok:true,pageInitToken:'new_lobby_token_12345'});assert.equal(await pending,true);assert.equal(await duplicate,true);
