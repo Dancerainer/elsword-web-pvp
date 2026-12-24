@@ -46,6 +46,8 @@ You can also set `WEB_PVP_SERVER_URL` before starting a packaged client. The sam
 
 ## Develop and verify
 
+See [Contributing](CONTRIBUTING.md) for the Windows and Linux checks, the offline fixture suite and additional tests with a prepared runtime.
+
 The [project layout](docs/PROJECT_LAYOUT.md) lists the entry points. The [development plan](docs/DEVELOPMENT_PLAN.md) explains the evidence required for a fidelity claim. The [profession guide](docs/ADDING_PROFESSIONS.md) covers IDs, shared executors, display data and regression checks.
 
 Current guides:
