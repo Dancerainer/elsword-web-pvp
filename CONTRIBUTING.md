@@ -20,6 +20,9 @@ catalog. Review and commit an intentional catalog change with its input changes.
 
 ## Additional coverage
 
+On Windows, run `pnpm run test:operations` to check the launchers and simulated SSH
+commands. This suite keeps live services and private SSH settings out of the test.
+
 With a prepared runtime, set `RF_ASSET_ROOT` to the folder containing `native/` and
 run `pnpm run test:maintenance:runtime` for the native pose checks. The full test
 suite uses additional assets and evidence. Some extended network tests also require
