@@ -4,6 +4,8 @@ web pvp is a browser-based reconstruction of arena combat from the North America
 
 ## Host the full twelve-class game
 
+For local play, use `pnpm start` after the build. The four Windows launchers at the repository root manage existing deployments. See [Operations](docs/OPERATIONS.md) before running them, especially on a host that shares Nginx with other sites.
+
 Use Node.js 24, pnpm 10 or 11 and `tar` on PATH. A fresh checkout needs internet access for dependencies and the first runtime download. Allow about 2 GB of free space for the runtime during installation.
 
 ```sh

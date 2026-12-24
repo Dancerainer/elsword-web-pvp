@@ -40,3 +40,6 @@ jobs:
         run: git diff --exit-code -- contracts/lobby-config-v45.json
       - run: pnpm run test:network
       - run: pnpm run test:maintenance
+      - name: Check Windows launchers with simulated service commands
+        if: runner.os == 'Windows'
+        run: pnpm run test:operations
