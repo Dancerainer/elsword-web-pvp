@@ -8,6 +8,7 @@ import {pipeline} from 'node:stream/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import release from './runtime-release.json' with {type: 'json'};
+import {serverSetting} from '../server/environment.mjs';
 
 const run = promisify(execFile);
 const project = fileURLToPath(new URL('../../', import.meta.url));
@@ -52,7 +53,7 @@ async function download(url, file, archive, request) {
       return;
     } catch (error) {
       if (attempt === 3) throw Error('Cannot download ' + archive.name + ' (' + error.message +
-        '). Retry or set RF_RUNTIME_ARCHIVES to a folder with the release archives.');
+        '). Retry or set WEB_PVP_RUNTIME_ARCHIVES to a folder with the release archives.');
       await delay(500 * attempt);
     } finally {
       await rm(temp, {force: true});
@@ -85,7 +86,7 @@ async function verifyTree(root, manifest) {
 }
 
 export async function installRuntime({
-  cache = path.join(project, '.cache', 'web-pvp'), archives = process.env.RF_RUNTIME_ARCHIVES,
+  cache = path.join(project, '.cache', 'web-pvp'), archives = serverSetting('RUNTIME_ARCHIVES'),
   manifest = release, request = fetch, log = console.log
 } = {}) {
   const base = path.join(cache, manifest.tag);

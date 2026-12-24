@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {listenOptions, serverSetting} from './environment.mjs';
 import {offlineEntry} from '../local-client/offline-entry.mjs';
 import {NETWORK_BINARY_VERSION} from '../../packages/online/network-binary.mjs';
 import {realpathSync} from 'node:fs';
@@ -80,6 +81,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
   onlineEventTransport = 'sse', pollWaitMs = 10_000, trustLoopbackProxy = false, resourceValidation = 'metadata',
   pollTimers = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout},
   roomWorkers = true, roomCapacity = DEFAULT_ROOM_CAPACITY, resourceDeliveryEnabled = true, clientUpdateRoot=null,
+  accessLog = serverSetting('ACCESS_LOG') === '1',
   updateBandwidthOptions = {}, rtcTurn = null, relayPacerIntervalMs = 50, relayPacerMode = 'adaptive',
   ownedRelayClock = Date.now, ownedRelayTimers = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout} } = {}) {
   const iceServers = normalizeIceServers(rtcIceServers);
@@ -200,7 +202,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
   const transportStats={sseOpened:0,sseClosed:0,socketOpened:0,socketClosed:0,downstreamRecoveryPreserved:0,
     ownedRelaySkipped:0,controlActionsSkipped:0,controlRelaySkipped:0,receiptsAccepted:0,stalePeerReceipts:0,invalidPeerReceipts:0,sessionReleases:{},recentClosedStreams:[]};
   const recordClosed=(kind,metrics)=>{transportStats.recentClosedStreams.push({kind,...metrics});if(transportStats.recentClosedStreams.length>32)transportStats.recentClosedStreams.shift();};
-  const onlineDiagnostic=process.env.RF_ACCESS_LOG==='1'?(event,details)=>console.log(JSON.stringify({event,at:new Date().toISOString(),...details})):()=>{};
+  const onlineDiagnostic=accessLog?(event,details)=>console.log(JSON.stringify({event,at:new Date().toISOString(),...details})):()=>{};
   let eventSequence = 0;
   const directIsHealthy=(relay,playerId,epoch,frameSeq)=>{
     const receipt=relay.peerReceipts.get(playerId);
@@ -594,7 +596,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
     return {ip, record};
   }
   const server = http.createServer(async (req, res) => {
-    if (process.env.RF_ACCESS_LOG === '1') {
+    if (accessLog) {
       const started = Date.now();
       res.once('finish', () => console.log(JSON.stringify({
         method: req.method, path: req.url.split('?')[0], status: res.statusCode, ms: Date.now() - started,
@@ -928,10 +930,10 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
           }else if(previous)return json(res, 409, {error: 'stream-already-open'});
           disconnectTimers.clearTimeout(streamClosures.get(user.username)); streamClosures.delete(user.username);
           const pageGeneration = user.pageGeneration;
-          const sse=createSseStream(req,res,{onDiagnostic:process.env.RF_ACCESS_LOG==='1'?({event,...detail})=>onlineDiagnostic('sse-'+event,{username:user.username,pageGeneration,...detail}):null});
+          const sse=createSseStream(req,res,{onDiagnostic:accessLog?({event,...detail})=>onlineDiagnostic('sse-'+event,{username:user.username,pageGeneration,...detail}):null});
           streams.set(user.username, {...sse, transport: 'sse', sessionId: cookie, pageGeneration,ownedCapability:capability});
           onlineDiagnostic('sse-open',{username:user.username,pageGeneration,compressed:sse.compressed});
-          if(process.env.RF_ACCESS_LOG==='1'){
+          if(accessLog){
             req.once('aborted',()=>onlineDiagnostic('sse-request-aborted',{username:user.username,pageGeneration}));
             req.once('error',error=>onlineDiagnostic('sse-request-error',{username:user.username,pageGeneration,code:error.code}));
             res.once('error',error=>onlineDiagnostic('sse-response-error',{username:user.username,pageGeneration,code:error.code}));
@@ -1301,29 +1303,54 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
     expireSessions, closeStreams: () => { for(const [username,relay] of downstreamRelays)retireDownstream(username,relay);for (const stream of streams.values()) stream.end(); streams.clear();for(const relay of socketRelays.values())relay.channel.close();socketRelays.clear(); } };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  const { server, account, playerAccount } = await createDevServer({
-    requireFullRoster:process.env.RF_REQUIRE_FULL_ROSTER==='1',
-    assetRoot: process.env.RF_ASSET_ROOT || path.join(ROOT, 'artifacts'),
-    accountRoot: process.env.RF_ACCOUNT_ROOT || path.join(ROOT, 'runtime'),
-    clientUpdateRoot:process.env.RF_CLIENT_UPDATE_ROOT||path.join(path.dirname(process.env.RF_ACCOUNT_ROOT||path.join(ROOT,'runtime/accounts')),'client-updates'),
-    updateBandwidthOptions:process.env.RF_EGRESS_BYTES_PER_SECOND?{bytesPerSecond:Number(process.env.RF_EGRESS_BYTES_PER_SECOND)}:{},
-    publicOrigin: process.env.RF_PUBLIC_ORIGIN || null,
-    rtcIceServers: process.env.RF_RTC_ICE_SERVERS ? JSON.parse(process.env.RF_RTC_ICE_SERVERS) : [],
-    rtcTurn: turnOptionsFromEnvironment(),
-    relayPacerIntervalMs: Number(process.env.RF_RELAY_PACER_INTERVAL_MS??50),
-    relayPacerMode: process.env.RF_RELAY_PACER_MODE??'adaptive',
-    peerMode: process.env.RF_NETWORK_PEER_MODE || 'hybrid',
-    onlineEventTransport: process.env.RF_ONLINE_EVENT_TRANSPORT || 'sse',
-    trustLoopbackProxy: process.env.RF_TRUST_LOOPBACK_PROXY === '1',
-    roomWorkers:process.env.RF_ROOM_WORKERS!=='0',
-    resourceDeliveryEnabled:process.env.RF_RESOURCE_DELIVERY==='1',
-  });
-  const port = Number(process.env.RF_PORT || 4196);
-  const host = process.env.RF_HOST || '127.0.0.1';
+// The full launcher resolves and verifies its assets before entering this path.
+// Pass the result explicitly so no inherited variable can override --client.
+export function serverLaunchOptions({env = process.env, fullAssetRoot} = {}) {
+  const read = name => serverSetting(name, env);
+  const {host, port} = listenOptions(env);
+  const full = fullAssetRoot !== undefined;
+  const delivery = read('RESOURCE_DELIVERY');
+  const accountRoot = read('ACCOUNT_ROOT');
+  const updates = accountRoot ? path.dirname(accountRoot) : path.join(ROOT, 'runtime');
+  const bandwidth = read('EGRESS_BYTES_PER_SECOND');
+  const ice = read('RTC_ICE_SERVERS');
+  let rtcIceServers = [];
+  // JSON parser errors may contain private credentials from the input.
+  if (ice) {
+    try { rtcIceServers = JSON.parse(ice); }
+    catch { throw Error('invalid-rtc-ice-servers-json'); }
+  }
+  return {host, port, options: {
+    accessLog: read('ACCESS_LOG') === '1',
+    requireFullRoster: full || read('REQUIRE_FULL_ROSTER') === '1',
+    assetRoot: fullAssetRoot ?? (read('ASSET_ROOT') || path.join(ROOT, 'artifacts')),
+    accountRoot: accountRoot || path.join(ROOT, 'runtime'),
+    clientUpdateRoot: read('CLIENT_UPDATE_ROOT') || path.join(updates, 'client-updates'),
+    updateBandwidthOptions: bandwidth ? {bytesPerSecond: Number(bandwidth)} : {},
+    publicOrigin: read('PUBLIC_ORIGIN') || null,
+    rtcIceServers,
+    rtcTurn: turnOptionsFromEnvironment(env),
+    relayPacerIntervalMs: Number(read('RELAY_PACER_INTERVAL_MS') ?? 50),
+    relayPacerMode: read('RELAY_PACER_MODE') ?? 'adaptive',
+    peerMode: read('NETWORK_PEER_MODE') || 'hybrid',
+    onlineEventTransport: read('ONLINE_EVENT_TRANSPORT') || 'sse',
+    trustLoopbackProxy: read('TRUST_LOOPBACK_PROXY') === '1',
+    roomWorkers: read('ROOM_WORKERS') !== '0',
+    resourceDeliveryEnabled: delivery === '1' ||
+      (delivery === undefined && full && ['127.0.0.1', 'localhost', '::1'].includes(read('HOST') ?? '127.0.0.1')),
+  }};
+}
+
+export async function startDevServer({fullAssetRoot} = {}) {
+  const {host, port, options} = serverLaunchOptions({fullAssetRoot});
+  const {server, account, playerAccount} = await createDevServer(options);
   server.listen(port, host, () => {
     console.log(`web pvp listening on ${host} port ${server.address().port}`);
     console.log(`Local account: ${account.username}. Password is in runtime/dev-account.json.`);
     if (playerAccount) console.log(`Ordinary test account: ${playerAccount.username}. Password is in runtime/dev-player-account.json.`);
   });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  await startDevServer();
 }

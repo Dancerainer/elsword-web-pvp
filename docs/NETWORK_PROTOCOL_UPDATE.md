@@ -6,7 +6,7 @@ These local experiments compare the changes below with `eecb518`. The default th
 
 ### Relay settings
 
-At the default 50 ms interval, `RF_RELAY_PACER_MODE` controls ordinary movement independently for each source and receiver.
+At the default 50 ms interval, `WEB_PVP_RELAY_PACER_MODE` controls ordinary movement independently for each source and receiver.
 
 | Mode | Behavior |
 | --- | --- |
@@ -14,7 +14,7 @@ At the default 50 ms interval, `RF_RELAY_PACER_MODE` controls ordinary movement 
 | `bounded` | Allow an isolated report up to one simulation tick early on an idle transport. |
 | `adaptive` (default) | Start with bounded timing. After two recent ordinary deliveries in the same life with at least three frames of progress, allow up to two ticks of cumulative lead against the 50 ms slots. |
 
-Adaptive timing keeps ordinary sends at least two ticks (33.33 ms) apart and retains the long-run 20 Hz budget. Reports less than one tick apart cannot request an earlier timer. A replacement or a busy receiver at that timer keeps the original deadline. Each source still has at most one pending movement update. A fresh direct receipt cancels pending work and resets the history. Life and controller edges remain immediate. Non-default intervals, including `RF_RELAY_PACER_INTERVAL_MS=33`, always use strict timing. Changing this interval alone does not increase the client's report frequency.
+Adaptive timing keeps ordinary sends at least two ticks (33.33 ms) apart and retains the long-run 20 Hz budget. Reports less than one tick apart cannot request an earlier timer. A replacement or a busy receiver at that timer keeps the original deadline. Each source still has at most one pending movement update. A fresh direct receipt cancels pending work and resets the history. Life and controller edges remain immediate. Non-default intervals, including `WEB_PVP_RELAY_PACER_INTERVAL_MS=33`, always use strict timing. Changing this interval alone does not increase the client's report frequency.
 
 Run `node tools/validation/measure-relay-pacing.mjs` for the seeded 1,200-report experiment described below. The table compares bounded and adaptive timing. Wait measures the server queue for delivered reports. Source age includes coalescing.
 
@@ -55,7 +55,7 @@ A 2v2 fixture uses one real sender and three simulated peer channels. Two peers 
 
 ### Concurrent room workers
 
-Set `RF_ASSET_ROOT` to a prepared twelve-profession runtime and run `node tools/validation/measure-room-load.mjs`. The tool creates a deterministic RF, LK, GM and MM trace from a fight snapshot and replays it through production 2v2 child processes. Each stage warms up for two seconds and measures five seconds. Checks cover cross-room rejection, action and hit receipts, packet preparation for the three other players, empty queues and child exit. The benchmark excludes sockets, rendering and peer feedback.
+Set `WEB_PVP_ASSET_ROOT` to a prepared twelve-profession runtime and run `node tools/validation/measure-room-load.mjs`. The tool creates a deterministic RF, LK, GM and MM trace from a fight snapshot and replays it through production 2v2 child processes. Each stage warms up for two seconds and measures five seconds. Checks cover cross-room rejection, action and hit receipts, packet preparation for the three other players, empty queues and child exit. The benchmark excludes sockets, rendering and peer feedback.
 
 The Windows run used Node.js 24.24.0 on a 16-logical-processor host, Garpai Rock, seed 2016 and the trace with SHA-256 `d51ddbf91d332564efebcc36b2d02396617f471811f5fe092583f71b860bcb8b`. The tool also prints the program, native module and resource identities. Input time runs from coordinator submission to the worker's reply. CPU is expressed as a percentage of one logical processor, summed for the workers. RSS sums per-worker sampled peaks, which can occur at different times. The event loop column shows the worst one-second worker P95 and includes the 20 ms histogram sampling interval.
 
@@ -153,12 +153,12 @@ The route readout displays P2P, TURN, Server relay, or Checking RTC route. P2P/T
 The server can issue temporary credentials for a separately operated TURN service that supports the shared-secret REST credential convention. Configure the TURN service first, then set these private application environment variables:
 
 ```powershell
-$env:RF_RTC_TURN_URLS = '["turn:turn.example.invalid:3478?transport=udp"]'
-$env:RF_RTC_TURN_SECRET = '<private shared secret>'
-$env:RF_RTC_TURN_TTL_SECONDS = '600'
+$env:WEB_PVP_RTC_TURN_URLS = '["turn:turn.example.invalid:3478?transport=udp"]'
+$env:WEB_PVP_RTC_TURN_SECRET = '<private shared secret>'
+$env:WEB_PVP_RTC_TURN_TTL_SECONDS = '600'
 ```
 
-Use an actual reachable hostname in your own deployment. Keep the secret in private server settings. `RF_RTC_TURN_URLS` and `RF_RTC_TURN_SECRET` must be supplied together. TTL defaults to 600 seconds and accepts whole seconds from 60 through 86400. The static `RF_RTC_ICE_SERVERS` list is combined with temporary TURN entries and validated against the existing ICE limits.
+Use an actual reachable hostname in your own deployment. Keep the secret in private server settings. `WEB_PVP_RTC_TURN_URLS` and `WEB_PVP_RTC_TURN_SECRET` must be supplied together. TTL defaults to 600 seconds and accepts whole seconds from 60 through 86400. The static `WEB_PVP_RTC_ICE_SERVERS` list is combined with temporary TURN entries and validated against the existing ICE limits.
 
 An authenticated session receives an anonymous random tag, expiring HMAC-SHA1 credentials, and a refresh interval. `/api/online/ice` requires the current session and page identity, and allows ten requests per minute. New or rebuilt peers refresh credentials when needed. Concurrent peer constructions share one refresh; a failed refresh retries after five seconds. A cleared match cannot install a peer from a late refresh. Healthy peer connections are not restarted merely to fetch credentials.
 
@@ -168,7 +168,7 @@ The credential convention is documented by [coturn](https://github.com/coturn/co
 
 | Setting | Default | Experiment |
 | --- | --- | --- |
-| Server relay pacer | 50 ms | `RF_RELAY_PACER_INTERVAL_MS=33`; valid range 16-100 ms |
+| Server relay pacer | 50 ms | `WEB_PVP_RELAY_PACER_INTERVAL_MS=33`; valid range 16-100 ms |
 | Ordinary owner reports | Every 3 frames | `createLocalOwnershipSync({reportEvery: 2})` |
 | Server checkpoint while RTC is healthy | 100 ms | `createOnlineClient({uploadCheckpointIntervalMs: 50})`; valid range 0-1000 ms |
 

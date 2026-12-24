@@ -1,5 +1,6 @@
 /** Real sealed native modules and production four-player driver after v20 merge.
  * This verifies web integration, not a measured original-client trajectory. */
+import {serverSetting} from '../../apps/server/environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -12,7 +13,7 @@ import profile from '../../packages/combat-core/rf-profile.json' with {type:'jso
 import preset from '../../config/rf-preset.json' with {type:'json'};
 
 test('real online driver loads sourced80 equipment, RF/guild grants, per-player skills and frozen host/native seals',async t=>{
-  const root=fileURLToPath(new URL('../../',import.meta.url)),assetRoot=process.env.RF_ASSET_ROOT??path.join(root,'artifacts');
+  const root=fileURLToPath(new URL('../../',import.meta.url)),assetRoot=serverSetting('ASSET_ROOT')??path.join(root,'artifacts');
   const factory=await createBattleDriverFactory({root,assetRoot});
   assert.equal(typeof factory,'function','complete sealed native/resource inputs required');
   const nativeManifest=JSON.parse(await readFile(path.join(assetRoot,'native/manifest.json'),'utf8'));

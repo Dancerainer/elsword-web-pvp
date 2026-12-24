@@ -27,16 +27,19 @@ if (-not $AssetSourceRoot) { $AssetSourceRoot = if ($state.assetSourceRoot) { $s
 & $nodePath (Join-Path $DeployRoot 'tools/prepare-public-deployment.mjs') $AssetSourceRoot
 if ($LASTEXITCODE -ne 0) { throw 'Candidate asset snapshot or native initialization failed; current server retained.' }
 $deployment = Get-Content -Raw (Join-Path $DeployRoot 'dist/deployment.json') | ConvertFrom-Json
+# Managed launch options must win for both current and rollback releases.
 $previousEnv = @{}
-foreach ($name in @('RF_PORT','RF_ASSET_ROOT','RF_PUBLIC_ORIGIN','RF_ACCOUNT_ROOT','RF_ACCESS_LOG')) {
-  $previousEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+foreach ($key in @('PORT','ASSET_ROOT','PUBLIC_ORIGIN','ACCOUNT_ROOT','ACCESS_LOG')) {
+  foreach ($name in @("WEB_PVP_$key", "RF_$key")) {
+    $previousEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+  }
 }
 function Start-Origin([string]$root, [string]$accounts, [string]$assets) {
-  $env:RF_PORT = [string]$state.port
-  $env:RF_ASSET_ROOT = $assets
-  $env:RF_PUBLIC_ORIGIN = $state.url
-  $env:RF_ACCOUNT_ROOT = $accounts
-  $env:RF_ACCESS_LOG = '0'
+  $env:WEB_PVP_PORT = $env:RF_PORT = [string]$state.port
+  $env:WEB_PVP_ASSET_ROOT = $env:RF_ASSET_ROOT = $assets
+  $env:WEB_PVP_PUBLIC_ORIGIN = $env:RF_PUBLIC_ORIGIN = $state.url
+  $env:WEB_PVP_ACCOUNT_ROOT = $env:RF_ACCOUNT_ROOT = $accounts
+  $env:WEB_PVP_ACCESS_LOG = $env:RF_ACCESS_LOG = '0'
   New-Item -ItemType Directory -Force (Join-Path $root 'runtime') | Out-Null
   $process = Start-Process -FilePath $nodePath -WindowStyle Hidden -PassThru -WorkingDirectory $root `
     -ArgumentList @(('"' + (Join-Path $root 'apps/server/dev-server.mjs') + '"')) `

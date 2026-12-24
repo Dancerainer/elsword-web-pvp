@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {listenOptions} from '../server/environment.mjs';
 import {randomBytes} from 'node:crypto';
 import {readFile,stat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
@@ -99,7 +100,7 @@ export async function createArenaServer({assetRoot=path.join(root,'artifacts')}=
 }
 export async function startArena(){
   const server=await createArenaServer();
-  const host=process.env.RF_HOST||'127.0.0.1';
-  server.listen(Number(process.env.RF_PORT||4196),host,()=>console.log('Local arena: http://'+host+':'+server.address().port));
+  const {host, port} = listenOptions();
+  server.listen(port,host,()=>console.log('Local arena: http://'+host+':'+server.address().port));
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)await startArena();

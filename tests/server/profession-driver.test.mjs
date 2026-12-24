@@ -1,5 +1,6 @@
 /** Actual converted target resources + sealed native modules. These are Web
  * integration checks, not measured original-client combat trajectories. */
+import {serverSetting} from '../../apps/server/environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -10,7 +11,7 @@ import {encodeOwnedState} from '../../packages/online/owned-state.mjs';
 import {normalize as normalizeSkills} from '../../apps/server/skill-preferences.mjs';
 import {getProfessionProfile,getProfessionPreset} from '../../packages/professions/profiles.mjs';
 
-const root=fileURLToPath(new URL('../../',import.meta.url)),assetRoot=process.env.RF_ASSET_ROOT??path.join(root,'artifacts');
+const root=fileURLToPath(new URL('../../',import.meta.url)),assetRoot=serverSetting('ASSET_ROOT')??path.join(root,'artifacts');
 let factoryPromise;
 const productionFactory=()=>factoryPromise??=(async()=>{
   // The task's isolated test tree may validate an assembled parent program

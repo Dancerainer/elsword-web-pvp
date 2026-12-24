@@ -1,3 +1,4 @@
+import {serverSetting} from '../../apps/server/environment.mjs';
 import {authoredEquipmentPreset} from '../helpers/authored-equipment-v21.mjs';
 /** Four real actors, authored Garpai collision, original pose/effect samplers
  * and sealed native WASM. These are implementation regressions against stated
@@ -11,7 +12,7 @@ import {createSimulation} from '../../packages/combat-core/index.mjs';
 import {loadServerCombatAssets} from '../../packages/combat-assets/server-assets.mjs';
 import {PvpMatch,chooseTeamSpawns} from '../../packages/pvp/index.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
-const assets=await loadServerCombatAssets({root,assetRoot:process.env.RF_ASSET_ROOT??path.join(root,'artifacts')});
+const assets=await loadServerCombatAssets({root,assetRoot:serverSetting('ASSET_ROOT')??path.join(root,'artifacts')});
 const players=[{id:'r0',team:0},{id:'r1',team:0},{id:'b0',team:1},{id:'b1',team:1}];
 const dt=1/60;
 const near=(actual,expected,tolerance=1e-5)=>assert.ok(Math.abs(actual-expected)<=tolerance,`${actual} should be ${expected} ±${tolerance}`);

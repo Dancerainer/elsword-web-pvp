@@ -16,7 +16,7 @@ export async function createRoomWorkerFactory({root,assetRoot,metadataFactory,wo
   const factory=async({match,emit,finish})=>{
     const child=fork(workerEntry,[],{cwd:root,serialization:'advanced',stdio:['ignore','ignore','pipe','ipc'],
       // Do not inherit test runners, coverage hooks or a debugger's listen port.
-      execArgv:[],env:{...process.env,RF_ROOM_WORKER_CHILD:'1'}});
+      execArgv:[],env:{...process.env,WEB_PVP_ROOM_WORKER_CHILD:'1',RF_ROOM_WORKER_CHILD:'1'}});
     const requests=new Map(),playerPending=new Map();let serial=0,stopped=false,initialized=false,pendingBytes=0,pendingInputs=0,maxObservedInputs=0,maxObservedBytes=0;
     let latestSnapshot=null,lastMetrics={pid:child.pid,matchPlayerCount:match.players.length},startupResolve,startupReject,failure=null,stderrBytes=0,stderrTail=Buffer.alloc(0);
     child.stderr.on('data',chunk=>{stderrBytes+=chunk.length;stderrTail=Buffer.concat([stderrTail,chunk]).subarray(-8192);if(failure){failure.stderrBytes=stderrBytes;failure.stderrTail=stderrTail.toString('utf8');}});

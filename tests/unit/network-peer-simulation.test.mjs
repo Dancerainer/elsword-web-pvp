@@ -2,6 +2,7 @@
  * template snapshot created before the server starts a life, not factory
  * dispatch, original-client combat or GPU evidence. The factory route has its
  * own server profession-driver tests. --root stays authoritative. */
+import {serverSetting} from '../../apps/server/environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import {createNetworkPeerSimulation} from '../../tools/network-match-peer.mjs';
 
 const project=fileURLToPath(new URL('../../',import.meta.url));
 const programRoot=process.env.LK_TEST_PROGRAM_ROOT??project;
-const assetRoot=process.env.RF_ASSET_ROOT??path.join(programRoot,'artifacts');
+const assetRoot=serverSetting('ASSET_ROOT')??path.join(programRoot,'artifacts');
 const moduleFor=relative=>import(pathToFileURL(path.join(programRoot,relative)).href);
 let loaded;
 async function dependencies(){return loaded??=Promise.all([

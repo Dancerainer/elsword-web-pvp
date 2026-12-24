@@ -138,7 +138,8 @@ if(args.role==='inspect'){
    capture:{seconds:0,afterSeconds:30,every:12},serverCpuProfile:false,map:null};
   const configFile=path.join(output,'server-config.json');await save(configFile,cfg);
   server=fork(path.join(output,'tools/measure-network-rooms-v5.mjs'),['--worker=server','--config='+configFile],
-   {cwd:config.root,detached:true,execArgv:[],stdio:['ignore','pipe','pipe','ipc'],env:{...process.env,RF_ACCOUNT_ROOT:path.join(output,'accounts')}});
+   {cwd:config.root,detached:true,execArgv:[],stdio:['ignore','pipe','pipe','ipc'],
+    env:{...process.env,WEB_PVP_ACCOUNT_ROOT:path.join(output,'accounts'),RF_ACCOUNT_ROOT:path.join(output,'accounts')}});
   children.add(server);server.stdout.pipe(createWriteStream(path.join(output,'server.stdout.log'),{mode:0o600}));
   server.stderr.pipe(createWriteStream(path.join(output,'server.stderr.log'),{mode:0o600}));
   serverExit=new Promise(resolve=>server.once('exit',(code,signal)=>{resolve({code,signal});send({type:'server-exit',code,signal});if(!stopping)void stop('unexpected-server-exit').catch(fatal);}));
