@@ -1,4 +1,4 @@
-/** Resource selection for the internal RF workbench; no public matchmaking. */
+/** Shared map identifiers and resource paths for battle loading. */
 export const DEFAULT_MAP_ID = 'sander-garpai-rock-pvp';
 export function validateMapId(id) {
   if(typeof id!=='string'||!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id))throw new TypeError('Invalid scene ID');

@@ -108,7 +108,7 @@ test('member level uses frozen combat attributes before legacy roster levels and
   const [first,second]=members(hud,'pvp-opponents');
   assert.equal(byClass(first,'pvp-member-level').textContent,'Lv 85');
   assert.equal(byClass(second,'pvp-member-level').hidden,true);
-  assert.equal(descendants(first).some(node=>hasClass(node,'rf-buff-bar')),false,'member rows do not expose other actors buffs');
+  assert.equal(descendants(first).some(node=>hasClass(node,'buff-bar')||hasClass(node,'rf-buff-bar')),false,'member rows do not expose other actors buffs');
 });
 
 test('TAB board toggles local row and four-player K/A/D without adding native point formula or injecting nickname HTML',()=>{

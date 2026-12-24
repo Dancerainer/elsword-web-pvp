@@ -77,10 +77,12 @@ export function buildBuffRows(actor,{profile,profileForBuff,assets=null,addAsset
   }
   return rows;
 }
+// Keep legacy selectors available to custom HUDs and automation.
+const buffClass=part=>'buff-'+part+' rf-buff-'+part;
 export function createBuffBar({host,profile,profileForBuff,assets=null,assetBase='/assets/ui/online/',addAssets=null,addAssetBase='/assets/ui/add/'}={}){
-  if(!host?.ownerDocument)throw new TypeError('Buff bar host required');const doc=host.ownerDocument,bar=doc.createElement('div');bar.className='rf-buff-bar';bar.hidden=true;bar.setAttribute('aria-label','Your buffs and debuffs');
-  const positive=doc.createElement('div'),negative=doc.createElement('div');positive.className='rf-buff-line rf-buff-positive';negative.className='rf-buff-line rf-buff-negative';positive.setAttribute('aria-label','Buffs');negative.setAttribute('aria-label','Debuffs');bar.append(positive,negative);host.append(bar);const nodes=new Map();
-  const tooltip=doc.createElement('div');tooltip.className='rf-buff-tooltip';tooltip.id='buff-hover-detail';tooltip.setAttribute('role','tooltip');tooltip.hidden=true;host.append(tooltip);
+  if(!host?.ownerDocument)throw new TypeError('Buff bar host required');const doc=host.ownerDocument,bar=doc.createElement('div');bar.className=buffClass('bar');bar.hidden=true;bar.setAttribute('aria-label','Your buffs and debuffs');
+  const positive=doc.createElement('div'),negative=doc.createElement('div');positive.className=buffClass('line')+' '+buffClass('positive');negative.className=buffClass('line')+' '+buffClass('negative');positive.setAttribute('aria-label','Buffs');negative.setAttribute('aria-label','Debuffs');bar.append(positive,negative);host.append(bar);const nodes=new Map();
+  const tooltip=doc.createElement('div');tooltip.className=buffClass('tooltip');tooltip.id='buff-hover-detail';tooltip.setAttribute('role','tooltip');tooltip.hidden=true;host.append(tooltip);
   let inspected=null;
   function hide(){tooltip.hidden=true;inspected?.removeAttribute('aria-describedby');inspected=null;}
   function show(node){
@@ -96,9 +98,9 @@ export function createBuffBar({host,profile,profileForBuff,assets=null,assetBase
       const rows=buildBuffRows(actor,{profile,profileForBuff,assets,addAssets,addAssetBase,...options}),active=new Set(rows.map(row=>row.id));
       for(const [id,node]of nodes)if(!active.has(id)){if(inspected===node)hide();node.remove();nodes.delete(id);}
       const positiveNodes=[],negativeNodes=[];
-      for(const row of rows){let node=nodes.get(row.id);if(!node){node=doc.createElement('div');node.className='rf-buff-item';node.dataset.buffId=row.id;node.setAttribute('role','img');node.tabIndex=0;const icon=doc.createElement('img');icon.alt='';const fallback=doc.createElement('span');fallback.className='rf-buff-fallback';
+      for(const row of rows){let node=nodes.get(row.id);if(!node){node=doc.createElement('div');node.className=buffClass('item');node.dataset.buffId=row.id;node.setAttribute('role','img');node.tabIndex=0;const icon=doc.createElement('img');icon.alt='';const fallback=doc.createElement('span');fallback.className=buffClass('fallback');
           icon.onerror=()=>{icon.dataset.failedFile=icon.dataset.file;icon.hidden=true;fallback.hidden=false;};
-          const duration=doc.createElement('span');duration.className='rf-buff-time';const stack=doc.createElement('span');stack.className='rf-buff-stack';node.append(icon,fallback,duration,stack);nodes.set(row.id,node);}
+          const duration=doc.createElement('span');duration.className=buffClass('time');const stack=doc.createElement('span');stack.className=buffClass('stack');node.append(icon,fallback,duration,stack);nodes.set(row.id,node);}
         node.buffRow=row;node.onmouseenter=node.onfocus=()=>show(node);node.onmouseleave=node.onblur=hide;
         const [image,fallback,duration,stack]=node.children;
         const iconUrl=row.icon?assetUrl((row.iconBase??assetBase)+row.icon):null;
@@ -106,6 +108,7 @@ export function createBuffBar({host,profile,profileForBuff,assets=null,assetBase
         const failed=!!iconUrl&&image.dataset.failedFile===iconUrl;image.hidden=!row.icon||failed;fallback.hidden=!!row.icon&&!failed;fallback.textContent=row.name.slice(0,2);
         duration.textContent=row.durationLabel?row.durationLabel.replace(/s$/,''):row.counterLabel;
         stack.textContent=row.stackCount>1?'x'+row.stackCount:'';node.dataset.isDebuff=String(row.isDebuff);node.dataset.stackCount=String(row.stackCount);
+        node.classList.toggle('buff-expiring',row.flashing);
         node.classList.toggle('rf-buff-expiring',row.flashing);const text=[row.name,row.description,row.durationLabel||row.counterLabel,row.stackCount>1?`Stacks: ${row.stackCount}`:''].filter(Boolean).join('\n');node.setAttribute('aria-label',text);
         (row.isDebuff?negativeNodes:positiveNodes).push(node);
       }

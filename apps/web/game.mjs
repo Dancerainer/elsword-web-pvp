@@ -36,7 +36,7 @@ import {createSpectatorCamera,spectatorText} from './spectator-camera.mjs';
 import {createCameraHandoff} from './camera-handoff.mjs';
 import {createNativeRuntime} from '../../packages/native-source/runtime.mjs';
 import {NATIVE_RUNTIME_VERSION} from '../../packages/native-source/runtime-version.mjs';
-import { createRFWeaponTrails,supportsRavenClawTrail } from './weapon-trails.mjs';
+import { createWeaponTrails,supportsRavenClawTrail } from './weapon-trails.mjs';
 import { createLighting, styleCharacter, presentationSettings } from './lighting.mjs';
 import {setCharacterWorldLight} from './character-toon-material.mjs';
 import {createGroundShadows} from './ground-shadow.mjs';
@@ -260,7 +260,7 @@ function remoteSample(id,prime=false){
   for(const key of old)if(!next.has(key))device.up(key,0);for(const key of next)if(!old.has(key))device.down(key,0);
   remoteHeld.set(id,next);return device.consume(Infinity,prime?0:1/60);
 }
-let rfManifest, mapManifest, uiManifest, skillCatalog;
+let localProfessionManifest, mapManifest, uiManifest, skillCatalog;
 const professionAssets=new Map();
 const professionPreferences=new Map(),professionPracticeViews=new Map();
 const professionResourceSessionId=globalThis.crypto?.randomUUID?.()??'boot-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
@@ -828,7 +828,7 @@ async function returnToLightLobby(){
     const retirement={sceneDisposed:scene.isDisposed,engineScenes:engine.scenes.length,actorViews:views.size,
       listenersAborted:battleLifetime.signal.aborted,assetCache:professionAssetCache.proof()};
     simulation=null;practiceSimulation=null;nativeRuntime=null;geometryModule=null;
-    delete window.rfWorkbench;delete window.webpvpLobbyHandoff;
+    delete window.webPvpWorkbench;delete window.rfWorkbench;delete window.webpvpLobbyHandoff;
     const {startLobbyShell}=await import('./lobby-shell.mjs');
     await startLobbyShell({mapBackground:background,battleRetirement:retirement});
     lobby.dispose();
@@ -1004,7 +1004,7 @@ function publishProfession(id){
   for(const view of views.values()){view.root.setEnabled(false);view.core?.root.setEnabled(false);if(!cached.has(view))view.dispose();}
   views.clear();for(const [actorId,view]of cachedViews){views.set(actorId,view);view.root.setEnabled(true);view.core?.root.setEnabled(false);}
   professionEpoch++;professionId=id;profession=PROFESSIONS[id];profile=getProfessionProfile(id);preset=getProfessionPreset(id);
-  rfManifest=assets.manifest;skillCatalog=assets.catalog;skillPreferences=preferences.client;
+  localProfessionManifest=assets.manifest;skillCatalog=assets.catalog;skillPreferences=preferences.client;
   loadout=structuredClone(next.state.actors[0].loadout);branchChoices=structuredClone(preferences.branchChoices);
   pickerDefinitionCache=undefined;pickerRenderedSkillId=undefined;selectedSlot=0;selectedSkillId=null;
   pickerTooltip.hide();cancelPickerDrag(document);$('.skill-catalog').replaceChildren();
@@ -1443,7 +1443,7 @@ try {
   if(swordAssets)wayOfSwordParticles=await createWayOfSwordParticleView({document,host:nativeHud,
     effectIndex:swordAssets.fxIndex,assetBase:swordAssets.base,uiIndex:swordUiIndex,elesisUiIndex:elesisSwordUiIndex,nativeRandom:nativeRuntime.effectRandom,onUnsupported:e=>recordEvent(e)});
   if(!localAssets)throw Error('Class assets are missing: '+professionId);
-  rfManifest=localAssets.manifest;skillCatalog=localAssets.catalog;
+  localProfessionManifest=localAssets.manifest;skillCatalog=localAssets.catalog;
   const {bodyContainer,characterPose,coreContainer,corePose}=localAssets;
   characterAudit=createPoseAudit(characterPose,{map:()=>simulation.map});if(corePose)coreAudit=createPoseAudit(corePose,{useDisplayedRoot:true});
   ({manifest:audioManifest,criticalSoundFile}=await loadRosterAudio({manifest:audioManifest,professionAssets,data:bootData}));
@@ -1495,7 +1495,7 @@ try {
   simulation=createPracticeSimulation(professionId,loadout);
   baselineSnapshot=simulation.snapshot();beginRecording('initial-load');
   for(const [id,view]of professionPracticeViews.get(professionId)){views.set(id,view);view.root.setEnabled(true);}
-  weaponTrails=createRFWeaponTrails({scene,profile,profileFor:actor=>simulation.profileFor(actor),scale:SCALE,localActorId:actorsNow()[0].id,
+  weaponTrails=createWeaponTrails({scene,profile,profileFor:actor=>simulation.profileFor(actor),scale:SCALE,localActorId:actorsNow()[0].id,
     sampleEndpoints:(actor,names)=>Object.fromEntries(getActorNativePoints(views.get(actor.id),names,SCALE)),
     onUnsupported:detail=>recordEvent({type:'unsupported-weapon-trail',detail})});
   motionInspector=createMotionInspector({host:$('.workbench'),view:views.get(actorsNow()[0].id),sourceAudit:characterAudit,
@@ -1590,12 +1590,15 @@ try {
     });
   }));
   // Deliberately read-only diagnostic hook for browser acceptance snapshots.
-  window.rfWorkbench={snapshot:()=>simulation.snapshot(),events:()=>structuredClone(eventLog),frameFault:()=>frameSupervisor.proof(),presentationFaults:()=>frameSupervisor.presentationProof(),presentation:collectPresentationProof,camera:()=>({position:camera.position.asArray(),tracking:structuredClone(cameraTracking),dynamic:false,normalTracking:true,adapter:preset.cameraAdapter}),manifest:()=>({rf:rfManifest,map:mapManifest,ui:uiManifest}),mapPresentation:()=>({uv:mapUvScroll?.proof(),activity:effectsView.activity().environment,effects:effectsView.proof({includeDraws:true}).environment})};
-  window.rfWorkbench.effectPresentation=()=>effectsView.proof({includeDraws:true});
-  window.rfWorkbench.renderSnapshot=()=>({mode,localPlayerId,combatPlayback:usesCombatPlayback(),frame,
+  const workbench={snapshot:()=>simulation.snapshot(),events:()=>structuredClone(eventLog),frameFault:()=>frameSupervisor.proof(),presentationFaults:()=>frameSupervisor.presentationProof(),presentation:collectPresentationProof,camera:()=>({position:camera.position.asArray(),tracking:structuredClone(cameraTracking),dynamic:false,normalTracking:true,adapter:preset.cameraAdapter}),manifest:()=>({profession:localProfessionManifest,rf:localProfessionManifest,map:mapManifest,ui:uiManifest}),mapPresentation:()=>({uv:mapUvScroll?.proof(),activity:effectsView.activity().environment,effects:effectsView.proof({includeDraws:true}).environment})};
+  workbench.effectPresentation=()=>effectsView.proof({includeDraws:true});
+  workbench.renderSnapshot=()=>({mode,localPlayerId,combatPlayback:usesCombatPlayback(),frame,
     actors:shownActors.map(actor=>({id:actor.id,x:actor.x,y:actor.y,z:actor.z,state:actor.state,
       stateSerial:actor.stateSerial,animationTime:actor.animationTime,meshPosition:views.get(actor.id)?.root.position.asArray()??null})),
     playback:ownershipSync.combatPlaybackDiagnostics});
+  // Legacy observers use rfWorkbench and manifest().rf for the current class.
+  window.webPvpWorkbench=workbench;
+  window.rfWorkbench=workbench;
   battleBootReady=true;
   const endedReconnect=pendingEndedReconnect??lobbyHandoff?.reconnectEnded;
   if(endedReconnect&&(!(onlineMatch?.id??launchIntent?.match?.id)||(onlineMatch?.id??launchIntent?.match?.id)===endedReconnect)){returnToLobby();}
