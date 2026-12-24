@@ -16,6 +16,7 @@ assert.ok(eventRecorder,'execute the production bounded diagnostic recorder');
 const modeGuard=source.match(/^const isPvpMode=.*;$/m)?.[0];
 assert.ok(modeGuard,'execute production PvP mode guard');
 function section(start,end){const from=source.indexOf(start),to=source.indexOf(end,from);assert.ok(from>=0&&to>from,`page function boundary: ${start}`);return source.slice(from,to);}
+const workbenchSource=section('const workbench={snapshot:', 'battleBootReady=true;');
 const publication=section('function publishProfession(','async function startFreePractice(');
 const handlers=section('async function selectBranch(',"$('#skills').onclick=");
 // Keep the preparation fixture bounded to its own function; adjacent costume
@@ -58,7 +59,7 @@ function fixture(){
     effectsView:{clear,setLocalProfession:id=>effects.push(id),async prewarm(){},async prepareProfession(){}},worldColorView:{clear},damageNumbers:{clear},
     weaponTrails:{clear,setLocalActor:clear},wayOfSwordParticles:{clear},nameplates:{clear},views:new Map(groups.get('RF')),
     loadout:structuredClone(preferences.get('RF').loadout),branchChoices:structuredClone(preferences.get('RF').branchChoices),
-    rfManifest:assets.get('RF').manifest,skillCatalog:assets.get('RF').catalog,skillPreferences:preferences.get('RF').client,
+    localProfessionManifest:assets.get('RF').manifest,skillCatalog:assets.get('RF').catalog,skillPreferences:preferences.get('RF').client,
     pickerDefinitionCache:null,pickerRenderedSkillId:null,selectedSlot:0,selectedSkillId:null,pickerTooltip:{hide:clear},cancelPickerDrag:clear,
     currentSession:{professionId:'RF'},localPlayerId:null,remotePackets:new Map(),remoteDevices:new Map(),remoteHeld:new Map(),
     prediction:{clear},ownershipSync:{clear},ownedPresentation:{clear},createPoseAudit:pose=>({pose}),characterAudit:null,coreAudit:null,
@@ -79,11 +80,21 @@ function fixture(){
 
 test('six actual page publications retain engine scene map transport and both sets of resident views',async()=>{
   const f=fixture(),c=f.context,before={engine:c.engine,scene:c.scene,map:c.mapManifest,online:c.online},originalGroups=new Map([...f.groups].map(([id,group])=>[id,[...group.values()]]));
+  c.window={};c.uiManifest={};c.collectPresentationProof=()=>({});
+  vm.runInContext(workbenchSource,c);
+  const workbench=c.window.webPvpWorkbench;
+  assert.equal(workbench,c.window.rfWorkbench);
+  assert.equal(workbench.manifest().profession,f.assets.get('RF').manifest);
   const temporary=boundView('obsolete-match-player');c.views.set('obsolete-match-player',temporary);
   for(const item of f.groups.get('RF').values())item.core.root.setEnabled(true);
   for(const id of ['LK','RF','LK','RF','LK','RF']){
     await c.switcher.select(id,async()=>({professionId:id}));
     assert.equal(c.professionId,id);assert.equal(c.currentSession.professionId,id);assert.equal(c.profile.id,id);
+    assert.equal(workbench,c.window.rfWorkbench);
+    assert.equal(workbench.manifest().profession,f.assets.get(id).manifest);
+    assert.equal(c.window.rfWorkbench.manifest().rf,workbench.manifest().profession);
+    assert.equal(workbench.manifest().map,before.map);
+    assert.equal(workbench.manifest().ui,c.uiManifest);
     assert.equal(c.skillPreferences,f.preferences.get(id).client);assert.equal(c.skillCatalog,f.assets.get(id).catalog);
     assert.deepEqual(plain(c.loadout),config(id).loadout);assert.deepEqual(plain(c.branchChoices),config(id).branchChoices);
     assert.equal(c.motionInspector.view,f.groups.get(id).get('player'));assert.equal(c.camera.fov,id==='RF'?1:2);

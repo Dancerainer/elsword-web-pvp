@@ -34,11 +34,11 @@ test('motion evidence normalizes observed tick gaps and keeps actual skill phase
   assert.equal(result.maxRemoteMotionDistancePerObservedTick,20);assert.equal(result.remoteMotionSamples,1);assert.equal(result.maxRenderGap,5);
 });
 
-test('browser observer is read-only, bounded by RAF and declares intermediate skipped simulation steps',async()=>{
+for(const name of ['webPvpWorkbench','rfWorkbench'])test(name+' observer is read-only, bounded by RAF and declares intermediate skipped simulation steps',async()=>{
   let step=1,callback=null;const actor=Object.freeze({id:'gm',x:0,y:0,z:0,state:'RSI_WAIT',stateSerial:1});
   const events=[Object.freeze({type:'hit',eventId:1,step:1,actorId:'gm',targetId:'rf',amount:5})];
   const workbench=Object.freeze({snapshot:()=>({step,time:step/60,actors:[actor]}),renderSnapshot:()=>({mode:'online',localPlayerId:'gm',actors:[actor]}),events:()=>events});
-  const context={window:{rfWorkbench:workbench},Date,performance:{now:()=>step*17},requestAnimationFrame:fn=>(callback=fn,1),cancelAnimationFrame:()=>{callback=null;}};
+  const context={window:{[name]:workbench},Date,performance:{now:()=>step*17},requestAnimationFrame:fn=>(callback=fn,1),cancelAnimationFrame:()=>{callback=null;}};
   vm.runInNewContext(await readFile(new URL('../../tools/validation/browser-gm-remote-v34-observer.js',import.meta.url),'utf8'),context);
   context.window.__gmRemoteV34.phase('remote-motion');context.window.__gmRemoteV34.start();callback();step=4;callback();
   const result=context.window.__gmRemoteV34.stop();assert.equal(result.rows.length,2);assert.equal(result.events.length,1);

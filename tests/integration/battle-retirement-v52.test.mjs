@@ -36,7 +36,7 @@ function fixture({locked=false}={}){
   requestAnimationFrame:callback=>{raf.push(callback);return raf.length;},
   online:{api(url,method,body){calls.push(['handoff',url,method,body.pageInitToken]);return new Promise(resolve=>acknowledgements.push(resolve));},
    close(){calls.push('close');},clearMatch(){}},
-  window:{dispatchEvent(){calls.push('identity');},rfWorkbench:{},webpvpLobbyHandoff:{}},
+  window:{dispatchEvent(){calls.push('identity');},webPvpWorkbench:{},rfWorkbench:{},webpvpLobbyHandoff:{}},
   mapGeneration:0,practiceGeneration:0,pvpPractice:{stop(){}},
   engine:{scenes:[scene],stopRenderLoop(){calls.push('stop-loop');},dispose(){calls.push('engine-dispose');scene.isDisposed=true;this.scenes=[];}},scene,
   resizeObserver:{disconnect(){}},battleLifetime:new AbortController(),meshCandidates:{commitEnabledChanges(){calls.push('commit-enabled');}},
@@ -89,6 +89,7 @@ test('return paints a locked lobby for two RAFs, awaits handoff and releases eve
  assert.equal(opened.battleRetirement.sceneDisposed,true);assert.equal(opened.battleRetirement.engineScenes,0);
  assert.equal(opened.battleRetirement.assetCache.disposed,true);assert.equal(opened.battleRetirement.listenersAborted,true);
  assert.equal(f.c.views.size,0);assert.equal(f.c.professionAssets.size,0);assert.equal(f.c.window.rfWorkbench,undefined);
+ assert.equal(f.c.window.webPvpWorkbench,undefined);
  assert.equal(f.c.window.webpvpLobbyHandoff,undefined);assert.equal(f.c.nativeRuntime,null);
  assert.ok(f.calls.findIndex(c=>Array.isArray(c)&&c[0]==='open-lobby')>f.calls.indexOf('engine-dispose'),
   'new shell starts after every battle owner retires');assert.equal(f.phase().battleRetired,true);

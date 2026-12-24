@@ -65,53 +65,53 @@ export async function loadServerCombatAssets({root,assetRoot}){
   const folder=id.toLowerCase(),unitClass=PROFESSIONS[id].unitClass;
   try{
     // Optional professions publish atomically. A partial deployment must not
-    // disable the prepared RF room or seal unconsumed partial LK inputs.
+    // disable the prepared RF room or seal partial inputs from another class.
     const resolveAssetPath=relative=>{
       if(typeof relative!=='string'||!relative||relative.includes(':')||relative.includes('\\')||relative.includes('\0'))throw Error('invalid-lk-runtime-asset-path');
       const resolved=path.resolve(assetRoot,relative),inside=path.relative(assetRoot,resolved);
       if(!inside||inside==='..'||inside.startsWith('..'+path.sep)||path.isAbsolute(inside))throw Error('invalid-lk-runtime-asset-path');
       return resolved;
     };
-    const staged=new Map(),readLk=async file=>{const bytes=await readFile(resolveAssetPath(file));
+    const staged=new Map(),readProfessionAsset=async file=>{const bytes=await readFile(resolveAssetPath(file));
       staged.set('assets/'+path.posix.normalize(file),bytes);return compactPoseDocument(JSON.parse(bytes.toString('utf8')));};
-    const readLkConfig=async file=>{const bytes=await readFile(path.join(root,file));
+    const readProfessionConfig=async file=>{const bytes=await readFile(path.join(root,file));
       staged.set(file,bytes);return JSON.parse(bytes.toString('utf8'));};
     const requireBrowserFile=async relative=>{
       const resolved=resolveAssetPath(relative);
       if(!(await stat(resolved)).isFile())throw Error('invalid-lk-runtime-asset-type');
     };
-    const candidate=await readLk(folder+'/manifest.json');
+    const candidate=await readProfessionAsset(folder+'/manifest.json');
     if(!candidate||candidate.schemaVersion!==1||typeof candidate.runtimePose!=='string'||typeof candidate.effectAssetIndex!=='string'
       ||typeof (candidate.runtimeGlb??candidate.glb)!=='string'||candidate.visualEffectIndexes!==undefined
         &&(!Array.isArray(candidate.visualEffectIndexes)||!candidate.visualEffectIndexes.length||candidate.visualEffectIndexes.some(file=>typeof file!=='string')))
       throw Error('invalid-lk-runtime-manifest');
-    const profile=await readLkConfig('packages/combat-core/'+folder+'-profile.json'),preset=await readLkConfig('config/'+folder+'-preset.json');
+    const profile=await readProfessionConfig('packages/combat-core/'+folder+'-profile.json'),preset=await readProfessionConfig('config/'+folder+'-preset.json');
     if(profile.target.unitClass!==unitClass||candidate.unitClass!==undefined&&candidate.unitClass!==unitClass)throw Error('lk-source-class-mismatch');
-    const indexes=[];for(const file of candidate.visualEffectIndexes??['fx/index.json'])indexes.push(await readLk(folder+'/'+file));
-    indexes.push(...await loadPlayerFeedbackVisualIndexes(id,readLk));
+    const indexes=[];for(const file of candidate.visualEffectIndexes??['fx/index.json'])indexes.push(await readProfessionAsset(folder+'/'+file));
+    indexes.push(...await loadPlayerFeedbackVisualIndexes(id,readProfessionAsset));
     for(const file of playerFeedbackVisualTextureFiles(id))staged.set('assets/'+file,await readFile(resolveAssetPath(file)));
     const summons={};
     if(['LP','MM','DE'].includes(id))for(const row of Object.values(prismSource.audio.files))await requireBrowserFile('audio/'+row.file);
     if(id==='MM'&&profile.summonDeclarations?.apocalypse){
-      const npc=summons.apocalypse=await loadAddSummonAssets({base:folder+'/',data:readLk,profile});
+      const npc=summons.apocalypse=await loadAddSummonAssets({base:folder+'/',data:readProfessionAsset,profile});
       indexes.push(npc.fxIndex);
       await requireBrowserFile(folder+'/summons/apocalypse/'+npc.manifest.runtimeGlb);
       for(const row of Object.values(npc.audio.files))await requireBrowserFile('audio/'+row.file);
     }
     const visual=addCommonBuffVisuals(addPlayerFeedbackVisuals(mergeVisualEffectIndexes(...indexes),id),commonBuffVisuals);
-    const effectIndex=mergeEffectIndexes(await readLk(folder+'/'+candidate.effectAssetIndex),visual),rawPose=await readLk(folder+'/'+candidate.runtimePose);
-    const characterPose=composeCharacterPose(rawPose,rawPose.sharedPose?await readLk(folder+'/'+rawPose.sharedPose):null);
-    const effectPoses={};for(const file of collectEffectPoseFiles(effectIndex,visual))effectPoses[file]=await readLk(professionPoseAssetPath(id,file));
+    const effectIndex=mergeEffectIndexes(await readProfessionAsset(folder+'/'+candidate.effectAssetIndex),visual),rawPose=await readProfessionAsset(folder+'/'+candidate.runtimePose);
+    const characterPose=composeCharacterPose(rawPose,rawPose.sharedPose?await readProfessionAsset(folder+'/'+rawPose.sharedPose):null);
+    const effectPoses={};for(const file of collectEffectPoseFiles(effectIndex,visual))effectPoses[file]=await readProfessionAsset(professionPoseAssetPath(id,file));
     // These files are consumed by the browser before the lobby is available.
     // Check presence without copying, rewriting or hashing large GLB payloads.
     await requireBrowserFile(folder+'/'+(candidate.runtimeGlb??candidate.glb));
     if(candidate.sharedCharacterAnimations)await requireBrowserFile(folder+'/'+candidate.sharedCharacterAnimations.glb);
-    const catalog=await readLk('ui/skills/'+folder+'/catalog.json');if(catalog.classId!==unitClass)throw Error('lk-skill-catalog-class-mismatch');
+    const catalog=await readProfessionAsset('ui/skills/'+folder+'/catalog.json');if(catalog.classId!==unitClass)throw Error('lk-skill-catalog-class-mismatch');
     for(const portrait of Object.values(candidate.portraits??{})){
       if(typeof portrait?.file!=='string')throw Error('invalid-lk-runtime-asset-path');
       await requireBrowserFile(folder+'/'+portrait.file);
     }
-    if(candidate.audioManifest){const audio=await readLk(folder+'/'+candidate.audioManifest);
+    if(candidate.audioManifest){const audio=await readProfessionAsset(folder+'/'+candidate.audioManifest);
       for(const record of Object.values(audio.files??{})){
         if(typeof record?.file!=='string')throw Error('invalid-lk-runtime-asset-path');
         await requireBrowserFile('audio/'+record.file);

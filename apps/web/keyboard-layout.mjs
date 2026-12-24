@@ -25,20 +25,22 @@ export const KEYBOARD_NUMPAD=[
   {...key('Numpad0','0'),column:1,row:6,columns:2}, {...key('NumpadDecimal','.'),column:3,row:6},
 ];
 
+// Keep the old preview selectors for users of the original controls dialog.
+const previewClass=(suffix='')=>'keyboard-preview'+suffix+' rf-keyboard'+suffix;
 export function createKeyboardPreview(doc){
-  const board=doc.createElement('div');board.className='rf-keyboard';
+  const board=doc.createElement('div');board.className=previewClass();
   const makeKey=item=>{
     const node=doc.createElement('span');node.style.flex=String(item.width);
     if(item.code){node.dataset.code=item.code;node.textContent=item.label;node.title=item.label;}
-    else {node.className='rf-key-gap';node.setAttribute('aria-hidden','true');}
+    else {node.className='key-binding-gap rf-key-gap';node.setAttribute('aria-hidden','true');}
     return node;
   };
   for(const [name,rows]of [['main',KEYBOARD_MAIN_ROWS],['nav',KEYBOARD_NAV_ROWS]]){
-    const region=doc.createElement('div');region.className='rf-keyboard-'+name;
-    for(const items of rows){const row=doc.createElement('div');row.className='rf-keyboard-row';for(const item of items)row.append(makeKey(item));region.append(row);}
+    const region=doc.createElement('div');region.className=previewClass('-'+name);
+    for(const items of rows){const row=doc.createElement('div');row.className=previewClass('-row');for(const item of items)row.append(makeKey(item));region.append(row);}
     board.append(region);
   }
-  const numpad=doc.createElement('div');numpad.className='rf-keyboard-numpad';
+  const numpad=doc.createElement('div');numpad.className=previewClass('-numpad');
   for(const item of KEYBOARD_NUMPAD){const node=makeKey(item);node.style.gridColumn=item.column+' / span '+(item.columns??1);node.style.gridRow=item.row+' / span '+(item.rows??1);numpad.append(node);}
   board.append(numpad);return board;
 }

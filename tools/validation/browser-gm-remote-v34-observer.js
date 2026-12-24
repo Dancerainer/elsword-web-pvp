@@ -7,7 +7,7 @@
   const pick=(value,fields)=>Object.fromEntries(fields.filter(key=>value[key]!==undefined).map(key=>[key,value[key]]));
   function capture(){
     if(!enabled)return;
-    const workbench=window.rfWorkbench;
+    const workbench=window.webPvpWorkbench??window.rfWorkbench;
     if(workbench){
       const snapshot=workbench.snapshot(),render=workbench.renderSnapshot?.();
       if(render?.mode==='online'){

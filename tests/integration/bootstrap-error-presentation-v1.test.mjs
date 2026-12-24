@@ -6,7 +6,8 @@ import {readFileSync} from 'node:fs';
 
 const game=readFileSync(new URL('../../apps/web/game.mjs',import.meta.url),'utf8').replace(/\r\n/g,'\n');
 const boundary=game.lastIndexOf('\n} catch(error) {');
-assert.ok(boundary>game.indexOf('window.rfWorkbench='),'Select the actual outer bootstrap catch');
+const publication=game.indexOf('window.webPvpWorkbench=');
+assert.ok(publication>=0&&boundary>publication,'Select the actual outer bootstrap catch');
 const handler=game.slice(boundary+3,game.lastIndexOf('\n}\n'));
 const removal=game.split('\n').find(line=>line.includes("$('.loading-overlay').remove();active=true;"));
 assert.ok(removal,'Production late-boot overlay removal remains covered');

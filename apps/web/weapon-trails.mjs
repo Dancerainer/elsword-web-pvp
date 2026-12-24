@@ -13,7 +13,7 @@ const supportsSwordTrail=profile=>isElswordProfile(profile)||isElesisProfile(pro
  * ACTUAL displayed/blended actor pose, including the mounted weapon transform.
  * Pure endpoint strips never run their own animation or combat clock.
  */
-export function createRFWeaponTrails({scene,profile,profileFor=()=>profile,sampleEndpoints,scale=.01,localActorId='player1',onUnsupported=()=>{}}){
+export function createWeaponTrails({scene,profile,profileFor=()=>profile,sampleEndpoints,scale=.01,localActorId='player1',onUnsupported=()=>{}}){
   if(!scene||!profile||typeof sampleEndpoints!=='function')throw new TypeError('Scene, target profile and endpoint sampler required');
   const channels=new Map(),notes=new Set();let disposed=false;
   const unsupported=note=>{if(!notes.has(note)){notes.add(note);onUnsupported(note);}};
@@ -107,3 +107,6 @@ export function createRFWeaponTrails({scene,profile,profileFor=()=>profile,sampl
     dispose(){if(disposed)return;for(const c of [...channels.values()])drop(c);material.dispose();disposed=true;},
   };
 }
+
+// Preserve the original export for existing tools and client builds.
+export {createWeaponTrails as createRFWeaponTrails};

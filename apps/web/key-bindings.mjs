@@ -1,20 +1,23 @@
 import {createKeyboardPreview} from './keyboard-layout.mjs';
 import {DEFAULT_KEY_BINDINGS,KEY_BINDING_ACTIONS,KEY_BINDING_LABELS,normalizeKeyBindings,validateKeyBindings,keyCodeLabel} from '../../packages/input/key-bindings.mjs';
 
+// Keep legacy selectors on each node for custom themes and automation.
+const bindingClass=part=>'key-binding-'+part+' rf-key-'+part;
+
 /** A small web presentation of the original keyboard action list and keyboard
  * panel, with only the actions supported by this project's combat contract. */
 export function createKeyBindingsDialog({host=document.body,value=DEFAULT_KEY_BINDINGS,onSave=async()=>{},onOpen=()=>{},onClose=()=>{},assets=null,assetBase='/assets/online-ui/'}={}){
-  const doc=host.ownerDocument??document,dialog=doc.createElement('dialog');dialog.className='rf-key-dialog';dialog.setAttribute('aria-label','Key bindings');
+  const doc=host.ownerDocument??document,dialog=doc.createElement('dialog');dialog.className=bindingClass('dialog');dialog.setAttribute('aria-label','Key bindings');
   let committed=normalizeKeyBindings(value),draft=normalizeKeyBindings(value),capture=null,locked=false,saving=false;
   const title=doc.createElement('h2');title.textContent='Key bindings';
-  const intro=doc.createElement('p');intro.className='rf-key-intro';intro.textContent='Choose an action, then press a key. Blue keys are assigned. Press Esc to cancel.';
-  const body=doc.createElement('div');body.className='rf-key-layout';const list=doc.createElement('div');list.className='rf-key-list';
-  const panel=doc.createElement('div');panel.className='rf-key-panel';panel.setAttribute('aria-label','Keyboard layout preview');
+  const intro=doc.createElement('p');intro.className=bindingClass('intro');intro.textContent='Choose an action, then press a key. Blue keys are assigned. Press Esc to cancel.';
+  const body=doc.createElement('div');body.className=bindingClass('layout');const list=doc.createElement('div');list.className=bindingClass('list');
+  const panel=doc.createElement('div');panel.className=bindingClass('panel');panel.setAttribute('aria-label','Keyboard layout preview');
   const keyboard=createKeyboardPreview(doc);panel.append(keyboard);
   const buttons=new Map();
-  for(const action of KEY_BINDING_ACTIONS){const row=doc.createElement('div');row.className='rf-key-row';row.dataset.action=action;const label=doc.createElement('span');label.textContent=KEY_BINDING_LABELS[action];const button=doc.createElement('button');button.type='button';button.setAttribute('aria-label','Set '+KEY_BINDING_LABELS[action]);button.addEventListener('click',()=>{if(locked||saving)return;capture=action;render();});row.append(label,button);list.append(row);buttons.set(action,button);}
-  body.append(list,panel);const status=doc.createElement('p');status.className='rf-key-status';status.setAttribute('role','status');
-  const footer=doc.createElement('footer');const defaults=doc.createElement('button');defaults.type='button';defaults.textContent='Restore defaults';const cancel=doc.createElement('button');cancel.type='button';cancel.textContent='Cancel';const save=doc.createElement('button');save.type='button';save.textContent='Save';save.className='rf-key-primary';footer.append(defaults,cancel,save);dialog.append(title,intro,body,status,footer);host.append(dialog);
+  for(const action of KEY_BINDING_ACTIONS){const row=doc.createElement('div');row.className=bindingClass('row');row.dataset.action=action;const label=doc.createElement('span');label.textContent=KEY_BINDING_LABELS[action];const button=doc.createElement('button');button.type='button';button.setAttribute('aria-label','Set '+KEY_BINDING_LABELS[action]);button.addEventListener('click',()=>{if(locked||saving)return;capture=action;render();});row.append(label,button);list.append(row);buttons.set(action,button);}
+  body.append(list,panel);const status=doc.createElement('p');status.className=bindingClass('status');status.setAttribute('role','status');
+  const footer=doc.createElement('footer');const defaults=doc.createElement('button');defaults.type='button';defaults.textContent='Restore defaults';const cancel=doc.createElement('button');cancel.type='button';cancel.textContent='Cancel';const save=doc.createElement('button');save.type='button';save.textContent='Save';save.className=bindingClass('primary');footer.append(defaults,cancel,save);dialog.append(title,intro,body,status,footer);host.append(dialog);
   const render=()=>{
     for(const [action,button] of buttons){button.textContent=capture===action?'Press a key…':keyCodeLabel(draft.bindings[action]);button.classList.toggle('capturing',capture===action);button.disabled=locked||saving;}
     const assigned=new Set(Object.values(draft.bindings));for(const key of panel.querySelectorAll('[data-code]')){
