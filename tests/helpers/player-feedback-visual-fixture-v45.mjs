@@ -3,9 +3,11 @@
  * placeholders. Never instantiate native combat or decode these fake GLBs. */
 import path from 'node:path';
 import moonlight from '../../contracts/de-moonlight-visual-v45.json' with {type:'json'};
+import crest from '../../contracts/add-crest-display-v61.json' with {type:'json'};
 import counterWait from '../../contracts/lk-counter-visual-v49.json' with {type:'json'};
 export const FEEDBACK_FIXTURE_REFERENCE=moonlight.referenceVersion;
-const templates=Object.values(moonlight.templates);
+// Every recipient can display both effects, including an RF-only room.
+const templates=[...Object.values(moonlight.templates),...Object.values(crest.templates)];
 const sourcePaths=key=>[...new Set(templates.map(t=>t[key]).filter(Boolean).map(file=>path.posix.normalize('de/'+file)))].sort();
 export const FEEDBACK_FIXTURE_POSE_PATHS=Object.freeze(sourcePaths('poseData'));
 const binaryPaths=[...new Set([...sourcePaths('glb'),...templates.flatMap(t=>Object.values(t.textures??{})

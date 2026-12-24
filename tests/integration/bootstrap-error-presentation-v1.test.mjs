@@ -27,7 +27,7 @@ function fixture(){
   body.append(app);app.append(viewport);viewport.append(overlay);overlay.className='loading-overlay';
   const query=selector=>selector==='.viewport'?viewport:selector==='#app'?app:nodes.find(node=>node.parent&&node.className.split(' ').includes(selector.slice(1)))??null;
   const original=new Error('Original startup failure <unsafe markup>');
-  const state={active:false,paused:false,bootError:original,console:{error:error=>logs.push(error)},$:query,
+  const state={bootResources:undefined,active:false,paused:false,bootError:original,console:{error:error=>logs.push(error)},$:query,
     document:{body,createElement:()=>new Element()},canvas:{focus(){}},say(){}};
   vm.createContext(state);
   function fail(){assert.throws(()=>vm.runInContext(`try { throw bootError; } ${handler}`,state),error=>error===original);}
@@ -52,7 +52,10 @@ test('early production bootstrap failure reuses a visible overlay and preserves 
 });
 
 test('late production bootstrap failure recreates the removed overlay and stops normal/manual/input activity',()=>{
-  const f=fixture();vm.runInContext(removal,f.state);
+  const f=fixture();let closed=0;
+  f.state.bootResources={close(){closed++;}};
+  vm.runInContext(removal,f.state);
   assert.equal(f.query('.loading-overlay'),null);assert.equal(f.state.active,true);
   f.fail();const restored=f.query('.loading-overlay');assert.notEqual(restored,f.overlay);f.verify(restored);
+  assert.equal(closed,1,'Close the prefetch handle once on late failure');
 });

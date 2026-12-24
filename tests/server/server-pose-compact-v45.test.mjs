@@ -11,6 +11,7 @@ import {createHash} from 'node:crypto';
 import {loadServerCombatAssets} from '../../packages/combat-assets/server-assets.mjs';
 import {createNativeSamplers} from '../../packages/combat-assets/index.mjs';
 import {createFingerprintInventory,RESOURCE_FINGERPRINT_DOMAIN} from '../../packages/combat-assets/program-fingerprint.mjs';
+import counterWait from '../../contracts/lk-counter-visual-v49.json' with {type:'json'};
 import {FEEDBACK_FIXTURE_REFERENCE,FEEDBACK_FIXTURE_POSE_PATHS,writeFeedbackVisualFixture} from '../helpers/player-feedback-visual-fixture-v45.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
@@ -41,11 +42,12 @@ async function fixture(t){
   await json('lk/manifest.json',{schemaVersion:1,unitClass:100,referenceVersion:index.referenceVersion,runtimeGlb:'body.glb',runtimePose:'pose.json',effectAssetIndex:'effects.json',visualEffectIndexes:['fx/index.json']});
   await json('lk/fx/index.json',index);await json('lk/effects.json',{templates:{fixture:{kind:'mesh',poseData:'effect.pose.json',events:[]}}});
   await json('lk/pose.json',document);await json('lk/effect.pose.json',document);await json('ui/skills/lk/catalog.json',{classId:100,skills:[]});
-  // The additive source overlay reads seven companion poses into the raw-byte
-  // seal. Its labeled GLB/texture placeholders are presence checks only; the
-  // exact native sampler comparisons below still use the authored probe pose.
-  const feedbackPoses=new Set(FEEDBACK_FIXTURE_POSE_PATHS);
-  await writeFeedbackVisualFixture((file,bytes)=>write(file,bytes,feedbackPoses.has(file)));
+  // RF and LK seal shared poses. LK also seals its counter index and texture bytes.
+  // Derive these paths from the pinned source contract independently of the loader.
+  const sealedFeedback=new Set([...FEEDBACK_FIXTURE_POSE_PATHS,'lk/counter-v49/index.json']);
+  for(const template of Object.values(counterWait.templates))
+    for(const row of Object.values(template.textures??{}))sealedFeedback.add('lk/'+row.file);
+  await writeFeedbackVisualFixture((file,bytes)=>write(file,bytes,sealedFeedback.has(file)));
   // Presence-only browser models are not copied into the combat byte seal.
   await mkdir(path.join(assetRoot,'lk'),{recursive:true});await writeFile(path.join(assetRoot,'lk/body.glb'),Buffer.from([0]));
   const manifestBytes=await readFile(path.join(sourceAssets,'native/manifest.json')),nativeManifest=JSON.parse(manifestBytes);
