@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createRenderQuality,renderPixelRatio} from '../../apps/web/render-quality.mjs';
+import {createArenaRenderer,createRenderQuality,renderPixelRatio} from '../../apps/web/render-quality.mjs';
 
 test('automatic pixel budget bounds high DPI and large windows without changing CSS size',()=>{
   const size={width:1920,height:1080,devicePixelRatio:2};
@@ -29,4 +29,57 @@ test('explicit quality persists, stays fixed under load, and denied storage rema
   assert.throws(()=>q.setMode('invalid'),/quality/);
   const denied=createRenderQuality({storage:{getItem(){throw Error();},setItem(){throw Error();}}});
   denied.setMode('sharp');assert.equal(denied.mode,'sharp');
+});
+
+function arena(){
+  const canvas={clientWidth:1280,clientHeight:623};
+  const surface={frame:0,draws:0,sizes:[]};
+  // Resizing the WebGL drawing buffer invalidates the previously drawn color.
+  const engine={setHardwareScalingLevel(level){
+    surface.sizes.push([Math.floor(canvas.clientWidth/level),Math.floor(canvas.clientHeight/level)]);
+    surface.frame=0;
+  }};
+  const scene={render(){surface.frame=++surface.draws;}};
+  return {...createArenaRenderer({canvas,engine,scene}),canvas,surface};
+}
+
+test('automatic resolution changes preserve the submitted frame until the next draw',()=>{
+  const {quality,surface,renderScene}=arena();
+  renderScene();
+  for(const [n,ms,scale] of [[120,30,.9],[600,16,.95]]){
+    for(let i=0;i<n;i++){
+      const last=surface.frame;
+      quality.sample(ms);
+      assert.equal(surface.frame,last);
+      renderScene();
+      assert.equal(surface.frame,last+1);
+    }
+    assert.equal(quality.proof().scale,scale);
+  }
+  assert.deepEqual(surface.sizes,[[1280,623],[1152,560],[1216,591]]);
+  assert.equal(surface.draws,721);
+});
+
+test('manual quality and observed resizes coalesce using the last visible size',()=>{
+  const {quality,canvas,surface,requestResize,renderScene}=arena();
+  renderScene();
+  quality.setMode('sharp');
+  requestResize();
+  quality.setMode('performance');
+  canvas.clientWidth=0;
+  requestResize();
+  assert.equal(surface.frame,1);
+  renderScene();
+  assert.equal(surface.sizes.length,1);
+  canvas.clientWidth=1000;
+  renderScene();
+  assert.deepEqual(surface.sizes,[[1280,623],[800,498]]);
+  canvas.clientHeight=600;
+  requestResize();
+  requestResize();
+  assert.equal(surface.frame,3);
+  renderScene();
+  renderScene();
+  assert.equal(surface.frame,5);
+  assert.deepEqual(surface.sizes,[[1280,623],[800,498],[800,480]]);
 });

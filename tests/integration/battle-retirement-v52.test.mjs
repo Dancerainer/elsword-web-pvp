@@ -2,6 +2,7 @@
  * Only page I/O/render ownership is mocked; no Native/GPU assets are loaded. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createArenaRenderer} from '../../apps/web/render-quality.mjs';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../../apps/web/game.mjs',import.meta.url),'utf8').replace(/\r\n/g,'\n');
@@ -65,6 +66,7 @@ function fixture({locked=false}={}){
  Object.assign(c.matchEntry,{root:{hidden:true},waiting(){return false;},begin(){},progress(){},stage(){}});
  c.pickerDialog={destroy(){calls.push('destroy-picker');}};
  c.keyDialog={setLocked(value){this.locked=!!value;},destroy(){calls.push('destroy-keys');}};c.keyTranslator={releaseAll(){}};
+ c.renderScene=createArenaRenderer(c).renderScene;
  vm.createContext(c);vm.runInContext([transaction,controls,practice,errors,eventCallback].join('\n'),c);
  return {c,calls,view,cache,phase:()=>vm.runInContext('({returning:!!returnFlight,battleRetired})',c),
   async frame(){const callback=raf.shift();assert.ok(callback,'controlled animation frame is pending');callback(16);await Promise.resolve();},

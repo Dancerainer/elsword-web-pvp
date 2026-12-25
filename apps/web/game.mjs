@@ -4,7 +4,7 @@ import statusHudLayout from '../../contracts/status-hud-source-v33.json' with {t
 import {ADD_DP_MAX,ADD_MUTATION_MAX,createAddResourcePools} from '../../packages/combat-core/add-systems.mjs';
 import {assetUrl,initializeAssetUrls,versionStyleSheetAssets} from './asset-urls.mjs';
 import {installActiveMeshCandidates} from './active-mesh-candidates.mjs';
-import {createRenderQuality,RENDER_QUALITY_MODES} from './render-quality.mjs';
+import {createArenaRenderer,RENDER_QUALITY_MODES} from './render-quality.mjs';
 import {createResourceTimingSummary} from './resource-timing-summary.mjs';
 import {createNetworkRouteView} from './network-route-view.mjs';
 import { Engine, Scene, Color3, Color4, Vector3, Matrix, FreeCamera, Camera, TransformNode, SceneLoader, Tools } from '@babylonjs/core';
@@ -296,7 +296,7 @@ function measure(list,value){list.push(value);if(list.length>300)list.shift();}
 function percentile(list,p=.95){if(!list.length)return 0;const sorted=[...list].sort((a,b)=>a-b);return sorted[Math.floor((sorted.length-1)*p)];}
 const perfOutput=document.createElement('output');perfOutput.id='performance-readout';perfOutput.className='performance-readout';$('.viewport').append(perfOutput);
 const networkRouteView=createNetworkRouteView({host:$('.viewport')});
-const renderQuality=createRenderQuality({storage:audioStorage,onChange:resize});
+const {quality:renderQuality,requestResize,renderScene}=createArenaRenderer({canvas,engine,scene,storage:audioStorage});
 const qualityLabel=document.createElement('label');qualityLabel.className='render-quality';qualityLabel.textContent='Graphics ';
 const qualitySelect=document.createElement('select');qualitySelect.id='render-quality';qualitySelect.setAttribute('aria-label','Graphics');
 for(const [id,settings]of Object.entries(RENDER_QUALITY_MODES)){const option=document.createElement('option');option.value=id;option.textContent=settings.label;qualitySelect.append(option);}
@@ -344,12 +344,7 @@ $('#guild-skills').onclick=()=>{
 };
 
 async function data(url,{signal}={}) { const response = await fetch(assetUrl(url),signal?{signal}:undefined); if (!response.ok) throw Error(`${url}: HTTP ${response.status}`); return response.json(); }
-function resize() {
-  const ratio=renderQuality.pixelRatio({width:canvas.clientWidth,height:canvas.clientHeight,devicePixelRatio:window.devicePixelRatio});
-  engine.setHardwareScalingLevel(1/ratio);
-  engine.resize();
-}
-const resizeObserver = new ResizeObserver(resize); resizeObserver.observe(canvas);
+const resizeObserver = new ResizeObserver(requestResize); resizeObserver.observe(canvas);
 function stateNow() { return simulation.snapshot(); }
 function beginRecording(reason){initialSnapshot=stateNow();recordingReason=reason;frame=0;replay.length=0;}
 function actorsNow() { const actors=simulation.view().actors;if(!localPlayerId)return actors;const local=actors.find(a=>a.id===localPlayerId);return local?[local,...actors.filter(a=>a!==local)]:actors; }
@@ -562,7 +557,7 @@ listenBattleWindow('blur',()=>{keyTranslator.releaseAll();inputBuffer.releaseAll
 $('#pause').onclick=()=>{if(!active||slotPreparation||guildPanel.isOpen())return;paused=!paused;resetDisplayClock();$('#pause').textContent=paused?'Resume':'Pause';if(paused){stopSounds();inputBuffer.releaseAll(performance.now()/1000);}};
 stepToggle.onclick=()=>{if(!active||slotPreparation||guildPanel.isOpen())return;stepWasPaused=paused;paused=true;resetDisplayClock();inputBuffer.releaseAll(performance.now()/1000);stepPanel.hidden=false;$('#pause').textContent='Resume';};
 $('#step-close').onclick=()=>{if(slotPreparation)return;stepPanel.hidden=true;paused=stepWasPaused;resetDisplayClock();$('#pause').textContent=paused?'Resume':'Pause';canvas.focus();};
-$('#step-run').onclick=()=>{if(mode!=='practice'||currentSession?.role!=='gm'||!active||!paused||slotPreparation)return;const count=Number($('#step-count').value);if(!Number.isInteger(count)||count<1||count>240)return;const command=$('#step-command').value;if(command){if($('#step-held').checked)inputBuffer.down(command,stateNow().time);else inputBuffer.tap(command,stateNow().time);}for(let i=0;i<count;i++)tick(true);for(const a of actorsNow())renderActor(a);updateHud(actorsNow());effectsView.render();meshCandidates.commitEnabledChanges();scene.render();};
+$('#step-run').onclick=()=>{if(mode!=='practice'||currentSession?.role!=='gm'||!active||!paused||slotPreparation)return;const count=Number($('#step-count').value);if(!Number.isInteger(count)||count<1||count>240)return;const command=$('#step-command').value;if(command){if($('#step-held').checked)inputBuffer.down(command,stateNow().time);else inputBuffer.tap(command,stateNow().time);}for(let i=0;i<count;i++)tick(true);for(const a of actorsNow())renderActor(a);updateHud(actorsNow());effectsView.render();meshCandidates.commitEnabledChanges();renderScene();};
 $('#step-release').onclick=()=>{if(mode!=='practice'||currentSession?.role!=='gm'||slotPreparation)return;inputBuffer.releaseAll(stateNow().time);say('Input released. The next step will dispatch the key release.');};
 $('#prepare-sword').onclick=()=>{
   if(mode!=='practice'||currentSession?.role!=='gm'||!(isElswordProfession(professionId)||isElesisProfession(professionId))||!active||!paused||slotPreparation)return;
@@ -817,7 +812,7 @@ async function returnToLightLobby(){
     for(const view of actorViews){view.root.setEnabled(false);view.core?.root.setEnabled(false);}
     // toDataURL runs in the same turn as render; no preserved drawing buffer,
     // extra WebGL context, model or map container survives in the lobby.
-    meshCandidates.commitEnabledChanges();scene.render();const background={sceneId:currentMapVersions.sceneId,url:canvas.toDataURL('image/png')};
+    meshCandidates.commitEnabledChanges();renderScene();const background={sceneId:currentMapVersions.sceneId,url:canvas.toDataURL('image/png')};
     for(const view of actorViews){view.costume?.dispose();view.core?.dispose();view.dispose();}
     views.clear();professionPracticeViews.clear();professionAssets.clear();professionPreferences.clear();
     for(const disposable of [buffBar,pvpHud,addHud,wayOfSwordHud,awakeningBeadView,skillSwordCues,
@@ -875,7 +870,7 @@ async function loadBattleMap(sceneId,versions={}){
     worldColorView.setEnvironment(environment,mapManifest);
     if(geometry)nativeRuntime={...nativeRuntime,geometry};
     const projection=mapProjection(mapManifest,preset.cameraAdapter.verticalFovRadians);
-    camera.minZ=projection.minZ;camera.maxZ=projection.maxZ;camera.fov=projection.fov;cameraTracking=null;resize();
+    camera.minZ=projection.minZ;camera.maxZ=projection.maxZ;camera.fov=projection.fov;cameraTracking=null;requestResize();
     if(projection.inferred)recordEvent({type:'map-projection-preview-policy',sceneId,evidence:'explicit viewer projection; native omitted default unmeasured'});
     return true;
   }catch(error){environment.dispose();root.dispose();throw error;}
@@ -1560,7 +1555,8 @@ try {
     mapUvScroll?.step(paused||slotPreparation?0:dt*(authoritativePvp?.phase==='slow'?(authoritativePvp.timeScale??.2):1));effectsView.render({actors});damageNumbers.render(paused?1:alpha);measure(perf.poseMs,performance.now()-poseStart);
     });
     frameSupervisor.presentation('scene-render',()=>{
-    meshCandidates.commitEnabledChanges();scene.render();inputStageTrace.presented(actors[0],performance.now());motionInspector.afterRender(actors[0]);nameplates.update(actors,{localId:localPlayerId,players:authoritativePvp?.players,projectFeet,visible:isPvpMode()});
+    renderQuality.sample(rawDt*1000,{active:mode!=='lobby'&&!paused&&!slotPreparation&&!motionInspector.active&&!document.hidden});
+    meshCandidates.commitEnabledChanges();renderScene();inputStageTrace.presented(actors[0],performance.now());motionInspector.afterRender(actors[0]);nameplates.update(actors,{localId:localPlayerId,players:authoritativePvp?.players,projectFeet,visible:isPvpMode()});
     });
     frameSupervisor.presentation('hud-and-diagnostics',()=>{
     awakeningBeadView.render(paused?0:dt,isRavenProfession(professionId)?(actualActors[0]?.awakening?.orbs??0):0);
@@ -1570,7 +1566,6 @@ try {
     updateManaBreakHud(actualActors[0],alpha,paused||slotPreparation||motionInspector.active);
     if(now-lastHudAt>80){updateHud(actors);lastHudAt=now;}
     measure(perf.frameMs,rawDt*1000);perf.frames++;perf.fxActive=effectsView.count;
-    renderQuality.sample(rawDt*1000,{active:mode!=='lobby'&&!paused&&!slotPreparation&&!motionInspector.active&&!document.hidden});
     if(now-lastPerformanceAt>500){const local=actualActors[0];const report={fixedStepP95Ms:percentile(perf.stepMs),poseP95Ms:percentile(perf.poseMs),frameP95Ms:percentile(perf.frameMs),eventToStepP95Ms:percentile(perf.inputMs),pendingInputs:inputBuffer.pending,effects:perf.fxActive,frames:perf.frames,steps:perf.steps,
       mode,map:mapManifest.sceneId,...effectsView.performance(),worldColor:worldColorView.proof(),hitLighting:hitLighting.proof(),impactCamera:{enabled:false,policy:'user-disabled'},hitFramebuffer:{enabled:false,policy:'user-disabled'},groundShadows:groundShadows.proof(),...effectsView.activity(),
       renderQuality:{...renderQuality.proof(),width:engine.getRenderWidth(),height:engine.getRenderHeight()},meshCandidates:meshCandidates.proof(),
