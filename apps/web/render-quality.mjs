@@ -39,3 +39,26 @@ export function createRenderQuality({storage,onChange=()=>{}}={}){
     proof:()=>({mode,scale,changes,pixelBudget:RENDER_QUALITY_MODES[mode].pixels}),
   };
 }
+
+// Changing the drawing buffer clears it immediately. A quality change or a
+// ResizeObserver callback can arrive after drawing but before composition.
+// Coalesce requests and resize only when we are about to redraw the scene.
+export function createArenaRenderer({canvas,engine,scene,storage}){
+  let pending=true;
+  function requestResize(){pending=true;}
+  const quality=createRenderQuality({storage,onChange:requestResize});
+
+  function renderScene(){
+    if(pending){
+      const width=canvas.clientWidth,height=canvas.clientHeight;
+      if(width>0&&height>0){
+        const ratio=quality.pixelRatio({width,height,devicePixelRatio:globalThis.devicePixelRatio});
+        // Babylon also calls resize() when the scaling level stays the same.
+        engine.setHardwareScalingLevel(1/ratio);
+        pending=false;
+      }
+    }
+    scene.render();
+  }
+  return {quality,requestResize,renderScene};
+}
