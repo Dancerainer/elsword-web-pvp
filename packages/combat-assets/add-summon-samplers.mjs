@@ -9,14 +9,19 @@ export function addSummonAnimation(manifest,npc,state=npc?.state){
 }
 export function addSummonWorldQuaternion(npc){return nativeEffectQuaternion([0,npc.yaw,npc.aimZ]);}
 
-export function createAddSummonSamplers({manifest,pose,onUnsupported=()=>{}}){
+export function validateAddSummonPose({manifest,pose}){
   if(manifest?.npcId!==1604||manifest.id!=='apocalypse'||!(manifest.unitScale>0)||manifest.unitScale!==manifest.rawSystem?.UNIT_SCALE)
     throw new TypeError('Original Apocalypse manifest and UNIT_SCALE required');
-  const library=createPoseLibrary(pose),cache=new WeakMap(),notes=new Set();
+  const library=createPoseLibrary(pose);
   if(!library.framesByName.has('COLLISION_SPHERE1')||library.framesByName.has('Bip01'))throw new TypeError('Independent Apocalypse hierarchy required');
   for(const binding of Object.values(manifest.stateBindings)){
     if(library.clips.get(binding.animationName)?.durationSeconds!==binding.durationSeconds)throw new TypeError('NPC state/clip duration mismatch');
   }
+  return library;
+}
+
+export function createAddSummonSamplers({manifest,pose,onUnsupported=()=>{}}){
+  const library=validateAddSummonPose({manifest,pose}),cache=new WeakMap(),notes=new Set();
   function note(id,detail){if(!notes.has(id)){notes.add(id);onUnsupported({type:'unsupported-summon-pose',id,detail});}}
   function matrices(npc){
     const binding=npc?.kind==='apocalypse'?manifest.stateBindings[npc.state]:null,clip=library.clips.get(binding?.animationName);

@@ -55,11 +55,23 @@ function restore(object,name,descriptor){
  * Native indexOf checks replace the expensive full-scene JS submesh traversal.
  */
 export function installOwnedFxMaterialUpdates(view,{scene=view?.root?.getScene()}={}){
+  const meshes=view?.meshes,ownedMaterials=view?.ownedMaterials,dispose=view?.dispose;
+  const ownership=view&&Object.getOwnPropertyDescriptor(view,'ownedMaterials');
+  // Shared-material views have no installation candidates. As with a full
+  // scan that found no records, later additions require a fresh installation.
+  // Keep a distinct handle without retaining the scan's closures or mesh set.
+  if(ownership&&ownership.value===ownedMaterials&&!ownership.writable&&!ownership.configurable&&
+     Array.isArray(ownedMaterials)&&!ownedMaterials.length&&Object.getPrototypeOf(ownedMaterials)===Array.prototype&&
+     !Object.hasOwn(ownedMaterials,Symbol.iterator)){
+    return {proof:()=>({installed:0,scopedCalls:0,visitedMeshes:0,fallbacks:0,released:true,active:0}),release(){}};
+  }
+  return installUpdates(view,scene,meshes,ownedMaterials,dispose,ownership);
+}
+
+function installUpdates(view,scene,meshes,ownedMaterials,dispose,ownership){
   const records=[],meshSet=new Set(),proof={installed:0,scopedCalls:0,visitedMeshes:0,fallbacks:0,released:false};
   let ownerRegistry=null,disposeWrapper=null,disposeDescriptor=null;
   const handle={proof:()=>({...proof,active:records.filter(record=>record.active).length}),release};
-  let meshes=view?.meshes,ownedMaterials=view?.ownedMaterials,dispose=view?.dispose;
-  const ownership= view&&Object.getOwnPropertyDescriptor(view,'ownedMaterials');
   if(!compatibleRuntime()||!scene||scene.useMaterialMeshMap!==true||scene.multiMaterials.length||view.disposed||
     !Array.isArray(meshes)||!Array.isArray(ownedMaterials)||!meshes.length||typeof dispose!=='function'||
     !ownership||ownership.value!==ownedMaterials||ownership.writable||ownership.configurable||

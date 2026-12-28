@@ -6,6 +6,7 @@ export function createProfessionEffects(views,localProfessionId='RF',{environmen
   requireView(localProfessionId);
   const effectOwners=new Map(),idFor=actor=>actor?.professionId??localProfessionId;
   const rows=Object.entries(views);
+  const quadPlans=[];
   // Loaded libraries do not all belong to the current match. Continue a
   // departed profession once for owner cleanup, then only while it has tails.
   // Older adapters without an activity query keep their original scheduling.
@@ -79,9 +80,17 @@ export function createProfessionEffects(views,localProfessionId='RF',{environmen
       const live=new Set((state.effects??[]).map(e=>e.id));
       for(const [effectId,id]of effectOwners)if(!live.has(effectId)&&views[id]?.hasEffect?.(effectId)===false)effectOwners.delete(effectId);
     },
-    render(options){for(const [id,view]of rows)if(active.has(id)||pending.has(id)||needsWork(view))view.render(options);environmentView?.render(options);},
+    render(options){
+      // All views share the same transparent queue. Collect the current
+      // sequence keys before packing repeated passes in any one view.
+      try{
+        for(const [id,view]of rows)if(active.has(id)||pending.has(id)||needsWork(view))view.render(options,quadPlans);
+        environmentView?.render(options,quadPlans);
+        for(const plan of quadPlans)plan.flush(quadPlans);
+      }finally{quadPlans.length=0;}
+    },
     setMap(map){environmentView?.clear();environmentView?.setMap(map);},
-    prewarm(loadout){return views[localProfessionId].prewarm(loadout);},
+    prewarm(loadout){return views[localProfessionId].prewarm(loadout,{practice:true});},
     releaseInactiveBurstPools(){for(const [id,view]of rows)if(id!==localProfessionId)view.releaseBurstPools?.();},
     async prepareProfession(id,actors,{prepareCombat=true}={}){
       requireView(id);this.clear();
@@ -91,7 +100,10 @@ export function createProfessionEffects(views,localProfessionId='RF',{environmen
       }
       if(prepareCombat)await views[id].prewarmActors(actors,{targetActors:actors});
     },
-    prewarmActors(actors){return Promise.all(Object.entries(views).map(([id,view])=>view.prewarmActors(actors.filter(a=>idFor(a)===id),{targetActors:actors})));},
+    prewarmActors(actors,{practiceOwner}={}){
+      return Promise.all(Object.entries(views).map(([id,view])=>
+        view.prewarmActors(actors.filter(a=>idFor(a)===id),{targetActors:actors,practiceOwner})));
+    },
     clear(){effectOwners.clear();active.clear();pending.clear();for(const view of Object.values(views))view.clear();environmentView?.clear();},
     get count(){return Object.values(views).reduce((n,view)=>n+view.count,environmentView?.count??0);},
     performance(){const rows=Object.entries(views).map(([id,view])=>[id,view.performance()]);

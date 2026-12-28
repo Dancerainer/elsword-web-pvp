@@ -20,7 +20,7 @@ for (const prefix of ['RF_', 'WEB_PVP_']) {
       HOST: 'localhost', PORT: '0', ACCESS_LOG: '1',
       ASSET_ROOT: 'assets', ACCOUNT_ROOT: 'accounts', CLIENT_UPDATE_ROOT: 'updates',
       PUBLIC_ORIGIN: 'https://pvp.example.org', REQUIRE_FULL_ROSTER: '1', RESOURCE_DELIVERY: '1',
-      EGRESS_BYTES_PER_SECOND: '4096', NETWORK_PEER_MODE: 'relay', ROOM_WORKERS: '0',
+      EGRESS_BYTES_PER_SECOND: '4096', NETWORK_PEER_MODE: 'relay', ROOM_WORKERS: '0', ROOM_CATALOG: '0',
       ONLINE_EVENT_TRANSPORT: 'poll', TRUST_LOOPBACK_PROXY: '1',
       RELAY_PACER_INTERVAL_MS: '75', RELAY_PACER_MODE: 'bounded',
       RTC_ICE_SERVERS: '[{"urls":"stun:example.org"}]',
@@ -30,7 +30,7 @@ for (const prefix of ['RF_', 'WEB_PVP_']) {
     assert.deepEqual(serverLaunchOptions({env}), {host: 'localhost', port: 0, options: {
       accessLog: true, assetRoot: 'assets', accountRoot: 'accounts', clientUpdateRoot: 'updates',
       publicOrigin: 'https://pvp.example.org', requireFullRoster: true, resourceDeliveryEnabled: true,
-      updateBandwidthOptions: {bytesPerSecond: 4096}, peerMode: 'relay', roomWorkers: false,
+      updateBandwidthOptions: {bytesPerSecond: 4096}, peerMode: 'relay', roomWorkers: false, roomCatalog: false,
       onlineEventTransport: 'poll', trustLoopbackProxy: true,
       relayPacerIntervalMs: 75, relayPacerMode: 'bounded',
       rtcIceServers: [{urls: 'stun:example.org'}],
@@ -58,6 +58,7 @@ test('each defined primary value wins, including zero and an explicit empty stri
   assert.equal(options.accountRoot, env.WEB_PVP_ACCOUNT_ROOT);
   assert.equal(options.clientUpdateRoot, path.join('private', 'client-updates'));
   assert.equal(options.roomWorkers, false);
+  assert.equal(options.roomCatalog, true);
   assert.equal(options.resourceDeliveryEnabled, false);
   assert.equal(options.rtcTurn.ttlSeconds, 600);
   assert.equal(stunOptionsFromEnvironment(env), null);

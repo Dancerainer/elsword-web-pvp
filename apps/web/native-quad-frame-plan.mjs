@@ -1,3 +1,22 @@
+import {nativeSequenceDistance} from './native-sequence-distance-v92.mjs';
+
+// Quad passes use particleOrder 0, before any mesh particle. Different
+// profession runtimes can reuse an emitter ID. If the distance also ties,
+// their passes may interleave, so leave them for the sorted queue to merge.
+export function canPackQuadPasses(sequence,group,plans,cameraPosition){
+  const first=group.rows[0];
+  if(!plans||sequence.groups.length!==1||!Number.isSafeInteger(group.drawCount)||group.drawCount<=1)return false;
+  for(const row of group.rows)if(row.drawCount!==group.drawCount||row.path!==first.path)return false;
+  for(const plan of plans){
+    const other=plan.frame.sequence(sequence.emitterId);
+    if(!other||other===sequence)continue;
+    const distance=nativeSequenceDistance(first.sequencePosition,cameraPosition);
+    for(const texture of other.groups)for(const row of texture.rows)
+      if(nativeSequenceDistance(row.sequencePosition,cameraPosition)===distance)return false;
+  }
+  return true;
+}
+
 /** Reusable, display-only native quad lists. Rows belong to live particles;
  * texture groups belong to their live emitter. No declaration, birth order,
  * Texture ID or DrawCount is changed. A returned frame is borrowed until the
@@ -40,6 +59,7 @@ export function createNativeQuadFramePlan(){
       group.rows.push(row);group.drawCount=Math.max(group.drawCount,drawCount);
       return row;
     },
+    sequence(id){return sequences.get(id);},
     finishFrame(){
       // Release retired emitter groups immediately, including all references
       // to their last displayed particles. A long fight cannot retain every

@@ -59,13 +59,15 @@ function usesWorldColor(mesh){
  * is retained as the baseline, and all channels are restored on map changes. */
 export function createWorldColorView({profile,profileFor}){
   const controller=createWorldColorController({profile,profileFor});
-  let materials=[];
+  let materials=[],applied=null;
   let origin=[1,1,1];
   function apply(color){
+    if(applied&&applied.every((v,i)=>v===color[i]))return;
+    applied=color;
     for(const row of materials)for(const [key,base] of row.channels)
       row.material[key].set(base.r*color[0],base.g*color[1],base.b*color[2]);
   }
-  function restore(){for(const row of materials)for(const [key,base] of row.channels)row.material[key].copyFrom(base);}
+  function restore(){applied=null;for(const row of materials)for(const [key,base] of row.channels)row.material[key].copyFrom(base);}
   return {
     event(event){controller.event(event);},
     setEnvironment(environment,map){
@@ -86,7 +88,7 @@ export function createWorldColorView({profile,profileFor}){
           if(channels.length)materials.push({material,channels});
         }
       }
-      apply(origin);
+      if(origin.some(value=>value!==1))apply(origin);
     },
     step(state,dt){const color=controller.step(state,dt);
       apply(color.map((channel,index)=>channel*origin[index]));

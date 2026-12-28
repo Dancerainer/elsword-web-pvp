@@ -31,6 +31,57 @@ test('explicit quality persists, stays fixed under load, and denied storage rema
   denied.setMode('sharp');assert.equal(denied.mode,'sharp');
 });
 
+test('80 fps budget responds to missed refreshes and heavy callbacks without punishing a locked display',()=>{
+  const quality=createRenderQuality();
+  function sample(n,interval,workMs){
+    for(let i=0;i<n;i++)quality.sample(interval,{workMs});
+  }
+  sample(120,1000/60,4);sample(120,1000/75,5);
+  assert.equal(quality.proof().scale,1);
+  sample(120,1000/80,10);
+  assert.equal(quality.proof().targetFps,80);
+  assert.equal(quality.proof().measuredFps,80);
+  assert.equal(quality.proof().scale,1);
+  sample(120,1000/60,13);
+  assert.equal(quality.proof().scale,.9);
+  sample(90,1000/144,6);sample(30,2000/144,9);
+  assert.equal(quality.proof().scale,.9);
+  assert.equal(quality.proof().overBudgetFraction,.25);
+  sample(120,2000/144,9);
+  assert.equal(quality.proof().scale,.8);
+  sample(600,1000/120,7);
+  assert.equal(quality.proof().scale,.85);
+  quality.sample(16,{active:false});
+  assert.equal(quality.proof().highRefresh,false);
+  assert.equal(quality.proof().measuredFps,null);
+  sample(120,1000/60,5);
+  assert.equal(quality.proof().scale,.85);
+});
+
+test('repeated missed refreshes at 115 FPS preserve detail, deep reductions require pressure',()=>{
+  const q=createRenderQuality();
+  const run=(n,frameMs,workMs)=>{for(let i=0;i<n;i++)q.sample(frameMs,{workMs});};
+  for(let i=0;i<8;i++){run(90,1000/144,6);run(30,2000/144,9);}
+  assert.equal(q.proof().measuredFps,115.2);
+  assert.equal(q.proof().scale,.9);
+  run(480,2000/144,13);
+  assert.equal(q.proof().scale,.65);
+  run(90,1000/144,6);run(30,2000/144,9);
+  assert.equal(q.proof().scale,.65,'no sudden upscale under uneven pacing');
+});
+
+test('moving to a 60 or 75 Hz display while focused releases high refresh pressure',()=>{
+  for(const hz of [60,75]){
+    const q=createRenderQuality();
+    for(let i=0;i<120;i++)q.sample(1000/144,{workMs:5});
+    assert.equal(q.proof().highRefresh,true);
+    for(let i=0;i<1320;i++)q.sample(1000/hz,{workMs:5});
+    assert.equal(q.proof().highRefresh,false);
+    assert.equal(q.proof().changes,3);
+    assert.equal(q.proof().scale,1);
+  }
+});
+
 function arena(){
   const canvas={clientWidth:1280,clientHeight:623};
   const surface={frame:0,draws:0,sizes:[]};

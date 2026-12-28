@@ -18,7 +18,7 @@ export class Texture extends RawTexture {constructor(path,scene,_noMipmap,_inver
  // as a finished browser image instead of bypassing production texture waits.
  this.url=path;this.getInternalTexture().isReady=true;queueMicrotask(()=>onLoad?.());
 }}`);
-const preparation=moduleUrl(`export {updateControlledEffectLookup,scheduleRenderPreparation} from ${JSON.stringify(pathToFileURL(resolve(root,'apps/web/render-preparation.mjs')).href)};
+const preparation=moduleUrl(`export {updateControlledEffectLookup,scheduleRenderPreparation,createPreparationDiagnostics} from ${JSON.stringify(pathToFileURL(resolve(root,'apps/web/render-preparation.mjs')).href)};
 export function createRenderPreparationCache(){return async()=>{};}`);
 // Keep the actual production event/render/prewarm consumers. Supply a ready
 // one-pixel texture because this regression concerns dispatch identity and
@@ -87,8 +87,14 @@ test('costume UI-major particles are prewarmed and drawn by the production effec
   const state={actors:[{id:'wearer',hp:100,x:0,y:0,z:0,facing:1}],effects:[]};
   const view=await createEffectsView({scene,engine,index,profile:bounded,samplers:{},costumeParticleSampler:()=>bindings});
   try{
-    assert.equal(view.proof().textureStatus.ready,1);
-    assert.equal(view.proof().quadDrawSlots,2,'original DrawCount is prepared without equipping a skill');
+    // The wardrobe index can also contain planes from unequipped outfits.
+    // Account for their authored files and passes independently of the view.
+    const templates=Object.values(index.templates).filter(t=>t.name.startsWith('costume:')&&t.fields.particleType==='PT_3D_PLANE');
+    const paths=t=>Object.values(t.textures).map(texture=>texture.file);
+    assert.equal(index.templates[bindings[0].template].fields.DrawCount,2);
+    assert.equal(view.proof().textureStatus.ready,new Set(templates.flatMap(paths)).size);
+    assert.equal(view.proof().quadDrawSlots,templates.reduce((n,t)=>n+new Set(paths(t)).size*(t.fields.DrawCount??1),0),
+      'original DrawCount is prepared without equipping a skill');
     for(let i=0;i<45;i++)view.step(1/60,state);
     view.render();const proof=view.proof({includeDraws:true});
     assert.equal(proof.costumes.sequences,2);assert.ok(proof.nativeParticleDraws.counts[bindings[0].template]>0);

@@ -1,8 +1,8 @@
 import {isElswordProfession,isElesisProfession} from '../../packages/professions/identity.mjs';
-/** Authoritative headless verification: browsers may submit actions, never HP,
- * transforms, kills or results. No renderer/GPU, and no browser-controlled dt. */
+/** Shared headless entry. Server-authoritative rooms consume inputs.
+ * Local ownership accepts bounded reports for the authenticated actor. */
 import {performance} from 'node:perf_hooks';
-import {createHash} from 'node:crypto';
+import {compileRoomCatalog,openRoomCatalog} from './room-catalog.mjs';
 import {createSimulation} from '../../packages/combat-core/index.mjs';
 import {loadServerCombatAssets} from '../../packages/combat-assets/server-assets.mjs';
 import {createSampledKeyboardBuffer} from '../web/sampled-keyboard.mjs';
@@ -86,49 +86,74 @@ export function createVerifiedBattleDriver({match,simulation,pvp,emit,finish,clo
       simulation.drainEvents();outEvents.push(...pvp.drainEvents());broadcast();return {resumed:true};},
     snapshot(){return {matchId:match.id,sequence:sequence++,snapshot:simulation.snapshot(),pvp:pvp.snapshot(),stats:{...stats,meanStepMs:stats.steps?stats.totalStepMs/stats.steps:0}};},stop};
 }
-export async function createBattleDriverFactory({root,assetRoot,ownership=OWNERSHIP_PROTOCOL}){
+// Validate against the same frozen raw catalogue in both modes, before a
+// launch descriptor or mutable room state can cross the process boundary.
+function selectRoom(assets,match){
+  const selected=assets.forScene(match.sceneId??assets.versions.sceneId);
+  if(match.versions?.sceneId!==undefined&&match.versions.sceneId!==selected.versions.sceneId)throw Error('match-scene-version-mismatch');
+  for(const key of ['mapCollisionSha256','mapGeometrySha256','mapManifestSha256'])if(match.versions?.[key]!==undefined&&match.versions[key]!==selected.versions[key])throw Error('match-map-version-mismatch');
+  for(const key of ['resourceSha256','hostProgramSha256','nativeManifestSha256','presetSha256','profileSha256'])
+    if(match.versions?.[key]!==undefined&&match.versions[key]!==selected.versions[key])throw Error('match-catalog-version-mismatch');
+  const {profiles,presets}=assets;
+  for(const player of match.players){
+    const professionId=normalizeProfessionId(player.professionId??'RF'),profile=profiles[professionId],preset=presets[professionId];
+    if(!profile||!preset||assets.professions?.[professionId]===false)throw Error('match-profession-unavailable');
+    if(player.unitClass!==undefined&&player.unitClass!==profile.target.unitClass)throw Error('match-profession-class-mismatch');
+    if(player.loadout!==undefined)normalizeSkillPreferences({loadout:player.loadout,branchChoices:player.branchChoices??{}},profile,preset);
+    const expected=selected.versions.professions[professionId];
+    for(const sealed of [player.professionVersions,match.versions?.professions?.[professionId]])
+      if(sealed&&(sealed.profile!==undefined&&sealed.profile!==expected.profile
+        ||sealed.preset!==undefined&&sealed.preset!==expected.preset
+        ||sealed.reference!==undefined&&sealed.reference!==expected.reference))throw Error('match-profession-version-mismatch');
+  }
+  return selected;
+}
+
+async function startRoom({match,emit,finish,manual=false},selected,ownership){
+  const {profiles,presets,roomRules}=selected;
+  const {native,samplers}=roomRules?selected:await selected.createRuntime();
+  const spawns=chooseTeamSpawns(selected.map,match.players);
+  const actors=match.players.map((p,i)=>({...p,...spawns[i],position:spawns[i].position,loadout:p.loadout}));
+  const simulation=createSimulation({profile:selected.profile,profiles,roomRules,map:selected.map,preset:{...selected.preset,onlineMatch:true},
+    presets:Object.fromEntries(Object.entries(presets).map(([id,preset])=>[id,{...preset,onlineMatch:true}])),
+    commonBuffs:selected.commonBuffs,actors,seed:match.seed,...samplers,
+    nativeGeometry:native.geometry,nativeCommands:native.commands,nativeSkills:native.skills,nativeSkillValues:native.skillValues,
+    nativeNasod:native.nasod,nativeCritical:native.critical,nativeManaBreak:native.manaBreak,
+    versions:{...native.versions,...selected.versions,...match.versions,matchRules:PVP_RULE_VERSION,networkOwnership:ownership}});
+  const initialActors=structuredClone(simulation.state.actors);
+  const pvp=new PvpMatch({players:match.players,map:selected.map,mode:match.mode??'2v2',seed:match.seed,versions:simulation.versions,
+    specialResourcePools:createBattleResourcePools(match.players),
+    onRespawn(id,spawn){const index=simulation.state.actors.findIndex(a=>a.id===id),template=initialActors.find(a=>a.id===id);
+      const position=spawn.position,actor=structuredClone(template);[actor.x,actor.y,actor.z]=position;actor.landPosition=[...position];
+      simulation.state.actors[index]=actor;simulation.state.effects=simulation.state.effects.filter(e=>e.ownerId!==id);simulation.enter(actor,'RSI_WAIT','pvp-respawn');return actor;}
+  });
+  return (ownership===OWNERSHIP_PROTOCOL?createLocalOwnerBattleDriver:createVerifiedBattleDriver)({match,simulation,pvp,emit,finish,manual});
+}
+
+export async function createCatalogRoomDriver({bootstrap,match,emit,finish,manual=false}){
+  const selected=await openRoomCatalog(bootstrap);
+  if((match.sceneId??selected.versions.sceneId)!==selected.versions.sceneId)
+    throw Error('match-scene-version-mismatch');
+  return startRoom({match,emit,finish,manual},selected,OWNERSHIP_PROTOCOL);
+}
+
+export async function createBattleDriverFactory({root,assetRoot,ownership=OWNERSHIP_PROTOCOL,roomCatalog=false}){
   if(![OWNERSHIP_PROTOCOL,'server-authoritative'].includes(ownership))throw new TypeError('unknown-network-ownership');
-  const key=JSON.stringify([root,assetRoot]);
-  if(!loadedAssets.has(key))loadedAssets.set(key,loadServerCombatAssets({root,assetRoot}));
+  if(roomCatalog&&ownership!==OWNERSHIP_PROTOCOL)throw new TypeError('room-catalog-requires-local-ownership');
+  const key=JSON.stringify([root,assetRoot,roomCatalog]);
+  if(!loadedAssets.has(key))loadedAssets.set(key,loadServerCombatAssets({root,assetRoot,roomCatalog}));
   let assets;try{assets=await loadedAssets.get(key);}catch(error){loadedAssets.delete(key);if(error.code==='ENOENT')return null;throw error;}
-  const factory=async({match,emit,finish})=>{
-    const selected=assets.forScene(match.sceneId??assets.versions.sceneId);
-    if(match.versions?.sceneId!==undefined&&match.versions.sceneId!==selected.versions.sceneId)throw Error('match-scene-version-mismatch');
-    for(const key of ['mapCollisionSha256','mapGeometrySha256','mapManifestSha256'])if(match.versions?.[key]!==undefined&&match.versions[key]!==selected.versions[key])throw Error('match-map-version-mismatch');
-    const profiles=assets.profiles??{RF:assets.profile},presets=assets.presets??{RF:assets.preset};
-    for(const player of match.players){
-      const professionId=normalizeProfessionId(player.professionId??'RF'),profile=profiles[professionId],preset=presets[professionId];
-      if(!profile||!preset||assets.professions?.[professionId]===false)throw Error('match-profession-unavailable');
-      if(player.unitClass!==undefined&&player.unitClass!==profile.target.unitClass)throw Error('match-profession-class-mismatch');
-      if(player.loadout!==undefined)normalizeSkillPreferences({loadout:player.loadout,branchChoices:player.branchChoices??{}},profile,preset);
-      const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-      for(const sealed of [player.professionVersions,match.versions?.professions?.[professionId]])
-        if(sealed&&(sealed.profile!==undefined&&sealed.profile!==digest(profile)
-          ||sealed.preset!==undefined&&sealed.preset!==digest(preset)
-          ||sealed.reference!==undefined&&sealed.reference!==digest(profile.target)))throw Error('match-profession-version-mismatch');
-    }
-    const {native,samplers}=await selected.createRuntime();
-    const spawns=chooseTeamSpawns(selected.map,match.players);
-    const actors=match.players.map((p,i)=>({...p,...spawns[i],position:spawns[i].position,loadout:p.loadout}));
-    const simulation=createSimulation({profile:assets.profile,profiles,map:selected.map,preset:{...assets.preset,onlineMatch:true},
-      presets:Object.fromEntries(Object.entries(presets).map(([id,preset])=>[id,{...preset,onlineMatch:true}])),
-      commonBuffs:assets.commonBuffs,actors,seed:match.seed,...samplers,
-      nativeGeometry:native.geometry,nativeCommands:native.commands,nativeSkills:native.skills,nativeSkillValues:native.skillValues,
-      nativeNasod:native.nasod,nativeCritical:native.critical,nativeManaBreak:native.manaBreak,
-      versions:{...native.versions,...selected.versions,...match.versions,matchRules:PVP_RULE_VERSION,networkOwnership:ownership}});
-    const initialActors=structuredClone(simulation.state.actors);
-    const pvp=new PvpMatch({players:match.players,map:selected.map,mode:match.mode??'2v2',seed:match.seed,versions:simulation.versions,
-      specialResourcePools:createBattleResourcePools(match.players),
-      onRespawn(id,spawn){const index=simulation.state.actors.findIndex(a=>a.id===id),template=initialActors.find(a=>a.id===id);
-        const position=spawn.position,actor=structuredClone(template);[actor.x,actor.y,actor.z]=position;actor.landPosition=[...position];
-        simulation.state.actors[index]=actor;simulation.state.effects=simulation.state.effects.filter(e=>e.ownerId!==id);simulation.enter(actor,'RSI_WAIT','pvp-respawn');return actor;}
-    });
-    return (ownership===OWNERSHIP_PROTOCOL?createLocalOwnerBattleDriver:createVerifiedBattleDriver)({match,simulation,pvp,emit,finish});
-  };
-  factory.ownership=ownership;factory.versions={...assets.versions,baseline:assets.profile.target.build,networkOwnership:ownership};
+  const factory=async options=>roomCatalog
+    ?createCatalogRoomDriver({...options,bootstrap:factory.roomBootstrap(options.match)})
+    :startRoom(options,selectRoom(assets,options.match),ownership);
+  if(roomCatalog){
+    const bootstrap=compileRoomCatalog(assets);
+    factory.roomBootstrap=match=>bootstrap(selectRoom(assets,match));
+  }
+  factory.ownership=ownership;factory.versions={...structuredClone(assets.versions),baseline:assets.profile.target.build,networkOwnership:ownership};
   factory.professions=assets.professions??Object.fromEntries(PROFESSION_IDS.map(id=>[id,id==='RF'||Boolean(assets.profiles?.[id])]));
   factory.assetDiagnostics=structuredClone(assets.assetDiagnostics??[]);
-  factory.maps=assets.maps;factory.mapVersions=sceneId=>assets.forScene(sceneId).versions;
+  factory.maps=assets.maps;factory.mapVersions=sceneId=>structuredClone(assets.forScene(sceneId).versions);
   factory.mapLoadTimeoutSeconds=(sceneId,count)=>{const row=assets.maps.find(row=>row.id===sceneId);if(!row)throw Error('unknown-pvp-scene');return mapLoadingBudget(row.geometryBytes??0,count);};
   return factory;
 }

@@ -58,7 +58,15 @@ async function fixture(t,{legacy=false,rotateDuringStartup=false}={}){
   }
   for(const peer of peers){const response=await peer.request('/api/online/queue',{method:'POST',body:{mode:'1v1'}});assert.equal(response.status,200);}
   now+=6000;const starting=ctx.online.tick();
-  if(rotateDuringStartup){await started;try{await peers[1].close();await peers[1].open();}finally{releaseInstall();}}
+  if(rotateDuringStartup){
+    await started;
+    const receiver=peers[1],token=()=>factory.relayBindings({players:[{id:receiver.username}]})[0]?.token;
+    const previous=token();assert.ok(previous);
+    // Open installs the mailbox before waiting for reconnect, which queues behind
+    // this tick. Release the worker on token replacement so both requests can finish.
+    await Promise.all([receiver.close().then(()=>receiver.open()),
+      until(()=>{const current=token();return current&&current!==previous;}).finally(releaseInstall)]);
+  }
   await starting;const match=ctx.online.status(peers[0].username).match;assert.ok(match);
   for(const peer of peers){const response=await peer.request('/api/online/ready',{method:'POST',body:{matchId:match.id}});assert.equal(response.status,200);await response.json();await peer.poll();}
   const send=async(frameSeq,pressed=[])=>{relayNow+=60;

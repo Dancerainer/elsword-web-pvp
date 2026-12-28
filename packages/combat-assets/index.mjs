@@ -2,12 +2,13 @@
  * Source geometry is preserved; interpolation is checked against the shipped
  * D3DX DLL. Text X bounding spheres and effect attachment need client traces.
  */
-import { createPoseLibrary, createPoseSampleBuffer, samplePoseToRef, sampleLocalTransform, resolveControllerPose, mapClipTime, consumesRootTranslation, compose, transform } from '../../tools/assets/character/sample_pose.mjs';
+import { createPoseLibrary, createPoseSampleBuffer, samplePoseToRef, createPoseSubsetSampleBuffer, samplePoseSubsetToRef, sampleLocalTransform, resolveControllerPose, mapClipTime, consumesRootTranslation, compose, transform } from '../../tools/assets/character/sample_pose.mjs';
 import {arcEffectPose,sampleEffectBindPose,nativeEffectQuaternion} from './effect-transform.mjs';
 import {xCrashMeshTransform} from '../combat-core/xcrash-mesh-transform.mjs';
 import {actorWorldQuaternion,authoredLineBasis} from './line-basis.mjs';
 import {literalMeshSize} from './literal-mesh-size.mjs';
 import {maximumStrikePreparedPoint} from './maximum-strike-display-v45.mjs';
+import {compileStaticEffectHelpers,canSampleStatic,staticAttackShapes} from './static-effect-helpers.mjs';
 
 const identityScale=[1,1,1];
 // Column-matrix equivalent of the original SizeMatrix * bone-combine row
@@ -63,12 +64,14 @@ export function mergeEffectIndexes(original,index){
   }
   return result;
 }
-export function createNativeSamplers({characterPose,effectIndex,effectPoses,profile,map,onUnsupported=()=>{}}){
+export function createNativeSamplers({characterPose,effectIndex,effectPoses,profile,map,onUnsupported=()=>{},compactDefenders=false,compactAttachments=compactDefenders===true,staticEffectHelpers=false}){
   const character=createPoseLibrary(characterPose), effects=new Map();
   // The collision path needs matrices and stored radii, never transformed mesh
   // vertices/AABBs. Sampling those for every candidate was needless hot-path work.
-  const actorCache=new Map(),effectPoseCache=new WeakMap(),nasodPoseCache=new WeakMap(),emptyMatrices=new Map();
+  const actorCache=new Map(),actorAttachmentCache=new Map(),effectPoseCache=new WeakMap(),nasodPoseCache=new WeakMap(),emptyMatrices=new Map();
   const actorSampling={evaluations:0,reused:0,buffers:0};
+  const actorAttachmentSampling={evaluations:0,reused:0,buffers:0,frameSlots:0};
+  const effectPoseStorage={recordsCreated:0,buffersCreated:0};
   const effectSampling={evaluations:0,reused:0};
   const sameTransition=(prior,transition)=>prior.oldClip===transition?.clipName&&prior.oldTime===transition?.timeSeconds&&prior.oldWeight===transition?.weight;
   function saveTransition(prior,transition){prior.oldClip=transition?.clipName;prior.oldTime=transition?.timeSeconds;prior.oldWeight=transition?.weight;}
@@ -82,10 +85,10 @@ export function createNativeSamplers({characterPose,effectIndex,effectPoses,prof
     let prior=effectPoseCache.get(effect);
     if(prior?.library===library&&prior.clip===clip?.name&&prior.bind===bind&&prior.time===time&&
       sameTransition(prior,transition)&&sameMatrix(prior.world,matrix)){effectSampling.reused++;return prior.matrices;}
-    if(prior?.library!==library){prior={library,world:Array(16).fill(0),buffer:null};effectPoseCache.set(effect,prior);}
+    if(prior?.library!==library){prior={library,world:Array(16).fill(0),buffer:null};effectPoseCache.set(effect,prior);effectPoseStorage.recordsCreated++;}
     // The Map is private to this sampler. Public anchor/matrix consumers copy
     // their results, so the next clock can safely reuse this effect's storage.
-    if(!bind)prior.buffer??=createPoseSampleBuffer(library);
+    if(!bind&&!prior.buffer){prior.buffer=createPoseSampleBuffer(library);effectPoseStorage.buffersCreated++;}
     prior.matrices=bind?sampleEffectBindPose(library,matrix):samplePoseToRef(library,clip.name,time,prior.buffer,{worldMatrix:matrix,transition});
     prior.clip=clip?.name;prior.bind=bind;prior.time=time;saveTransition(prior,transition);
     for(let i=0;i<16;i++)prior.world[i]=matrix[i];
@@ -97,6 +100,7 @@ export function createNativeSamplers({characterPose,effectIndex,effectPoses,prof
     if(data.unsupportedTracks?.length){note('effect-pose:'+file,'Unsupported original pose tracks retained: '+JSON.stringify(data.unsupportedTracks));continue;}
     effects.set(file,createPoseLibrary(data));
   }
+  const staticHelpers=staticEffectHelpers===true?compileStaticEffectHelpers(effectIndex,effectPoses,effects):null;
   function options(a,quaternion){return {rootTranslationOverride:consumesRootTranslation(a)?[0,null,0]:null,
     worldMatrix:compose([a.x,a.y,a.z],identityScale,quaternion)};}
   function controllerPose(a){return resolveControllerPose(a,name=>character.clips.get(name)?.durationSeconds,name=>character.clips.get(name)?.nativePlaybackField);}
@@ -108,20 +112,74 @@ export function createNativeSamplers({characterPose,effectIndex,effectPoses,prof
     const local=sampleLocalTransform(character,pose.clipName,pose.timeSeconds,'Bip01',{transition:pose.transition});
     return {x:local.translation[0],z:local.translation[2]};
   }
-  function actorMatrices(a){
+  // Only opt in for immutable profession assets. Project the same ordered
+  // helpers after sampling. Unknown frames and ambiguous hierarchies still
+  // use the complete actor path, including its validation and missing notes.
+  const names=compactDefenders?character.helpers?.filter(h=>/^COLLISION_SPHERE\d+_/i.test(h.name)).map(h=>h.name):null;
+  const defenderBones=names?.length&&character.framesByName.size===character.frames.length&&
+    names.every(name=>typeof name==='string'&&character.framesByName.has(name))?names:null;
+  function actorMatrices(a,subset=null){
     const t=animationTime(character,a);
     if(t===null){note('pose:'+a.animationName,'Missing original helper pose for '+a.animationName);return emptyMatrices;}
     const pose=controllerPose(a),blend=pose.transition,quaternion=actorWorldQuaternion(a,map);
     const rootClear=consumesRootTranslation(a);let prior=actorCache.get(a.id);
+    // A full query (attack, fallback bone, etc.) promotes this actor even on
+    // a cache hit. Keep just one pose buffer per actor after promotion.
+    if(!subset&&prior?.buffer.subsetNames)prior=null;
     if(prior&&prior.clip===pose.clipName&&prior.time===pose.timeSeconds&&prior.x===a.x&&prior.y===a.y&&prior.z===a.z&&prior.facing===a.facing&&
       prior.q0===quaternion[0]&&prior.q1===quaternion[1]&&prior.q2===quaternion[2]&&prior.q3===quaternion[3]&&prior.rootClear===rootClear&&sameTransition(prior,blend)){
       actorSampling.reused++;return prior.buffer.matrices;
     }
-    if(!prior){prior={buffer:createPoseSampleBuffer(character)};actorCache.set(a.id,prior);actorSampling.buffers++;}
-    const matrices=samplePoseToRef(character,pose.clipName,pose.timeSeconds,prior.buffer,{...options(a,quaternion),transition:blend});
+    if(!prior){
+      prior={buffer:subset?createPoseSubsetSampleBuffer(character,subset):createPoseSampleBuffer(character)};
+      actorCache.set(a.id,prior);actorSampling.buffers++;
+    }
+    const sample=prior.buffer.subsetNames?samplePoseSubsetToRef:samplePoseToRef;
+    const matrices=sample(character,pose.clipName,pose.timeSeconds,prior.buffer,{...options(a,quaternion),transition:blend});
+    if(defenderBones)prior.spheres=null;
     prior.clip=pose.clipName;prior.time=pose.timeSeconds;prior.x=a.x;prior.y=a.y;prior.z=a.z;prior.facing=a.facing;
     prior.q0=quaternion[0];prior.q1=quaternion[1];prior.q2=quaternion[2];prior.q3=quaternion[3];prior.rootClear=rootClear;saveTransition(prior,blend);
     actorSampling.evaluations++;return matrices;
+  }
+  function actorAttachmentFrame(a,name){
+    // Preserve the original missing-frame path and all its pose validation.
+    // Known attachment bones use private per-name ancestor buffers instead of
+    // evaluating every collision, weapon and unrelated costume frame.
+    if(!compactAttachments||!character.framesByName.has(name))return actorMatrices(a).get(name)??null;
+    const t=animationTime(character,a);
+    if(t===null){note('pose:'+a.animationName,'Missing original helper pose for '+a.animationName);return null;}
+    let bones=actorAttachmentCache.get(a.id);if(!bones){bones=new Map();actorAttachmentCache.set(a.id,bones);}
+    return attachmentMatrices(a,bones,name).get(name);
+  }
+  function attachmentMatrices(a,cache,key,names){
+    const pose=controllerPose(a),blend=pose.transition,quaternion=actorWorldQuaternion(a,map),rootClear=consumesRootTranslation(a);
+    let prior=cache.get(key);
+    if(prior&&prior.clip===pose.clipName&&prior.time===pose.timeSeconds&&prior.x===a.x&&prior.y===a.y&&prior.z===a.z&&prior.facing===a.facing&&
+      prior.q0===quaternion[0]&&prior.q1===quaternion[1]&&prior.q2===quaternion[2]&&prior.q3===quaternion[3]&&prior.rootClear===rootClear&&sameTransition(prior,blend)){
+      actorAttachmentSampling.reused++;return prior.buffer.matrices;
+    }
+    if(!prior){prior={buffer:createPoseSubsetSampleBuffer(character,names??[key])};cache.set(key,prior);actorAttachmentSampling.buffers++;}
+    const matrices=samplePoseSubsetToRef(character,pose.clipName,pose.timeSeconds,prior.buffer,{...options(a,quaternion),transition:blend});
+    prior.clip=pose.clipName;prior.time=pose.timeSeconds;prior.x=a.x;prior.y=a.y;prior.z=a.z;prior.facing=a.facing;
+    prior.q0=quaternion[0];prior.q1=quaternion[1];prior.q2=quaternion[2];prior.q3=quaternion[3];prior.rootClear=rootClear;saveTransition(prior,blend);
+    actorAttachmentSampling.evaluations++;actorAttachmentSampling.frameSlots+=prior.buffer.lastSampleWasFull?character.frames.length:prior.buffer.plan.order?.length??character.frames.length;
+    return matrices;
+  }
+  // Presentation-only group of plain TRACE_MATRIX bones. Share ancestors,
+  // never the outgoing anchors or storage used by combat and single bones.
+  // Missing/special names keep the normal per-effect resolution and notes.
+  function createTraceAnchorBatch(bones){
+    const names=[...new Set(bones)];
+    if(names.length<2||names.some(n=>n==='_HEAD_BONE'||!character.framesByName.has(n)))return null;
+    const cache=new Map(),effects=names.map(BONE_NAME=>({definition:{BONE_NAME,TRACE_MATRIX:1}}));
+    return (actor,row)=>{
+      if(animationTime(character,actor)===null)return;
+      const matrices=attachmentMatrices(actor,cache,actor.id,names);
+      for(const effect of effects){
+        const d=effect.definition,matrix=matrices.get(d.BONE_NAME);
+        if(matrix)row.set(d.BONE_NAME,finishAnchor(effect,d,actor,transform(matrix,[0,0,0]),[...matrix]));
+      }
+    };
   }
   function helpers(library,matrices,predicate){
     return library.helpers.filter(predicate).map(h=>({...h,matrix:matrices.get(h.name)})).filter(h=>h.matrix);
@@ -135,7 +193,18 @@ export function createNativeSamplers({characterPose,effectIndex,effectPoses,prof
     for(const name of Object.values(raw?.DISABLE_ATTACK_BOX??{}))disabled.add(String(name).toLowerCase());
     return attackShapes(character,actorMatrices(a),h=>!disabled.has(h.name.replace(/^ATTACK_(?:SPHERE\d+|LINE_START\d+)_/i,'').toLowerCase()));
   }
-  function defenderSampler(a){return toSpheres(helpers(character,actorMatrices(a),h=>/^COLLISION_SPHERE\d+_/i.test(h.name)),()=>true);}
+  function defenderSpheres(matrices){
+    return toSpheres(helpers(character,matrices,h=>/^COLLISION_SPHERE\d+_/i.test(h.name)),()=>true);
+  }
+  function defenderSampler(a){
+    const matrices=actorMatrices(a,defenderBones);
+    if(!defenderBones||matrices===emptyMatrices)return defenderSpheres(matrices);
+    // Many contact tests see exactly the same pose. Never lend the cache to
+    // consumers: a receiver may retain or edit any part of a returned shape.
+    const prior=actorCache.get(a.id);
+    const spheres=prior.spheres??=defenderSpheres(matrices);
+    return spheres.map(({kind,center,radius,source})=>({kind,center:center.slice(),radius,source:{...source}}));
+  }
   function actorRotationSampler(a){return [0,map===undefined?a.facing<0?180:0:
     authoredLineBasis(a,typeof map==='function'?map():map).yRotationDegrees,0];}
   function actorAttachmentBone(d,a){
@@ -149,7 +218,7 @@ export function createNativeSamplers({characterPose,effectIndex,effectPoses,prof
     }
     const name=d.BONE_NAME==='_HEAD_BONE'?'Bip01_Head':d.BONE_NAME||weapon;
     if(!name)return null;
-    const bone=actorMatrices(a).get(name);
+    const bone=actorAttachmentFrame(a,name);
     if(!bone)note((weapon?'weapon-bone:':'bone:')+(d.BONE_NAME||weapon),'Original effect attachment bone is absent: '+name);
     return bone??null;
   }
@@ -197,6 +266,9 @@ export function createNativeSamplers({characterPose,effectIndex,effectPoses,prof
         matrix=matrix.map((value,index)=>index<12?Math.fround(Math.fround(value)*Math.fround(1.3)):value);
       if(head)position[1]+=70;
     }
+    return finishAnchor(effect,d,a,position,matrix);
+  }
+  function finishAnchor(effect,d,a,position,matrix){
     // EffectSet GetEffectRotation3013–3065 adds declared Euler rotation
     // to the unit rotation. Ordinary TRACE updates position, not rotation.
     const applyUnit=d.APPLY_UNIT_ROTATION!==0&&d.APPLY_UNIT_ROTATION!==false;
@@ -236,11 +308,13 @@ export function createNativeSamplers({characterPose,effectIndex,effectPoses,prof
     const matrix=(targetMatrix?multiplyTargetMeshScale(targetMatrix,scale):null)??(e.sourcePhantomSword?anchor.matrix:null)??traceMatrix??compose(position,scale,rotation?nativeEffectQuaternion(rotation):facingQuaternion(anchor.facing));
     const time=arc?.timeSeconds??(bind||template.missingExplicitTickRate?0:mapClipTime(e.animationTime,clip.durationSeconds,
       template.initialAnimation.playback==='XAP_LOOP',clip.nativePlaybackField));
+    const sizeEvidence=template.sizeEvidence??(template.initialSize?'original explicit Size event at time zero':'reference-V5 constructor default; target2016 unmeasured');
+    const plan=!bind&&!arc?.transition&&staticHelpers?.get(template);
+    if(plan&&canSampleStatic(plan,library,clip,time,matrix))return staticAttackShapes(plan,matrix,sizeEvidence);
     const matrices=effectMatrices(e,library,clip,bind,time,matrix,arc?.transition);
-    return attackShapes(library,matrices).map(shape=>({...shape,
-      source:{...shape.source,sizeEvidence:template.sizeEvidence??(template.initialSize?'original explicit Size event at time zero':'reference-V5 constructor default; target2016 unmeasured')}}));
+    return attackShapes(library,matrices).map(shape=>({...shape,source:{...shape.source,sizeEvidence}}));
   }
-  function effectBoneMatrices(e,a,{bindPose=false}={}){
+  function effectBoneMatrices(e,a,{bindPose=false}={},dummyPosition=null){
     const template=effectIndex.templates[e.damage?.MAIN_EFFECT_NAME??e.mainEffectName??e.name],library=effects.get(template?.poseData),arc=arcEffectPose(template,library,e);
     const bind=bindPose||arc?.bind,clip=library?.clips.get(arc?.clipName??template?.initialAnimation?.name);
     if(!clip&&!bind)return null;
@@ -256,10 +330,18 @@ export function createNativeSamplers({characterPose,effectIndex,effectPoses,prof
     const traceMatrix=!e.birthAnchor?.customPosition?actorAttachmentMatrix(e.definition??{},a):null;
     const targetMatrix=e.definition?.TRACE_MATRIX===1&&Object.hasOwn(e,'sourceBoneTargetMeshId')?anchor.matrix:null;
     const matrix=(targetMatrix?multiplyTargetMeshScale(targetMatrix,scale):null)??(e.sourcePhantomSword?anchor.matrix:null)??traceMatrix??compose(anchor.position,scale,rotation?nativeEffectQuaternion(rotation):facingQuaternion(anchor.facing));
+    const plan=dummyPosition&&!bind&&!arc?.transition&&staticHelpers?.get(template);
+    if(plan&&canSampleStatic(plan,library,clip,time,matrix)){
+      // The caller needs only a fresh origin, never the rotated Dummy01 matrix.
+      dummyPosition[0]=0+matrix[12];dummyPosition[1]=0+matrix[13];dummyPosition[2]=0+matrix[14];
+      return null;
+    }
     return effectMatrices(e,library,clip,bind,time,matrix,arc?.transition);
   }
   function effectBoneSampler(e,a,boneName,{nativeMissingFramePosition=false,bindPose=false}={}){
-    const poses=effectBoneMatrices(e,a,{bindPose});if(!poses)return null;
+    const dummy=staticHelpers&&!bindPose&&boneName==='Dummy01'?[]:null;
+    const poses=effectBoneMatrices(e,a,{bindPose},dummy);
+    if(!poses)return dummy?.length?dummy:null;
     // KTDGXSkinAnim::GetFramePos returns the original zero vector when an
     // otherwise valid mesh/clip does not contain this requested frame.
     const bone=poses.get(boneName),position=bone?transform(bone,[0,0,0]):null;
@@ -292,5 +374,7 @@ export function createNativeSamplers({characterPose,effectIndex,effectPoses,prof
     return attackShapes(library,matrices).map(shape=>({...shape,source:{...shape.source,
       evidence:'target2016 core AttackN helper + pinned-V5 request scale/rotation; target-client-unmeasured'}}));
   }
-  return {collisionSampler,defenderSampler,effectAnchorSampler,effectSampler,effectBoneSampler,effectBoneMatrixSampler,actorRotationSampler,motionOffsetSampler,nasodAttackSampler,effectSamplingStats:()=>({...effectSampling}),actorSamplingStats:()=>({...actorSampling})};
+  return {collisionSampler,defenderSampler,createTraceAnchorBatch,effectAnchorSampler,effectSampler,effectBoneSampler,effectBoneMatrixSampler,actorRotationSampler,motionOffsetSampler,nasodAttackSampler,
+    actorAttachmentSamplingStats:()=>({...actorAttachmentSampling}),effectPoseStorageStats:()=>({...effectPoseStorage}),
+    effectSamplingStats:()=>({...effectSampling}),actorSamplingStats:()=>({...actorSampling})};
 }

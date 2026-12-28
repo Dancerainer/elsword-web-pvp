@@ -12,14 +12,15 @@ import '@babylonjs/loaders/glTF';
 import { createSimulation } from '../../packages/combat-core/index.mjs';
 import {createLordKnightResourcePools} from '../../packages/combat-core/lord-knight.mjs';
 import {createElesisResourcePools} from '../../packages/combat-core/elesis-way-of-sword.mjs';
-import {installCommonBuffs} from '../../packages/combat-core/buffs.mjs';
-import {installAddMoonlightSource} from '../../packages/combat-core/add-moonlight-source-v45.mjs';
+import {loadProfessionContainer,rigidFxMaterialFiles} from './fx-glb-material-storage.mjs';
+import {createBootEffectProfile} from './boot-effect-profile.mjs';
 import { createNativeSamplers, mergeEffectIndexes } from '../../packages/combat-assets/index.mjs';
 import {mergeVisualEffectIndexes,collectEffectPoseFiles} from '../../packages/combat-assets/effect-indexes.mjs';
 import {PROFESSION_PROFILES,PROFESSION_PRESETS,getProfessionProfile,getProfessionPreset} from '../../packages/professions/profiles.mjs';
 import {PROFESSIONS,normalizeProfessionId,isRavenProfession} from '../../packages/professions/catalog.mjs';
 import {createProfessionSamplers} from '../../packages/combat-assets/profession-samplers.mjs';
 import {createProfessionEffects} from './profession-effects.mjs';
+import {createWebOnlineSimulation} from './online-profile-storage.mjs';
 import {createProfessionAssetCache,prewarmAllProfessionSkills} from './load-profession-assets.mjs';
 import {scheduleRenderPreparation} from './render-preparation.mjs';
 import {createProfessionSwitch} from './profession-switch.mjs';
@@ -1060,7 +1061,7 @@ async function startFreePractice(sceneId=DEFAULT_SCENE_ID){
     await preparePracticeTargetView();if(generation!==practiceGeneration)return;
     progress(.25,'Preparing skill effects…');
     selectedPracticeMap=sceneId;rebuildPracticeSimulation({includeTarget:true});
-    await effectsView.prewarmActors(simulation.state.actors);
+    await effectsView.prewarmActors(simulation.state.actors,{practiceOwner:simulation.state.actors[0]});
     if(generation!==practiceGeneration)return;
     progress(.85,'Preparing summons…');
     await addSummonView?.prewarmActors(simulation.state.actors);
@@ -1180,12 +1181,12 @@ async function initializeOnline(session){
   configurationLocked=Boolean(session.online?.queued||session.online?.matchId||session.online?.match);
   onlineFactory=snapshot=>{
     const actors=snapshot.actors.map(a=>({id:a.id,team:a.team,position:[a.x,a.y,a.z],lineId:a.lineId,facing:a.facing,loadout:a.loadout,professionId:a.professionId,profileId:a.profileId}));
-    const next=createSimulation({profile,profiles:PROFESSION_PROFILES,presets:PROFESSION_PRESETS,commonBuffs,map:mapManifest,preset:{...preset,onlineMatch:true},actors,seed:onlineMatch.seed,networkOwnerId:ownsLocalUnit()?currentSession.username:null,observeRemoteDamage:true,...simulationSamplers,
+    return createWebOnlineSimulation({profile,profiles:PROFESSION_PROFILES,presets:PROFESSION_PRESETS,commonBuffs,map:mapManifest,preset:{...preset,onlineMatch:true},actors,seed:onlineMatch.seed,networkOwnerId:ownsLocalUnit()?currentSession.username:null,observeRemoteDamage:true,...simulationSamplers,
       nativeGeometry:nativeRuntime.geometry,nativeCommands:nativeRuntime.commands,nativeSkills:nativeRuntime.skills,
       nativeSkillValues:nativeRuntime.skillValues,nativeNasod:nativeRuntime.nasod,nativeCritical:nativeRuntime.critical,
-      nativeManaBreak:nativeRuntime.manaBreak,versions:snapshot.versions});next.restore(snapshot);return next;
+      nativeManaBreak:nativeRuntime.manaBreak,versions:snapshot.versions},snapshot);
   };
-  onlineFactory.create=({players,seed})=>createSimulation({profile,profiles:PROFESSION_PROFILES,presets:PROFESSION_PRESETS,commonBuffs,map:mapManifest,preset:{...preset,onlineMatch:true},actors:players.map(actor=>({...actor,professionId:actor.professionId??professionId})),seed,...simulationSamplers,
+  onlineFactory.create=({players,seed})=>createWebOnlineSimulation({profile,profiles:PROFESSION_PROFILES,presets:PROFESSION_PRESETS,commonBuffs,map:mapManifest,preset:{...preset,onlineMatch:true},actors:players.map(actor=>({...actor,professionId:actor.professionId??professionId})),seed,...simulationSamplers,
     nativeGeometry:nativeRuntime.geometry,nativeCommands:nativeRuntime.commands,nativeSkills:nativeRuntime.skills,
     nativeSkillValues:nativeRuntime.skillValues,nativeNasod:nativeRuntime.nasod,nativeCritical:nativeRuntime.critical,
     nativeManaBreak:nativeRuntime.manaBreak,versions:{...practiceSnapshot.versions,programVersion:'rf-local-pvp-ui-v2',matchRules:PVP_RULE_VERSION}});
@@ -1420,8 +1421,9 @@ try {
     castDisplaySourceIndexes=manifest.visualEffectIndexes.map(file=>'/assets/cast-display/'+file);
     castDisplayVisuals=await bootData(castDisplaySourceIndexes[0]);
   }
-  professionAssetCache=createProfessionAssetCache({data,castDisplayVisuals,castDisplaySourceIndexes,commonBuffVisuals,commonBuffSourceIndexes,battleLifeVisuals,battleLifeSourceIndexes,map:()=>mapManifest,onUnsupported:e=>recordEvent(e),
-    loadContainer:(base,file)=>SceneLoader.LoadAssetContainerAsync(base,file,scene)});
+  let privateFxFiles;
+  professionAssetCache=createProfessionAssetCache({data,poseWorker:true,castDisplayVisuals,castDisplaySourceIndexes,commonBuffVisuals,commonBuffSourceIndexes,battleLifeVisuals,battleLifeSourceIndexes,map:()=>mapManifest,onUnsupported:e=>recordEvent(e),
+    loadContainer:(base,file)=>loadProfessionContainer(scene,base,file,privateFxFiles)});
   // GM flags affect selection, not residency. Only a deployment genuinely
   // lacking the optional LK manifest may omit that profession's resources.
   const launchPlayers=launchIntent?.match?.players??bootSession.online?.match?.players??[];
@@ -1447,6 +1449,7 @@ try {
   if(professionAssets.get('MM')?.summons?.apocalypse)addSummonView=createAddSummonView({scene,assets:professionAssets.get('MM').summons,scale:SCALE,styleView:styleCharacter});
   simulationSamplers=samplers;
   const costumeParticleIndex=await bootData('/assets/costumes/particles.json');
+  privateFxFiles=rigidFxMaterialFiles(professionAssets,costumeParticleIndex);
   let bootWarmActive=false;const bootWarmFractions=new Map();
   const warmProgress=(id,info)=>{
     if(!bootWarmActive)return;
@@ -1454,10 +1457,11 @@ try {
     bootWarmFractions.set(id,Math.max(bootWarmFractions.get(id)??0,Math.min(1,fraction)));
     bootStage('Preparing skills and sounds…',72+14*[...bootWarmFractions.values()].reduce((a,b)=>a+b,0)/professionAssets.size);
   };
-  const effectViews=Object.fromEntries(await Promise.all([...professionAssets].map(async([id,a])=>[id,await createEffectsView({scene,engine,index:{...a.fxIndex,templates:{...a.fxIndex.templates,...costumeParticleIndex.templates}},profile:installAddMoonlightSource(installCommonBuffs(structuredClone(a.profile),commonBuffs)),samplers:a.samplers,effectPoses:a.effectPoses,
+  const effectViews=Object.fromEntries(await Promise.all([...professionAssets].map(async([id,a])=>[id,await createEffectsView({scene,engine,index:{...a.fxIndex,templates:{...a.fxIndex.templates,...costumeParticleIndex.templates}},profile:createBootEffectProfile(id,a.profile,commonBuffs),samplers:a.samplers,effectPoses:a.effectPoses,
     prepareResourcesOnly:true,costumeParticleSampler:actor=>views.get(actor.id)?.costume?.particles??[],
     assetBase:a.base,sourceIndexes:a.sourceIndexes,loadout:[],loadContainer:professionAssetCache.loadContainer,nativeRandom:nativeRuntime.effectRandom,effectQuality:DEFAULT_EFFECT_QUALITY,
     localActorId:state=>localPlayerId??state.actors[0]?.id,onPreparationProgress:info=>warmProgress(id,info),onUnsupported:e=>recordEvent(e)})])));
+  privateFxFiles=undefined;
   bootStage('Preparing map effects and damage display…',65);
   let mapEffectsView=null;
   if(assetVersions.files['map-mechanics/index.json']){
@@ -1555,7 +1559,6 @@ try {
     mapUvScroll?.step(paused||slotPreparation?0:dt*(authoritativePvp?.phase==='slow'?(authoritativePvp.timeScale??.2):1));effectsView.render({actors});damageNumbers.render(paused?1:alpha);measure(perf.poseMs,performance.now()-poseStart);
     });
     frameSupervisor.presentation('scene-render',()=>{
-    renderQuality.sample(rawDt*1000,{active:mode!=='lobby'&&!paused&&!slotPreparation&&!motionInspector.active&&!document.hidden});
     meshCandidates.commitEnabledChanges();renderScene();inputStageTrace.presented(actors[0],performance.now());motionInspector.afterRender(actors[0]);nameplates.update(actors,{localId:localPlayerId,players:authoritativePvp?.players,projectFeet,visible:isPvpMode()});
     });
     frameSupervisor.presentation('hud-and-diagnostics',()=>{
@@ -1566,6 +1569,8 @@ try {
     updateManaBreakHud(actualActors[0],alpha,paused||slotPreparation||motionInspector.active);
     if(now-lastHudAt>80){updateHud(actors);lastHudAt=now;}
     measure(perf.frameMs,rawDt*1000);perf.frames++;perf.fxActive=effectsView.count;
+    renderQuality.sample(backgroundFrames.foregroundFrameMs,{workMs:performance.now()-now,
+      active:active&&mode!=='lobby'&&!paused&&!slotPreparation&&!motionInspector.active&&!document.hidden&&document.hasFocus()});
     if(now-lastPerformanceAt>500){const local=actualActors[0];const report={fixedStepP95Ms:percentile(perf.stepMs),poseP95Ms:percentile(perf.poseMs),frameP95Ms:percentile(perf.frameMs),eventToStepP95Ms:percentile(perf.inputMs),pendingInputs:inputBuffer.pending,effects:perf.fxActive,frames:perf.frames,steps:perf.steps,
       mode,map:mapManifest.sceneId,...effectsView.performance(),worldColor:worldColorView.proof(),hitLighting:hitLighting.proof(),impactCamera:{enabled:false,policy:'user-disabled'},hitFramebuffer:{enabled:false,policy:'user-disabled'},groundShadows:groundShadows.proof(),...effectsView.activity(),
       renderQuality:{...renderQuality.proof(),width:engine.getRenderWidth(),height:engine.getRenderHeight()},meshCandidates:meshCandidates.proof(),

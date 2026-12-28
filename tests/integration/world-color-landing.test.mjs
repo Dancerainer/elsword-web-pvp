@@ -56,6 +56,24 @@ test('world material baseline and native opt-out are preserved; character and UI
   assert.deepEqual(optOut.albedoColor.asArray(),[.9,.8,.7]);assert.deepEqual(character.albedoColor.asArray(),[1,1,1]);
   view.setEnvironment({meshes:[]});assert.deepEqual(colored.albedoColor.asArray(),[.4,.6,.8]);
 });
+test('unchanged world tint skips material writes but fades, resets and new maps still update',()=>{
+  const view=createWorldColorView({profile}),gray={actors:[actor({state:'RSI_HYPER_MODE'})]};
+  const color=new Color3(.6,.4,.5),original=color.set;
+  let writes=0;
+  color.set=function(...args){writes++;return original.apply(this,args);};
+  const map={meshes:[{material:{albedoColor:color}}]};
+  view.setEnvironment(map);
+  for(let i=0;i<120;i++)view.step(gray,1/60);
+  assert.equal(writes,1);
+  view.step({actors:[]},.5);view.step({actors:[]},.5);
+  assert.equal(writes,3);
+  view.step(gray,.1);view.clear();
+  assert.equal(color.r,.6);
+  view.step(gray,.1);
+  assert.equal(color.r,.6*(34/255));
+  view.setEnvironment(map);assert.equal(color.r,.6);
+  view.step(gray,.1);assert.equal(color.r,.6*(34/255));
+});
 test('air-down landing emits original ground ring, stones and two timed smoke triggers exactly once',()=>{
   const f=fixture(),a=f.state.actors[0];f.step(1/60);
   a.state=airDownLandingState;a.stateSerial++;a.animationTime=0;f.step(1/60);

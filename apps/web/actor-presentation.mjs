@@ -1,10 +1,41 @@
 import { Quaternion, TransformNode, Vector3 } from '@babylonjs/core';
 import { cloneWithFreshMaterialUpdates } from './clone-material-updates.mjs';
+import {cloneStaticFxLeaf} from './static-fx-roots.mjs';
+import {cloneRigidBoundsWithoutVertexCache} from './clone-rigid-bounds-v79.mjs';
 import {setVector3Exact,setQuaternionExact} from './transform-values.mjs';
+import {createFinalFxRotationCommit} from './fx-final-rotation-v85.mjs';
+import {actorTimingMaps,privateActorTiming} from './actor-source-timing-v92.mjs';
+import {characterAnimationChannel} from './character-animation-storage.mjs';
 import { createPoseLibrary, sampleChannel, sampleChannelToRef, nativeQuaternionNlerpToRef, consumesRootTranslation, sampleTransitionTrack, resolveControllerPose, mapClipTime } from '../../tools/assets/character/sample_pose.mjs';
 
 const sourceLibraries=new WeakMap();
 const animationChannels=new WeakMap();
+const transformProperties=Object.freeze(['position','scaling','rotationQuaternion','rotation']);
+const srtProperties=Object.freeze(['position','scaling','rotationQuaternion']);
+
+// Static private FX have no clip to sample. Keep writable, per-view caches
+// available to inspectors without constructing three empty stores per clone.
+function lazyCache(name,Type){
+  return {enumerable:true,configurable:true,
+    get(){const value=new Type();this[name]=value;return value;},
+    set(value){Object.defineProperty(this,name,{value,writable:true,enumerable:true,configurable:true});},
+  };
+}
+const staticFxCaches={frameRates:lazyCache('frameRates',Map),nativeBindings:lazyCache('nativeBindings',Map),
+  missing:lazyCache('missing',Set)};
+
+// Build temporary membership sets outside the lifetime of the view's
+// dispose closure. Shared resources can be registered during cloning.
+function ownedTail(items,start,source){
+  if(items.length===start)return [];
+  const shared=new Set(source);
+  return items.slice(start).filter(item=>!shared.has(item));
+}
+function ownedMaterialTail(scene,container,materialStart,multiStart){
+  if(scene.materials.length===materialStart&&scene.multiMaterials.length===multiStart)return [];
+  const shared=new Set([...container.materials,...container.multiMaterials]);
+  return [...scene.materials.slice(materialStart),...scene.multiMaterials.slice(multiStart)].filter(item=>!shared.has(item));
+}
 
 /** Preserved glTF SRT keys, evaluated with the shipped D3DX interpolation.
  * No axis conversion here: converted glTF values already use render axes. */
@@ -15,8 +46,11 @@ export function evaluateNativeAnimation(animation,seconds) {
   let channel=animationChannels.get(animation);
   if(!channel){
     if(!(animation.framePerSecond>0))throw Error('Invalid native animation frame rate');
-    const keys=animation.getKeys();
-    channel={times:keys.map(k=>k.frame/animation.framePerSecond),values:keys.map(k=>k.value.asArray())};
+    channel=characterAnimationChannel(animation);
+    if(!channel){
+      const keys=animation.getKeys();
+      channel={times:keys.map(k=>k.frame/animation.framePerSecond),values:keys.map(k=>k.value.asArray())};
+    }
     animationChannels.set(animation,channel);
   }
   const value=sampleChannel(channel,seconds,property==='rotationQuaternion');
@@ -25,7 +59,8 @@ export function evaluateNativeAnimation(animation,seconds) {
 
 /** The combat clock owns every pose. Complete SRT groups sample original keys
  * directly, without creating Babylon animatables or substituting its SLERP. */
-export function createActorView(container, scene, id, scale = .01, sourcePose = null) {
+export function createActorView(container, scene, id, scale = .01, sourcePose = null, {cloneMaterials=true,reuseSample=false,omitRigidPickingCache=false,reusePickingCloud=false,privateSourceTiming=null,compactStaticFx=false} = {}) {
+  const sharedTiming=privateSourceTiming?privateActorTiming(privateSourceTiming,sourcePose):null;
   for (const group of container.animationGroups) group.stop();
   // Babylon 9.29 instantiateModelsToScene(cloneMaterials=true) synchronously
   // constructs clones. Scene.addMaterial/addMultiMaterial/addTexture/
@@ -34,39 +69,56 @@ export function createActorView(container, scene, id, scale = .01, sourcePose = 
   // than notifications or rescanning an ever-growing scene for every FX view.
   const materialStart=scene.materials.length,multiStart=scene.multiMaterials.length;
   const textureStart=scene.textures.length,morphStart=scene.morphTargetManagers.length;
-  const clone = cloneWithFreshMaterialUpdates(container, scene,
-    () => container.instantiateModelsToScene(name => id + '_' + name, true, { doNotInstantiate: true }));
+  let leafOnly=false;
+  const clone = cloneWithFreshMaterialUpdates(container, scene,()=>cloneRigidBoundsWithoutVertexCache(container,scene,()=>{
+    if(compactStaticFx&&!cloneMaterials&&omitRigidPickingCache){
+      const entries=cloneStaticFxLeaf(container,scene,id);
+      if(entries){leafOnly=true;return entries;}
+    }
+    return container.instantiateModelsToScene(name => id + '_' + name, cloneMaterials, { doNotInstantiate: true });
+  },{enabled:omitRigidPickingCache,reusePickingCloud}));
   // A source resource registered during cloning is still shared. Exclude
   // container identities, including render targets and source morph managers.
-  const sourceMaterials=new Set([...container.materials,...container.multiMaterials]);
-  const sourceTextures=new Set(container.textures),sourceMorphs=new Set(container.morphTargetManagers);
-  const ownedMaterials=[...scene.materials.slice(materialStart),...scene.multiMaterials.slice(multiStart)].filter(item=>!sourceMaterials.has(item));
-  const ownedTextures=scene.textures.slice(textureStart).filter(item=>!sourceTextures.has(item));
-  const ownedMorphs=scene.morphTargetManagers.slice(morphStart).filter(item=>!sourceMorphs.has(item));
+  const ownedMaterials=ownedMaterialTail(scene,container,materialStart,multiStart);
+  const ownedTextures=ownedTail(scene.textures,textureStart,container.textures);
+  const ownedMorphs=ownedTail(scene.morphTargetManagers,morphStart,container.morphTargetManagers);
   const root = new TransformNode(id + '-world', scene); root.scaling.setAll(scale);
   for (const node of clone.rootNodes) node.parent = root;
   for (const group of clone.animationGroups) group.stop();
   const prefix = id + '_';
   const clips = new Map(clone.animationGroups.map(group => [group.name.slice(prefix.length), group]));
-  const sourceDurations = new Map((sourcePose?.clips || []).map(clip => [clip.name,
-    clip.durationSeconds ?? Math.max(...clip.tracks.flatMap(track => ['translation', 'rotation', 'scale'].map(k => track[k].times.at(-1))))]));
+  const timing=sharedTiming??actorTimingMaps(sourcePose);
+  const sourceDurations=timing.durations;
   const targets = [...new Set(clone.animationGroups.flatMap(group => group.targetedAnimations.map(a => a.target)))];
   const bindPose = targets.map(target => ({ target,
     position: target.position?.clone(), scaling: target.scaling?.clone(),
     rotationQuaternion: target.rotationQuaternion?.clone(), rotation: target.rotation?.clone(),
   }));
-  const bip01 = scene.getTransformNodeByName(prefix + 'Bip01');
+  // A burst can clone hundreds of small source FX into the same scene. The
+  // view already needs its own name index below; resolve Bip01 from this
+  // hierarchy instead of linearly scanning every unrelated scene transform.
+  const nodesBySourceName = new Map(root.getDescendants().map(node => [node.name.slice(prefix.length), node]));
+  if(leafOnly){nodesBySourceName.set('__root__',root);nodesBySourceName.set('Scene_Root',root);}
+  const bip01 = nodesBySourceName.get('Bip01') ?? null;
   let sourceLibrary=sourcePose&&sourceLibraries.get(sourcePose);
   if(sourcePose&&!sourceLibrary){sourceLibrary=createPoseLibrary(sourcePose);sourceLibraries.set(sourcePose,sourceLibrary);}
   const view = { id, root, bip01, groups: clone.animationGroups, skeletons: clone.skeletons,
-    meshes: root.getChildMeshes(), clips, sourceDurations, sourcePlayback: new Map((sourcePose?.clips||[]).map(c=>[c.name,c.nativePlaybackField])),
-    frameRates: new Map(), group: null, missing: new Set(), sample: null,
-    bindPose, blendPose: bindPose.map(pose => ({target:pose.target,position:pose.position?.clone(),
-      scaling:pose.scaling?.clone(),rotationQuaternion:pose.rotationQuaternion?.clone()})), channelBindings:new Map(),nativeBindings:new Map(),sourceLibrary };
+    meshes: root.getChildMeshes(), clips, sourceDurations, sourcePlayback: timing.playback,
+    group: null, sample: null,reuseSample,
+    // Most resident FX never blend tracks. Allocate their second complete SRT
+    // buffer only if an actual transition needs it, retaining the same bind
+    // snapshots and private per-view storage when that happens.
+    bindPose, blendPose:null, channelBindings:privateSourceTiming?null:new Map(),sourceLibrary };
+  const staticFx=privateSourceTiming&&!clone.animationGroups.length;
+  if(staticFx)Object.defineProperties(view,staticFxCaches);
+  else {view.frameRates=new Map();view.nativeBindings=new Map();view.missing=new Set();}
   // Identity proof for the optional FX-only material traversal adapter. Actor
   // and costume views do not install it; disposal still owns this same array.
   Object.defineProperty(view,'ownedMaterials',{value:ownedMaterials,enumerable:false});
-  view.nodesBySourceName = new Map(root.getDescendants().map(node => [node.name.slice(prefix.length), node]));
+  view.nodesBySourceName = nodesBySourceName;
+  // The original import mesh at index 0 is a non-drawing child. Its
+  // ordinal still matters when separate professions tie on every other key.
+  view.nativeChildOffset=leafOnly?1:0;
   view.resetBindPose = () => {
     for (const pose of bindPose) {
       if (pose.position) pose.target.position.copyFrom(pose.position);
@@ -87,16 +139,24 @@ export function createActorView(container, scene, id, scale = .01, sourcePose = 
     for (const material of ownedMaterials) material.dispose(false, false);
     for (const texture of ownedTextures) texture.dispose();
     for (const manager of ownedMorphs) manager.dispose();
-    for (const map of [clips, sourceDurations, view.sourcePlayback, view.frameRates, view.channelBindings,
-      view.nativeBindings, view.nodesBySourceName]) map.clear();
-    view.meshes.length = 0; bindPose.length = 0; view.blendPose.length = 0; view.missing.clear();
+    for (const map of [clips, ...(!privateSourceTiming?[view.sourceDurations,view.sourcePlayback]:[]),
+      view.channelBindings, view.nodesBySourceName]) map?.clear();
+    // Inspect data descriptors only. Reading an untouched getter here would
+    // allocate the missing cache as the pool is being destroyed.
+    for(const key of ['frameRates','nativeBindings','missing']){
+      const cache=staticFx?Object.getOwnPropertyDescriptor(view,key)?.value:view[key];
+      cache?.clear();
+    }
+    if(privateSourceTiming){view.sourceDurations=null;view.sourcePlayback=null;}
+    view.meshes.length = 0; bindPose.length = 0; if(view.blendPose)view.blendPose.length = 0;
     view.group = null; view.sample = null; view.bip01 = null; view.sourceLibrary = null; view.transitionQuaternionScratch = null;
+    view.logicalTimingScratch=null;view.controllerPoseScratch=null;
     ownedMaterials.length = 0; ownedTextures.length = 0; ownedMorphs.length = 0;
   };
   return view;
 }
 
-function clipTiming(view, name, time, loop, holdFinalFrame=false) {
+function clipTiming(view, name, time, loop, holdFinalFrame=false, result=null) {
   const group = view.clips.get(name);
   if(!group)return null;
   view.frameRates??=new Map();
@@ -107,7 +167,8 @@ function clipTiming(view, name, time, loop, holdFinalFrame=false) {
   const duration = view.sourceDurations?.get(name) ?? (group.to - group.from) / fps;
   if (!Number.isFinite(duration) || duration < 0) throw Error('Invalid source clip duration: ' + name);
   const seconds = mapClipTime(time,duration,loop,holdFinalFrame?1:view.sourcePlayback?.get(name)??null);
-  return {group,frame:group.from+seconds*fps,seconds,duration};
+  if(!result)return {group,frame:group.from+seconds*fps,seconds,duration};
+  result.group=group;result.frame=group.from+seconds*fps;result.seconds=seconds;result.duration=duration;return result;
 }
 
 // ChangeAnim keys old track speed/weight linearly to zero over D. The integral
@@ -127,7 +188,7 @@ function nativeBindings(view,name) {
     const property=animation.targetProperty,key={position:'translation',scaling:'scale',rotationQuaternion:'rotation'}[property];
     if(!key)return {target,animation,property,channel:null};
     const source=clip?.tracks.get(target.name.slice(prefix.length))?.[key];
-    const channel=source??{times:animation.getKeys().map(k=>k.frame/animation.framePerSecond),values:animation.getKeys().map(k=>k.value.asArray())};
+    const channel=source??characterAnimationChannel(animation)??{times:animation.getKeys().map(k=>k.frame/animation.framePerSecond),values:animation.getKeys().map(k=>k.value.asArray())};
     return {target,animation,property,channel,source:Boolean(source),sampleValue:new Float64Array(property==='rotationQuaternion'?4:3)};
   });view.nativeBindings.set(name,bindings);return bindings;
 }
@@ -139,24 +200,34 @@ function nativeValue(binding,seconds) {
   }
   return value;
 }
-function sampleNativeGroup(view,name,seconds,frame) {
+const finalFxRotations=new WeakMap();
+function sampleNativeGroup(view,name,seconds,frame,finalizeRotation=false) {
   const bindings=nativeBindings(view,name);
+  let finalRotation=null;
+  if(finalizeRotation){
+    let candidate=finalFxRotations.get(bindings);
+    if(candidate===undefined){candidate=createFinalFxRotationCommit(bindings,view.bindPose);finalFxRotations.set(bindings,candidate);}
+    if(candidate?.prepare())finalRotation=candidate;
+  }
   // Complete SRT groups do not need Babylon runtime animatables. This avoids
   // both its SLERP and allocating/starting hundreds of tracks on each command.
   if(bindings.some(b=>!b.channel))view.clips.get(name).goToFrame(frame);
   for(const b of bindings)if(b.channel){const value=nativeValue(b,seconds);
-    if(b.property==='rotationQuaternion')setQuaternionExact(b.target[b.property],value[0],value[1],value[2],value[3]);
+    if(b.property==='rotationQuaternion'){if(!finalRotation)setQuaternionExact(b.target[b.property],value[0],value[1],value[2],value[3]);}
     else setVector3Exact(b.target[b.property],value[0],value[1],value[2]);}
+  finalRotation?.commit();return Boolean(finalRotation);
 }
 
 function applyTransition(view, transition) {
   const old=view.clips.get(transition.fromName);
+  view.blendPose??=view.bindPose.map(pose=>({target:pose.target,position:pose.position?.clone(),
+    scaling:pose.scaling?.clone(),rotationQuaternion:pose.rotationQuaternion?.clone()}));
   // Reset sparse old tracks to the same decoded bind pose as an ordinary clip.
   for(let i=0;i<view.bindPose.length;i++){
     const bind=view.bindPose[i],value=view.blendPose[i];
-    for(const property of ['position','scaling','rotationQuaternion'])if(bind[property])value[property].copyFrom(bind[property]);
+    for(const property of srtProperties)if(bind[property])value[property].copyFrom(bind[property]);
   }
-  let channels=view.channelBindings.get(old);
+  view.channelBindings??=new Map();let channels=view.channelBindings.get(old);
   if(!channels){const byTarget=new Map(view.blendPose.map(pose=>[pose.target,pose]));
     channels=nativeBindings(view,transition.fromName).map(binding=>{
       const {target,animation}=binding;
@@ -184,11 +255,21 @@ function applyTransition(view, transition) {
 export function sampleAnimation(view, name, time, loop = false, transition = null, holdFinalFrame = false) {
   if (!Number.isFinite(time)) throw Error('Non-finite animation time: ' + name);
   const clampPresentation=holdFinalFrame||transition?.fromPresentation===true;
-  const playback=n=>clampPresentation?1:view.sourcePlayback?.get(n);
-  const logicalTiming=clipTiming(view,name,time,loop,holdFinalFrame);if(!logicalTiming)return false;
-  const controllerPose=resolveControllerPose({animationName:name,animationTime:time,animationLoop:loop,presentationTransition:transition},
-    n=>clipTiming(view,n,0,false)?.duration,playback);
-  const timing=clipTiming(view,controllerPose.clipName,controllerPose.timeSeconds,false,clampPresentation);
+  const logicalTiming=clipTiming(view,name,time,loop,holdFinalFrame,view.reuseSample?(view.logicalTimingScratch??={}):null);if(!logicalTiming)return false;
+  let controllerPose,timing;
+  if(view.reuseSample&&!transition){
+    // A private FX player with no old track resolves to this same clip. Its
+    // clock is already mapped into [0,period] (loop/ping-pong/held final key),
+    // so mapping it twice is idempotent. Keep ordinary actors/inspectors and
+    // ALL transition/retained-pose paths on the full controller evaluator.
+    controllerPose=view.controllerPoseScratch??={};controllerPose.clipName=name;controllerPose.timeSeconds=logicalTiming.seconds;
+    controllerPose.transition=null;controllerPose.retained=false;timing=logicalTiming;
+  }else{
+    const playback=n=>clampPresentation?1:view.sourcePlayback?.get(n);
+    controllerPose=resolveControllerPose({animationName:name,animationTime:time,animationLoop:loop,presentationTransition:transition},
+      n=>clipTiming(view,n,0,false)?.duration,playback);
+    timing=clipTiming(view,controllerPose.clipName,controllerPose.timeSeconds,false,clampPresentation);
+  }
   const {group,frame,duration,seconds}=timing;
   if (view.group !== group) {
     view.group?.stop(); view.resetBindPose(); view.group = group;
@@ -202,16 +283,25 @@ export function sampleAnimation(view, name, time, loop = false, transition = nul
   // Resample the new pose before each blend, even when hitstop freezes its frame:
   // interpolating an already mixed node repeatedly would drift toward the old pose.
   const resample=blend||view.sample?.transition||view.sample?.poseClipName!==controllerPose.clipName||view.sample.frame!==frame;
-  if(resample)sampleNativeGroup(view,controllerPose.clipName,seconds,frame);
+  const finalizedRotation=resample&&sampleNativeGroup(view,controllerPose.clipName,seconds,frame,view.reuseSample&&!blend);
   if(blend)applyTransition(view,blend);
   // Shipped D3DX controller normalizes the final output even when GetSRT
   // returns an exact raw nonunit key. Do this after the old/new raw blend.
-  if(resample||blend)for(const pose of view.bindPose??nativeBindings(view,controllerPose.clipName))pose.target.rotationQuaternion?.normalize();
+  if((resample||blend)&&!finalizedRotation)for(const pose of view.bindPose??nativeBindings(view,controllerPose.clipName))pose.target.rotationQuaternion?.normalize();
   // placeActor clears consumed root X/Z in-place. Keep the sampled source root
   // so repeated frozen seeks/raw inspection cannot accidentally reuse that zero.
-  const rootTranslation=resample?view.bip01?.position.asArray():view.sample?.rootTranslation;
-  view.sample = { name, sourceTime:time,seconds:logicalTiming.seconds,frame,duration:logicalTiming.duration,loop,paused:!group.isPlaying,
-    transition:blend,rootTranslation,poseClipName:controllerPose.clipName,poseSeconds:seconds,retainedPose:controllerPose.retained,originalTransition:transition };
+  let rootTranslation=view.sample?.rootTranslation;
+  if(resample){
+    if(view.bip01&&view.reuseSample){rootTranslation??=[0,0,0];const p=view.bip01.position;rootTranslation[0]=p.x;rootTranslation[1]=p.y;rootTranslation[2]=p.z;}
+    else rootTranslation=view.bip01?.position.asArray();
+  }
+  // Renderer-private FX views consume this record synchronously. Ordinary
+  // actor/inspection views keep their existing independent sample objects.
+  const sample=view.reuseSample?(view.sample??{}):{};
+  sample.name=name;sample.sourceTime=time;sample.seconds=logicalTiming.seconds;sample.frame=frame;sample.duration=logicalTiming.duration;
+  sample.loop=loop;sample.paused=!group.isPlaying;sample.transition=blend;sample.rootTranslation=rootTranslation;
+  sample.poseClipName=controllerPose.clipName;sample.poseSeconds=seconds;sample.retainedPose=controllerPose.retained;sample.originalTransition=transition;
+  view.sample=sample;
   return true;
 }
 
@@ -225,7 +315,7 @@ export function copySampledAnimation(source,target){
   if(groupName&&nativeBindings(source,groupName).some(binding=>!binding.channel))return false;
   for(let i=0;i<source.bindPose.length;i++){
     const from=source.bindPose[i].target,to=target.bindPose[i].target;
-    for(const property of ['position','scaling','rotationQuaternion','rotation'])if(from[property]&&to[property]){
+    for(const property of transformProperties)if(from[property]&&to[property]){
       const value=from[property];
       if(property==='rotationQuaternion')setQuaternionExact(to[property],value.x,value.y,value.z,value.w);
       else setVector3Exact(to[property],value.x,value.y,value.z);
@@ -233,7 +323,12 @@ export function copySampledAnimation(source,target){
   }
   const group=groupName?target.clips.get(groupName):null;
   if(target.group!==group){target.group?.stop();target.group=group;}
-  target.sample=source.sample?{...source.sample,rootTranslation:source.sample.rootTranslation?[...source.sample.rootTranslation]:source.sample.rootTranslation}:null;
+  if(source.sample&&target.reuseSample){
+    const sample=target.sample??{},priorRoot=sample.rootTranslation,root=source.sample.rootTranslation;
+    Object.assign(sample,source.sample);
+    if(root){const copy=priorRoot??[0,0,0];for(let i=0;i<3;i++)copy[i]=root[i];sample.rootTranslation=copy;}
+    target.sample=sample;
+  }else target.sample=source.sample?{...source.sample,rootTranslation:source.sample.rootTranslation?[...source.sample.rootTranslation]:source.sample.rootTranslation}:null;
   return true;
 }
 

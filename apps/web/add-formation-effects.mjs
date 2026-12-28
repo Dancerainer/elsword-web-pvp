@@ -1,6 +1,65 @@
 import {isAddProfile,professionIdForProfile} from '../../packages/professions/identity.mjs';
 
 export const ADD_FORMATION_EFFECT_SET='EffectSet_AN_Formation_Start';
+const formationFields=new Set(['NAME','BONE_NAME','EFFECT_TYPE','TRACE_MATRIX','START_TIME']);
+const glowFields=new Set(['NAME','BONE_NAME','EFFECT_TYPE','TRACE','START_TIME']);
+
+// The weapon lines and arm rings in Formation_Start have no per-layer
+// transform offsets. Do not share positions for other EffectSet consumers.
+export function formationBone(parent){
+ const d=parent.definition;
+ if(parent.setName!==ADD_FORMATION_EFFECT_SET||!d?.BONE_NAME||d.TRACE_MATRIX!==1||
+    d.EFFECT_TYPE!==8||parent.birthAnchor?.customPosition||parent.sourceAddSummonSerial!==undefined||
+    ['sourceTargetMeshId','sourceBoneTargetMeshId','sourceVeteranTargetId','sourceElesisBloodCutter'].some(k=>Object.hasOwn(parent,k))||
+    !Object.keys(d).every(k=>formationFields.has(k)))return null;
+ return d.BONE_NAME;
+}
+
+// The six weapon glows follow the position of the matching weapon line.
+// Their TRACE result must never replace the line's full TRACE_MATRIX anchor.
+export function formationGlowBone(parent){
+ const d=parent.definition;
+ if(parent.setName!==ADD_FORMATION_EFFECT_SET||d?.NAME!=='ADD_Effect_Explosion_29_1'||
+    d.EFFECT_TYPE!==8||d.TRACE!==1||!/^Weapon0[1-6]$/.test(d.BONE_NAME)||
+    parent.birthAnchor?.customPosition||parent.sourceAddSummonSerial!==undefined||
+    ['sourceTargetMeshId','sourceBoneTargetMeshId','sourceVeteranTargetId','sourceElesisBloodCutter'].some(k=>Object.hasOwn(parent,k))||
+    !Object.keys(d).every(k=>glowFields.has(k)))return null;
+ return d.BONE_NAME;
+}
+
+// Never retain an anchor across a fixed update or an interpolated pose,
+// even when the actor object is updated in place.
+export function createFormationPoseCache(samplers,profile){
+ const actors=new Map();
+ // Derive the group from this profession's persistent source members. No
+ // offsets, target meshes, positional TRACE glows or transient effects.
+ const bones=addFormationPersistentMembers(profile).map(({definition})=>
+  formationBone({setName:ADD_FORMATION_EFFECT_SET,definition})).filter(Boolean);
+ const batch=bones.length?samplers.createTraceAnchorBatch?.(bones):null;
+ let current=null;
+ return {
+  begin(state){actors.clear();current=state;},
+  end(){actors.clear();current=null;},
+  position(parent,actor,state){
+   if(parent.formationGlowBone&&current===state&&current){
+    const cached=actors.get(actor)?.get(parent.formationGlowBone)?.position;
+    if(cached)return cached;
+   }
+   return this.sample(parent,actor,state)?.position;
+  },
+  sample(parent,actor,state){
+   const key=parent.formationBone;
+   if(!key||current!==state||!current)return samplers.effectAnchorSampler(parent,actor);
+   let row=actors.get(actor);
+   if(!row){
+    actors.set(actor,row=new Map());
+    batch?.(actor,row);
+   }
+   if(!row.has(key))row.set(key,samplers.effectAnchorSampler(parent,actor));
+   return row.get(key);
+  },
+ };
+}
 /** This Web reconciliation retains the existing 25 attachment candidates from
  * the 37-layer source set. Native BDT ownership proves Finish stops its set;
  * this candidate classification is not a native emission-lifetime proof.

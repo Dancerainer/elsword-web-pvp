@@ -88,3 +88,63 @@ test('inventory can disable digest retention without skipping hashes or changing
  const f=await fixture(t,{digestCacheLimit:0}),first=await f.inventory();f.evictHttp();const second=await f.inventory();
  assert.deepEqual(second,first);assert.equal(f.cache.stats.hashReads,8);
 });
+
+test('cold inventory overlaps at most four hashes and publishes in directory order', {timeout:10000}, async t=>{
+ const f=await fixture(t,{metadataLimit:16,digestCacheLimit:2});
+ for(const name of ['e.json','f.json','g.json','h.json'])await f.put(name,name);
+ const original=f.cache.etag.bind(f.cache),started=deferred(),release=deferred(),others=deferred();
+ const reads=[];let active=0,peak=0;
+ f.cache.etag=async(entry,gzip)=>{
+   const name=path.basename(entry.filename);reads.push(name);peak=Math.max(peak,++active);
+   try{
+     if(reads.length===4)started.resolve();
+     await release.promise;
+     if(name==='a.json')await others.promise;
+     return await original(entry,gzip);
+   }finally{
+     active--;
+     if(reads.length===8&&active===1)others.resolve();
+   }
+ };
+ const first=f.inventory(),concurrent=f.inventory();
+ await started.promise;
+ assert.equal(active,4);
+ release.resolve();
+ const [a,b]=await Promise.all([first,concurrent]);
+ assert.equal(a,b);
+ assert.equal(peak,4);
+ assert.equal(active,0);
+ const names='abcdefgh'.split('').map(id=>id+'.json');
+ assert.deepEqual(Object.keys(a.files),names);
+ assert.equal(reads.length,names.length);
+ for(const name of names)assert.equal(a.files[name],sha(await readFile(path.join(f.root,name))));
+ reads.length=0;f.evictHttp();
+ assert.deepEqual(await f.inventory(),a);
+ assert.deepEqual(reads.sort(),names.slice(2),'retain the first two in inventory order even when the first finishes last');
+});
+
+test('failed inventory joins unfinished reads before a new request retries', {timeout:10000}, async t=>{
+ const f=await fixture(t,{metadataLimit:16});
+ const original=f.cache.etag.bind(f.cache),release=deferred(),failed=deferred();
+ let active=0,calls=0;
+ f.cache.etag=async(entry,gzip)=>{
+   active++;
+   try{
+     if(++calls===2){failed.resolve();throw Error('forced-inventory-read-error');}
+     await release.promise;
+     return await original(entry,gzip);
+   }finally{active--;}
+ };
+ const first=f.inventory();await failed.promise;
+ const joined=f.inventory();release.resolve();
+ const result=await Promise.allSettled([first,joined]);
+ for(const item of result){
+   assert.equal(item.status,'rejected');
+   assert.equal(item.reason.message,'forced-inventory-read-error');
+ }
+ assert.equal(active,0);
+ f.cache.etag=original;f.evictHttp();
+ const before=f.cache.stats.hashReads;
+ assert.equal(Object.keys((await f.inventory()).files).length,4);
+ assert.equal(f.cache.stats.hashReads-before,4,'a failed generation must not publish a partial digest map');
+});

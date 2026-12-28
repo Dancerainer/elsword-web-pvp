@@ -6,12 +6,30 @@ import {normalizeEffectQuality,particlePresentationBudget} from './presentation-
 import {isParticleControlEvent,createParticleControlEvents,advanceParticleEventClock,runParticleControlEvents} from './particle-control-events.mjs';
 import {originalMeshPlayCount,terminalTransparentMeshTime} from './mesh-play-count.mjs';
 export function seededRandom(seed=2016){let state=seed>>>0||1;return()=>{state^=state<<13;state^=state>>>17;state^=state<<5;return(state>>>0)/4294967296;};}
+// A random track resolves every authored vector at birth. Pass the RNG as
+// Array.map's local receiver so nested draws can re-enter with their own RNG
+// without allocating a closure for each vector. A custom map still receives
+// just the original callback, even if its getter supplies a different method.
+const arrayMap=Array.prototype.map;
+function resolveComponent(value){return resolveValue(value,this);}
+function resolveCustomList(value,map,rng){return Reflect.apply(map,value,[v=>resolveValue(v,rng)]);}
+function resolveList(value,rng){
+  const map=value.map;
+  return map===arrayMap?arrayMap.call(value,resolveComponent,rng):resolveCustomList(value,map,rng);
+}
+function resolveOtherBounds(bounds,rng){return bounds.map(v=>Math.fround(resolveValue(v,rng)));}
 export function resolveValue(value,rng){
-  if(Array.isArray(value))return value.map(v=>resolveValue(v,rng));
+  if(Array.isArray(value))return resolveList(value,rng);
   if(value&&typeof value==='object'&&Array.isArray(value.random)){
     // ProcessNumber stores float bounds before RandomNumber compares them.
     // Distinct JS decimals can become the same native float and consume no rand.
-    const [min,max]=value.random.map(v=>Math.fround(resolveValue(v,rng)));
+    const bounds=value.random;let min,max;
+    // Real declarations have two bounds. Resolve them in the same order, with
+    // the same float conversions, without a throwaway array for every axis of
+    // every live particle. Keep the full map for unusual longer declarations:
+    // even discarded extra bounds may consume random values or throw.
+    if(bounds.length===2){min=Math.fround(resolveValue(bounds[0],rng));max=Math.fround(resolveValue(bounds[1],rng));}
+    else [min,max]=resolveOtherBounds(bounds,rng);
     if(!Number.isFinite(min)||!Number.isFinite(max))throw Error('Invalid effect random interval');
     // MinMax.cpp RandomNumber(float,float): equal bounds return before rand;
     // reversed bounds add fabs(width) to the FIRST bound, without sorting.
@@ -36,6 +54,14 @@ const unsupportedTiming={
   EventTimer:'Original particle event-clock reset is not executed',
 };
 const lerp=(a,b,t)=>Array.isArray(b)?b.map((v,i)=>lerp(a[i],v,t)):typeof b==='number'?a+(b-a)*t:b;
+function numericEvent(event){return Number.isFinite(event.value);}
+function vectorEvents(events,initial){
+  for(const event of events){
+    if(event.scaleOperation){if(!numericEvent(event))return false;}
+    else if(!Array.isArray(event.value)||event.value.length!==initial.length||!event.value.every(Number.isFinite))return false;
+  }
+  return true;
+}
 export function compileEvents(template,rng=()=>.5){
   const channels=new Map();
   channels.unsupported=[];
@@ -44,32 +70,46 @@ export function compileEvents(template,rng=()=>.5){
     if(unsupportedTiming[event.property]){
       channels.unsupported.push({event:declaration,detail:unsupportedTiming[event.property]});continue;
     }
-    const compiled={...event,value:resolveValue(event.value,rng)};
+    // The spread above already owns this record. Resolve into it once,
+    // retaining the copied declaration fields across any RNG callbacks.
+    event.value=resolveValue(event.value,rng);
     // OpenTexture assigns the declaration-list index, not a filename hash.
     // Keep it on the compiled event so repeated names retain distinct groups.
-    if(event.property==='Texture')compiled.nativeTextureId=nativeEventId;
-    if(event.fade&&event.end>event.start&&!numericShape(defaults[event.property],compiled.value)){
+    if(event.property==='Texture')event.nativeTextureId=nativeEventId;
+    if(event.fade&&event.end>event.start&&!numericShape(defaults[event.property],event.value)){
       channels.unsupported.push({event:declaration,detail:'Fade has no confirmed numeric initial value or compatible vector shape'});continue;
     }
     if(!channels.has(event.property))channels.set(event.property,[]);
-    channels.get(event.property).push(compiled);
+    channels.get(event.property).push(event);
     // CParticleEvent_Scale (.cpp:1909) modifies Size at that event. A later
     // absolute Size/fade must not retain a permanent global scale multiplier.
     if(event.property==='Scale'){
       if(!channels.has('Size'))channels.set('Size',[]);
-      channels.get('Size').push({...compiled,scaleOperation:true});
+      channels.get('Size').push({...event,scaleOperation:true});
     }
   }
-  for(const channel of channels.values())channel.sort((a,b)=>a.start-b.start);
+  // Random tracks compile at each birth. Already ordered numeric starts need
+  // no sort workspace. Use the original stable sort for inversions and any
+  // unusual start values, including its coercions and errors.
+  for(const channel of channels.values()){
+    for(let i=1;i<channel.length;i++){
+      const previous=channel[i-1].start,next=channel[i].start;
+      if(Number.isFinite(previous)&&Number.isFinite(next)&&previous<=next)continue;
+      channel.sort((a,b)=>a.start-b.start);break;
+    }
+  }
   // Frozen per-particle values; this plan never resamples a random declaration.
   // Flat numeric vectors use a reusable destination instead of allocating a
   // new vector for every intermediate fade at every simulation packet.
-  channels.samplingPlan=[...channels].map(([property,events])=>({property,events,initial:defaults[property],
-    initialRequired:events[0].scaleOperation||events[0].fade&&events[0].end>events[0].start,
-    scalar:typeof defaults[property]==='number'&&events.every(event=>typeof event.value==='number'&&Number.isFinite(event.value)),
-    vector:Array.isArray(defaults[property])&&events.every(event=>event.scaleOperation?
-      typeof event.value==='number'&&Number.isFinite(event.value):
-      Array.isArray(event.value)&&event.value.length===defaults[property].length&&event.value.every(Number.isFinite))}));
+  const plan=[];
+  for(const [property,events] of channels){
+    const initial=defaults[property];
+    plan.push({property,events,initial,
+      initialRequired:events[0].scaleOperation||events[0].fade&&events[0].end>events[0].start,
+      scalar:typeof initial==='number'&&events.every(numericEvent),
+      vector:Array.isArray(initial)&&vectorEvents(events,initial)});
+  }
+  channels.samplingPlan=plan;
   return channels;
 }
 export function sampleProperty(channels,property,age){
@@ -101,7 +141,14 @@ export function sampleEvents(channels,age){
  * owned vectors. No result aliases a declaration, another particle or defaults.
  * Non-numeric/unknown channels retain the bounded legacy evaluator. */
 export function createEventSample(channels){
-  const values={};for(const [property,value] of Object.entries(defaults))values[property]=Array.isArray(value)?[...value]:value;
+  // Births can run in large bursts. Keep the constructor's key order and
+  // private mutable vectors without allocating Object.entries/key pairs for
+  // every particle. Sampling still starts from the same template defaults.
+  const values={
+    Color:defaults.Color.slice(),Size:defaults.Size.slice(),Rotate:defaults.Rotate.slice(),Velocity:defaults.Velocity.slice(),
+    Scale:defaults.Scale,Stretch:defaults.Stretch,DirSpeed:defaults.DirSpeed,AniSpeed:defaults.AniSpeed,
+    Tex0UV:defaults.Tex0UV.slice(),Tex1UV:defaults.Tex1UV.slice(),Tex2UV:defaults.Tex2UV.slice(),
+  };
   return sampleEventsToRef(channels,0,values);
 }
 export function sampleEventsToRef(channels,age,values){
@@ -116,15 +163,30 @@ export function sampleEventsToRef(channels,age,values){
       values[property]=value;continue;
     }
     if(!plan.vector){values[property]=sampleCanonicalProperty(channels,property,age);continue;}
-    const current=values[property],initial=plan.initial;
+    // Keep direct loads for the common Color, Size, Rotate and UV tracks.
+    // Always read the current destination, including after a callback swaps
+    // vectors. Other channels keep the ordinary keyed lookup.
+    const current=property==='Color'?values.Color:property==='Size'?values.Size:property==='Rotate'?values.Rotate:
+      property==='Tex0UV'?values.Tex0UV:values[property],initial=plan.initial;
     // An active first absolute event overwrites every component before any
     // fade/Scale can read it. Retain the reset for pre-start/default samples.
     if(plan.initialRequired||age<events[0].start)for(let i=0;i<initial.length;i++)current[i]=initial[i];
     for(const event of events){if(age<event.start)break;
-      const ratio=event.fade&&event.end>event.start?Math.max(0,Math.min(1,(age-event.start)/(event.end-event.start))):null;
-      for(let i=0;i<current.length;i++){
-        const target=event.scaleOperation?Math.fround(Math.fround(current[i])*Math.fround(event.value)):event.value[i];
-        current[i]=ratio===null?target:current[i]+(target-current[i])*ratio;
+      // Keep the ratio numeric so V8 need not box it on mixed absolute/fade
+      // tracks. A fade at ratio zero still performs the original arithmetic.
+      const fade=event.fade&&event.end>event.start;
+      const ratio=fade?Math.max(0,Math.min(1,(age-event.start)/(event.end-event.start))):0;
+      // Choose the operation once per vector. Scale still multiplies each
+      // previous component in float32 before applying the original fade.
+      if(event.scaleOperation){
+        for(let i=0;i<current.length;i++){
+          const target=Math.fround(Math.fround(current[i])*Math.fround(event.value));
+          current[i]=fade?current[i]+(target-current[i])*ratio:target;
+        }
+      }else if(!fade){
+        for(let i=0;i<current.length;i++)current[i]=event.value[i];
+      }else{
+        for(let i=0;i<current.length;i++){const target=event.value[i];current[i]=current[i]+(target-current[i])*ratio;}
       }
     }
   }
@@ -139,9 +201,34 @@ export function rotateNative(vector,degrees){
   const py=ry*Math.cos(x)-c*Math.sin(x),pz=ry*Math.sin(x)+c*Math.cos(x);
   return [rx*Math.cos(y)+pz*Math.sin(y),py,-rx*Math.sin(y)+pz*Math.cos(y)];
 }
+// The internal three-axis movement packets use owned numeric vectors. Keep
+// rotateNative's exact float operation order without its two result arrays;
+// the exported helper retains its existing return/argument semantics.
+function rotateNativeToRef(vector,degrees,target){
+  const x=degrees[0]*Math.PI/180,y=degrees[1]*Math.PI/180,z=degrees[2]*Math.PI/180;
+  const a=vector[0],b=vector[1],c=vector[2];
+  const rx=a*Math.cos(z)-b*Math.sin(z),ry=a*Math.sin(z)+b*Math.cos(z);
+  const py=ry*Math.cos(x)-c*Math.sin(x),pz=ry*Math.sin(x)+c*Math.cos(x);
+  target[0]=rx*Math.cos(y)+pz*Math.sin(y);target[1]=py;target[2]=-rx*Math.sin(y)+pz*Math.cos(y);return target;
+}
 function rotationBasis(degrees,target={}){const x=degrees[0]*Math.PI/180,y=degrees[1]*Math.PI/180,z=degrees[2]*Math.PI/180;
   target.cx=Math.cos(x);target.sx=Math.sin(x);target.cy=Math.cos(y);target.sy=Math.sin(y);target.cz=Math.cos(z);target.sz=Math.sin(z);return target;}
-function rotateWithBasisToRef(vector,basis,target){const [a,b,c]=vector,{cx,sx,cy,sy,cz,sz}=basis;
+const arrayValues=Array.prototype.values;
+function customMovementValues(vector,iterator){
+  // An array supplied by a callback may have an iterator getter. Use the
+  // method already read, with its original receiver and normal IteratorClose.
+  return {[Symbol.iterator]:typeof iterator==='function'?()=>Reflect.apply(iterator,vector,[]):iterator};
+}
+function rotateWithBasisToRef(vector,basis,target){
+  // Check the actual iterator once instead of inspecting the prototype and
+  // own properties of every ordinary three-component movement packet.
+  let a,b,c;
+  if(Array.isArray(vector)){
+    const iterator=vector[Symbol.iterator];
+    if(iterator===arrayValues){a=vector[0];b=vector[1];c=vector[2];}
+    else {vector=customMovementValues(vector,iterator);[a,b,c]=vector;}
+  }else [a,b,c]=vector;
+  const {cx,sx,cy,sy,cz,sz}=basis;
   const rx=a*cz-b*sz,ry=a*sz+b*cz,py=ry*cx-c*sx,pz=ry*sx+c*cx;
   target[0]=rx*cy+pz*sy;target[1]=py;target[2]=-rx*sy+pz*cy;return target;
 }
@@ -152,7 +239,17 @@ export function createEffectRuntime({index,seed=2016,nativeRandom,effectQuality,
   const emitters=new Map(),particles=new Map(),notes=new Set();
   function note(id,detail){if(!notes.has(id)){notes.add(id);onUnsupported({type:'unsupported-visual',id,detail});}}
   const f32=Math.fround,velocitySpecs=new WeakMap(),displaySpecs=new WeakMap(),gravitySpecs=new WeakMap(),packetEmitters=[],displayChannels=new WeakMap();
-  const zeroGravity=[0,0,0];
+  const zeroGravity=[0,0,0],gravityScratch=[0,0,0];
+  // Scratch never escapes this runtime or survives a caller callback. It is
+  // filled after gravity/source-control callbacks and consumed immediately,
+  // preserving particle field identities and synchronous runtime reentry.
+  const movementInput=[0,0,0],movementDegrees=[0,0,0],movementResult=[0,0,0];
+  function advanceDirection(p,speed,dt){
+    movementInput[0]=speed*dt;movementInput[1]=0;movementInput[2]=0;
+    for(let i=0;i<3;i++)movementDegrees[i]=p.values.Rotate[i]+p.visualRotation[i];
+    const direction=rotateNativeToRef(movementInput,movementDegrees,movementResult);
+    for(let i=0;i<3;i++)p.position[i]+=direction[i];
+  }
   // Fixed declarations have the same immutable channel/event sampling plan
   // for every particle. Only the sampled destination belongs to a particle.
   // Keep random declarations on the original per-birth resolution path so
@@ -169,8 +266,24 @@ export function createEffectRuntime({index,seed=2016,nativeRandom,effectQuality,
     const channels=compileEvents(display,rng);displayChannels.set(display,channels);return channels;
   }
   function gravityFor(template){let spec=gravitySpecs.get(template);if(!spec){const declaration=template.fields.Gravity??zeroGravity;
-      spec={declaration,constant:Array.isArray(declaration)&&declaration.length===3&&declaration.every(Number.isFinite)};gravitySpecs.set(template,spec);}
-    return spec.constant?spec.declaration:resolveValue(spec.declaration,rng);
+      const vector=Array.isArray(declaration)&&declaration.length===3;
+      spec={declaration,constant:vector&&declaration.every(Number.isFinite),vector};gravitySpecs.set(template,spec);}
+    if(spec.constant)return spec.declaration;
+    const declaration=spec.declaration;
+    if(!spec.vector||declaration.length!==3)return resolveValue(declaration,rng);
+    // This result is consumed synchronously by the immediately following
+    // velocity integration and never becomes particle/public state. Read and
+    // resolve every current component on every packet, including mutations
+    // and nested random declarations; only the destination storage is shared.
+    // Random gravity must not be frozen at birth or shared between particles.
+    // Commit after resolving all axes: an injected native RNG can re-enter
+    // this runtime while a later component is being resolved.
+    const x=resolveValue(declaration[0],rng),y=resolveValue(declaration[1],rng),z=resolveValue(declaration[2],rng);
+    // Generic nested values retain independent storage; coercing an object
+    // during integration can invoke user code after this function returns.
+    if(typeof x!=='number'||typeof y!=='number'||typeof z!=='number')return [x,y,z];
+    gravityScratch[0]=x;gravityScratch[1]=y;gravityScratch[2]=z;
+    return gravityScratch;
   }
   function velocityEvents(template){
     let events=velocitySpecs.get(template);if(events)return events;
@@ -188,10 +301,14 @@ export function createEffectRuntime({index,seed=2016,nativeRandom,effectQuality,
     p.velocityEventTime=time;
   }
   function velocityValue(p,event){
-    const value=resolveValue(event.value,rng);
+    const declaration=event.value,value=resolveValue(declaration,rng);
     if(!Array.isArray(value)||value.length!==3||!value.every(n=>typeof n==='number'&&Number.isFinite(f32(n)))){
       note(p.name+':velocity-event','Original Velocity requires a finite three-float vector; unsupported event omitted');return null;}
-    return value.map(f32);
+    // An array declaration resolves into an owned array. An unusual native
+    // random callback could instead return borrowed storage; keep copying it.
+    if(!Array.isArray(declaration))return value.map(f32);
+    for(let i=0;i<3;i++)value[i]=f32(value[i]);
+    return value;
   }
   function runVelocityEvent(p,event,oldTime,newTime){
     if(!Number.isFinite(event.start)||!Number.isFinite(event.end)||event.end<event.start){
@@ -246,13 +363,16 @@ export function createEffectRuntime({index,seed=2016,nativeRandom,effectQuality,
   }
   function birth(emitter,lifetime){
     const {template,options}=emitter,fields=template.fields;
-    const radius=resolveValue(fields.Emitradius??[0,0,0],rng),id=++serial;
-    const axis=[...emitter.axis],offset=rotateNative(radius,axis);
+    const declaredRadius=fields.Emitradius,radius=declaredRadius==null?zeroGravity:resolveValue(declaredRadius,rng),id=++serial;
+    // Keep the offset local across channelsFor(), whose RNG may re-enter
+    // this runtime. Only the ordinary source vectors use the direct kernel.
+    const axis=[...emitter.axis],offset=Array.isArray(radius)&&radius.length===3&&axis.length===3?
+      rotateNativeToRef(radius,axis,[0,0,0]):rotateNative(radius,axis);
     // Particle Velocity events are executed at their native activation time,
     // rather than sampling a future endpoint before the current movement.
     const particle=template.kind==='particle';let display=displaySpecs.get(template);
     if(!display){display=particle?{...template,events:template.events.filter(event=>canonicalProperty(event.property)!=='Velocity'&&!isParticleControlEvent(event))}:template;displaySpecs.set(template,display);}
-    const p={id,emitterId:emitter.id,name:emitter.name,template,options,axis,visualRotation:[...emitter.addRotate],axisBasis:rotationBasis(axis),move:[0,0,0],age:0,lifetime,nativeLifetime:f32(lifetime),channels:channelsFor(display),position:emitter.position.map((n,i)=>n+offset[i]),previousPosition:[0,0,0],velocity:[0,0,0],children:[],facing:options.facing??1};
+    const p={id,emitterId:emitter.id,name:emitter.name,template,options,axis,visualRotation:[...emitter.addRotate],axisBasis:rotationBasis(axis),move:[0,0,0],age:0,lifetime,nativeLifetime:f32(lifetime),channels:channelsFor(display),position:emitter.position.map((n,i)=>n+offset[i]),previousPosition:[0,0,0],velocity:null,children:[],facing:options.facing??1};
     for(const unsupported of p.channels.unsupported)note(p.name+':event:'+canonicalProperty(unsupported.event.property),unsupported.detail);
     for(const uv of ['Tex0UV','Tex1UV','Tex2UV'])if(p.channels.has(uv)&&!uvConsumer(template,uv))note(p.name+':uv-render:'+uv,'Original UV offsets are sampled; texture-coordinate rendering is not implemented');
     if(template.kind==='mesh'&&fields.LifeType==='LT_PLAY_COUNT'){
@@ -262,14 +382,14 @@ export function createEffectRuntime({index,seed=2016,nativeRandom,effectQuality,
       p.meshLoop=sampleEvents(p.channels,0).AniName?.playback==='XAP_LOOP';
       p.meshStopped=false;p.presentationRetireAfter=terminalTransparentMeshTime(template,{opaqueTarget});
     }
-    p.particleControl=particle?createParticleControlEvents(template):null;
+    p.particleControl=particle&&template.events.some(isParticleControlEvent)?createParticleControlEvents(template):null;
     if(p.particleControl)runParticleControlEvents(p.particleControl,value=>resolveValue(value,rng));
     p.values=createEventSample(p.channels);p.previousVelocity=[...p.values.Velocity];p.velocity=[...p.values.Velocity];
     if(particle){p.velocityEvents=velocityEvents(template);p.velocityFinal=[0,0,0];p.velocityRemain=[0,0,0];p.velocityAccum=[0,0,0];p.velocityEventTime=0;
       // CreateNewParticle .cpp:5191..5200 invokes every time-zero event, even
       // fades, with elapsed=0. SetVelocity(false) leaves the first packet empty.
       for(const event of p.velocityEvents)if(event.start===0)runVelocityEvent(p,event,0,0);
-      p.values.Velocity=[...p.velocity];}
+      for(let i=0;i<3;i++)p.values.Velocity[i]=p.velocity[i];}
     if(!(lifetime>0))return;
     emitter.count++;emitter.particles.add(id);particles.set(id,p);onBirth(p);
     for(const name of children(template,'TraceParticleList')){
@@ -323,10 +443,53 @@ export function createEffectRuntime({index,seed=2016,nativeRandom,effectQuality,
     Object.assign(e,particlePresentationBudget(e.template,e.sourceMax,e.sourceLimit,e.quality));
     e.count=0;e.firstSourceCarry=0;e.done=false;return e;
   }
+  // Keep the frequent live-particle loop separate from the sequence, mesh
+  // and retirement paths. Do not carry mutable sample state across callbacks.
+  function advanceParticle(e,p,dt,gap,traceMore){
+    // Keep the old float clock local to its consumer. Crossing the function
+    // boundary with a separate old-age argument can box it for every particle.
+    const oldAge=p.age;p.age=f32(p.age+f32(dt));
+    if(p.age>=p.nativeLifetime){retireParticle(p,true);return;}
+    const control=p.particleControl,velocityEnd=control?advanceParticleEventClock(control,dt):p.age;
+    const oldEventTime=control?.oldTime??oldAge,eventTime=control?.time??p.age;
+    // CParticle::OnFrameMove consumes the PREVIOUS prepared packet, then
+    // sequence Gravity and RunEvent prepare the next (.h:349..371;
+    // .cpp:3099..3103,3147). Native frame batching is not target-verified.
+    const move=rotateWithBasisToRef(p.velocityAccum,p.axisBasis,p.move);
+    p.velocityAccum[0]=p.velocityAccum[1]=p.velocityAccum[2]=0;p.velocityEventTime=oldEventTime;
+    for(let i=0;i<3;i++)p.position[i]+=move[i];
+    const speed=p.values.DirSpeed;if(speed)advanceDirection(p,speed,dt);
+    // CParticle sets its Trace child sequence position before the outer
+    // sequence adds template Trace; TRACE_MORE displacement already happened.
+    p.tracePosition??=[0,0,0];for(let i=0;i<3;i++)p.tracePosition[i]=p.position[i];
+    if(!traceMore&&(e.template.fields.Trace===true||e.options.trace===true))for(let i=0;i<3;i++)p.position[i]+=gap[i];
+    if((e.template.fields.Trace===true||e.options.trace===true)&&
+        (p.axis[0]!==e.axis[0]||p.axis[1]!==e.axis[1]||p.axis[2]!==e.axis[2])){
+      for(let i=0;i<3;i++)p.axis[i]=e.axis[i];rotationBasis(p.axis,p.axisBasis);
+    }
+    const gravity=gravityFor(e.template),elapsed=f32(dt),halfTimeSquared=f32(f32(.5*elapsed)*elapsed);
+    for(let i=0;i<3;i++){p.velocity[i]=f32(p.velocity[i]+f32(f32(gravity[i])*elapsed));p.velocityAccum[i]=f32(p.velocityAccum[i]+f32(halfTimeSquared*f32(gravity[i])));}
+    runVelocityEvents(p,oldEventTime,velocityEnd);
+    sampleEventsToRef(p.channels,eventTime,p.values);for(let i=0;i<3;i++)p.values.Velocity[i]=p.velocity[i];
+    if(control){runParticleControlEvents(control,value=>resolveValue(value,rng));p.velocityEventTime=control.time;}
+    if(e.template.fields.UseLand===true){const land=e.options.landPosition;
+      if(Number.isFinite(land)){
+        // Fixed V5 .cpp:3150..3175, selected velocity-accum macro branch.
+        // The caller supplies the original effect's actual land plane.
+        if(p.position[1]<land){p.position[1]=land;if(p.velocity[1]<0){
+          if(p.velocity[1]>=-50){p.velocity[1]=0;p.velocityAccum[1]=0;}
+          else{p.velocity[1]=f32(p.velocity[1]*-.5);p.velocityAccum[1]=f32(p.velocity[1]*elapsed);}
+        }}
+      }else note(e.name+':land','Original land plane was not supplied; clamp remains unsupported');
+    }
+  }
   function step(dt,state){
-    // Snapshot sequence membership once, retaining native next-packet child
-    // processing without allocating another array for every packet.
-    packetEmitters.length=0;for(const emitter of emitters.values())packetEmitters.push(emitter);
+    // Snapshot before callbacks so newly spawned children wait one packet.
+    // Overwrite existing slots in place. Clearing to zero and pushing can
+    // discard the array's backing store even at constant emitter counts.
+    let packetCount=0;
+    for(const emitter of emitters.values())packetEmitters[packetCount++]=emitter;
+    if(packetEmitters.length>packetCount)packetEmitters.length=packetCount;
     for(const e of packetEmitters){
       if(e.options.cancel?.(state)){stop(e.id,true);continue;}
       // SetParticleData updates the sequence axes before its particle phase.
@@ -376,45 +539,15 @@ export function createEffectRuntime({index,seed=2016,nativeRandom,effectQuality,
           continue;
         }
         const meshTime=e.template.kind==='mesh'&&e.template.fields.LifeType==='LT_TIME';
-        // Mesh PlayProcess tests OLD NowLifeTime, then adds elapsed (.cpp:2130).
-        // CParticle instead adds elapsed before lifetime testing (.h:314,337).
-        if(meshTime&&p.age>=p.nativeLifetime){retireParticle(p,true);continue;}
-        const oldAge=p.age;p.age=e.template.kind==='particle'||meshTime?f32(p.age+f32(dt)):p.age+dt;
-        if(!meshTime&&p.age>=p.nativeLifetime){retireParticle(p,true);continue;}
+        // CParticle adds elapsed before lifetime testing (.h:314,337).
         if(e.template.kind==='particle'){
-          const control=p.particleControl,velocityEnd=control?advanceParticleEventClock(control,dt):p.age;
-          const oldEventTime=control?.oldTime??oldAge,eventTime=control?.time??p.age;
-          // CParticle::OnFrameMove consumes the PREVIOUS prepared packet, then
-          // sequence Gravity and RunEvent prepare the next (.h:349..371;
-          // .cpp:3099..3103,3147). Native frame batching is not target-verified.
-          const move=rotateWithBasisToRef(p.velocityAccum,p.axisBasis,p.move);p.velocityAccum.fill(0);p.velocityEventTime=oldEventTime;
-          for(let i=0;i<3;i++)p.position[i]+=move[i];
-          const speed=p.values.DirSpeed;if(speed){const direction=rotateNative([speed*dt,0,0],p.values.Rotate.map((n,i)=>n+p.visualRotation[i]));for(let i=0;i<3;i++)p.position[i]+=direction[i];}
-          // CParticle sets its Trace child sequence position before the outer
-          // sequence adds template Trace; TRACE_MORE displacement already happened.
-          p.tracePosition??=[0,0,0];for(let i=0;i<3;i++)p.tracePosition[i]=p.position[i];
-          if(!traceMore&&(e.template.fields.Trace===true||e.options.trace===true))for(let i=0;i<3;i++)p.position[i]+=gap[i];
-          if((e.template.fields.Trace===true||e.options.trace===true)&&
-              (p.axis[0]!==e.axis[0]||p.axis[1]!==e.axis[1]||p.axis[2]!==e.axis[2])){
-            for(let i=0;i<3;i++)p.axis[i]=e.axis[i];rotationBasis(p.axis,p.axisBasis);
-          }
-          const gravity=gravityFor(e.template),elapsed=f32(dt),halfTimeSquared=f32(f32(.5*elapsed)*elapsed);
-          for(let i=0;i<3;i++){p.velocity[i]=f32(p.velocity[i]+f32(f32(gravity[i])*elapsed));p.velocityAccum[i]=f32(p.velocityAccum[i]+f32(halfTimeSquared*f32(gravity[i])));}
-          runVelocityEvents(p,oldEventTime,velocityEnd);
-          sampleEventsToRef(p.channels,eventTime,p.values);for(let i=0;i<3;i++)p.values.Velocity[i]=p.velocity[i];
-          if(control){runParticleControlEvents(control,value=>resolveValue(value,rng));p.velocityEventTime=control.time;}
-          if(e.template.fields.UseLand===true){const land=e.options.landPosition;
-            if(Number.isFinite(land)){
-              // Fixed V5 .cpp:3150..3175, selected velocity-accum macro branch.
-              // The caller supplies the original effect's actual land plane.
-              if(p.position[1]<land){p.position[1]=land;if(p.velocity[1]<0){
-                if(p.velocity[1]>=-50){p.velocity[1]=0;p.velocityAccum[1]=0;}
-                else{p.velocity[1]=f32(p.velocity[1]*-.5);p.velocityAccum[1]=f32(p.velocity[1]*elapsed);}
-              }}
-            }else note(e.name+':land','Original land plane was not supplied; clamp remains unsupported');
-          }
+          advanceParticle(e,p,dt,gap,traceMore);
           continue;
         }
+        // Mesh PlayProcess tests OLD NowLifeTime, then adds elapsed (.cpp:2130).
+        if(meshTime&&p.age>=p.nativeLifetime){retireParticle(p,true);continue;}
+        p.age=meshTime?f32(p.age+f32(dt)):p.age+dt;
+        if(!meshTime&&p.age>=p.nativeLifetime){retireParticle(p,true);continue;}
         sampleEventsToRef(p.channels,p.age,p.values);
         if(p.presentationRetireAfter!=null&&p.age>=p.presentationRetireAfter){retireParticle(p);continue;}
         if(p.meshPeriod&&!p.meshStopped){p.meshAnimationTime+=dt*(p.values.AniSpeed??1);
@@ -431,7 +564,8 @@ export function createEffectRuntime({index,seed=2016,nativeRandom,effectQuality,
         }
         const gravity=gravityFor(e.template),next=p.values.Velocity;
         for(let i=0;i<3;i++)p.velocity[i]+=next[i]-p.previousVelocity[i];
-        const move=rotateNative(p.velocity.map(n=>n*dt),p.axis);
+        for(let i=0;i<3;i++)movementInput[i]=p.velocity[i]*dt;
+        const move=rotateNativeToRef(movementInput,p.axis,movementResult);
         for(let i=0;i<3;i++){
           p.position[i]+=move[i];
           // TRACE_MORE SetPosition moves every existing particle and resets the
@@ -441,7 +575,7 @@ export function createEffectRuntime({index,seed=2016,nativeRandom,effectQuality,
           p.velocity[i]+=gravity[i]*dt;
         }
         for(let i=0;i<3;i++)p.previousVelocity[i]=next[i];
-        const speed=p.values.DirSpeed;if(speed){const direction=rotateNative([speed*dt,0,0],p.values.Rotate.map((n,i)=>n+p.visualRotation[i]));for(let i=0;i<3;i++)p.position[i]+=direction[i];}
+        const speed=p.values.DirSpeed;if(speed)advanceDirection(p,speed,dt);
         if(e.template.fields.UseLand===true){note(e.name+':land','Particle land-plane clamp/collision requires target validation');}
       }
       if(!e.done){const sourceRate=resolveValue(e.options.emitRate??e.template.fields.Emitrate??0,rng)*dt,rate=sourceRate/e.divisor;let count=Math.trunc(rate);e.excess+=rate-count;if(e.excess>1){const extra=Math.trunc(e.excess);count+=extra;e.excess-=extra;}

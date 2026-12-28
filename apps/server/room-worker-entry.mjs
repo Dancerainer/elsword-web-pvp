@@ -1,9 +1,9 @@
 /** Private IPC entry. No listener, credentials, account store or disk writes. */
 import {performance,monitorEventLoopDelay} from 'node:perf_hooks';
-import {createBattleDriverFactory} from './battle-driver.mjs';
+import * as battleDrivers from './battle-driver.mjs';
 import {consumeLocalOwnerWorkerInput} from '../../packages/online/service.mjs';
 import {updateRoomRelayBinding} from './room-worker-relays.mjs';
-import {compactOwnedSocketRoom} from './owned-socket-room.mjs';
+import {createOwnedRoomEncoder,roomStateOutput} from './owned-socket-room.mjs';
 import {ownedRelayControllerSignature} from './owned-relay-controller.mjs';
 
 let driver=null,match=null,starting=false,stopping=false,failing=false,metricsTimer=null,outstanding=0,outstandingBytes=0;
@@ -18,11 +18,11 @@ function fatal(reason,detail={}){
   if(process.connected)try{process.send({kind:'fatal',error:reason,detail},()=>stop());}catch{stop();}
   const timer=setTimeout(stop,10);timer.unref?.();
 }
-function output(message){
+function output(message,knownBytes){
   if(stopping||failing||!process.connected)return;
   // Bound IPC as well as TCP: an unhealthy coordinator cannot accumulate an
   // unbounded second copy of reliable events in a room process.
-  const bytes=Buffer.byteLength(JSON.stringify(message));
+  const bytes=knownBytes??Buffer.byteLength(JSON.stringify(message));
   if(outstanding>=256||outstandingBytes+bytes>16*1024*1024){fatal('room-worker-output-overflow',{pendingOutputMessages:outstanding,pendingOutputBytes:outstandingBytes});return;}
   outstanding++;outstandingBytes+=bytes;
   process.send(message,error=>{outstanding--;outstandingBytes-=bytes;if(error)fatal('room-worker-output-send-failed');});
@@ -31,7 +31,7 @@ function bind(playerId,binding){
   if(!match.players.some(player=>player.id===playerId))return;
   updateRoomRelayBinding(peers,playerId,binding);
 }
-function emit(type,data){
+function emit(type,data,stateBytes){
   if(type==='input'&&data.actions?.length){
     const prior=recentActions.get(data.playerId);
     // Source frames can barely advance while a browser stalls across respawn.
@@ -48,9 +48,9 @@ function emit(type,data){
   }
   if(type==='owned-state'){
     const report=data.report,prepared={},controllerSignature=ownedRelayControllerSignature(report);
+    const life=`${report.epoch}:${report.actor.hp<=0}:${!!report.actor.hidden}:${!!report.actor.deathComplete}`;
     for(const [id,peer]of peers){
       if(id===data.playerId)continue;
-      const life=`${report.epoch}:${report.actor.hp<=0}:${!!report.actor.hidden}:${!!report.actor.deathComplete}`;
       const lifeChanged=peer.lives.has(data.playerId)&&peer.lives.get(data.playerId)!==life;peer.lives.set(data.playerId,life);
       if(peer.splitDeltas){
         const split=peer.deltas.encodeSplit(data.playerId,report,{cacheKey:data,deltaVersion:peer.deltaVersion});
@@ -72,18 +72,19 @@ function emit(type,data){
   }
   if(type==='state'){
     for(const [id,row]of recentActions)if(data.ownership.actors[id]?.epoch!==row.epoch)recentActions.delete(id);
-    const prepared={};
+    const prepared={},encode=createOwnedRoomEncoder(data);
     for(const [id,peer]of peers){
       let lifeChanged=false;
       for(const actor of data.snapshot.actors){const life=`${!!actor.pvpDead}:${!!actor.pvpDisconnected}`;
         if(peer.roomLives.has(actor.id)&&peer.roomLives.get(actor.id)!==life)lifeChanged=true;peer.roomLives.set(actor.id,life);}
-      const compact=compactOwnedSocketRoom(data,peer.epochs);
-      prepared[id]={generation:peer.generation,token:peer.token,critical:compact.critical||lifeChanged,json:JSON.stringify(compact.data)};
+      const compact=encode(peer.epochs);
+      prepared[id]={generation:peer.generation,token:peer.token,critical:compact.critical||lifeChanged,json:compact.json};
     }
-    const seed={...data,recentActions:Object.fromEntries([...recentActions].filter(([id,row])=>
+    const actions=Object.fromEntries([...recentActions].filter(([id,row])=>
       performance.now()-row.receivedAt<=1000&&data.ownership.actors[id]?.epoch===row.epoch).map(([id,row])=>
-      [id,{epoch:row.epoch,frameSeq:data.ownership.actors[id].frameSeq,actions:row.actions}]))};
-    output({kind:'event',type,data:{...data,__roomPackets:prepared},seed});return;
+      [id,{epoch:row.epoch,frameSeq:data.ownership.actors[id].frameSeq,actions:row.actions}]));
+    const {message,bytes}=roomStateOutput(data,prepared,actions,stateBytes);
+    output(message,bytes);return;
   }
   output({kind:'event',type,data});
 }
@@ -104,9 +105,14 @@ process.on('message',async message=>{
     if(starting)return;starting=true;match=message.match;
     try{
       for(const row of message.bindings??[])bind(row.playerId,row);
-      const factory=await createBattleDriverFactory({root:message.root,assetRoot:message.assetRoot});
-      if(!factory)throw Error('room-worker-assets-unavailable');
-      driver=await factory({match,emit,finish:result=>output({kind:'finish',result})});
+      const options={match,emit,finish:result=>output({kind:'finish',result})};
+      if(message.bootstrap){
+        driver=await battleDrivers.createCatalogRoomDriver({...options,bootstrap:message.bootstrap});
+      }else{
+        const factory=await battleDrivers.createBattleDriverFactory({root:message.root,assetRoot:message.assetRoot});
+        if(!factory)throw Error('room-worker-assets-unavailable');
+        driver=await factory(options);
+      }
       output({kind:'ready',snapshot:driver.snapshot()});
       metricsTimer=setInterval(metrics,1000);metricsTimer.unref?.();
     }catch(error){fatal('room-worker-initialize-failed',{errorName:error.name??'Error',errorMessage:String(error.message??'').slice(0,512)});}

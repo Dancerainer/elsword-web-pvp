@@ -18,11 +18,17 @@ const elswordSwordCallbackRoots=Object.freeze([
 ]);
 function enqueueResources(index,value,queue){
   if(typeof value==='string')queue.push(value);
-  else if(value&&typeof value==='object')for(const [key,child]of Object.entries(value)){
+  // Prewarm walks frozen JSON-like declarations, including dense vectors.
+  // Visit only own enumerable keys in source order without materializing a
+  // separate [key, value] array for every scalar and vector component.
+  else if(value&&typeof value==='object')for(const key in value){
+    if(!Object.hasOwn(value,key))continue;
+    const child=value[key];
     // Character/mesh animation names may coincide with a particle registry
     // key. They describe motion, not a request to create that effect.
-    if(['ANIM_NAME','ANI_NAME','animation'].includes(key))continue;
-    const type=key==='PARTICLE_NAME'?8:key==='MAIN_EFFECT_NAME'?4:['NAME','NAME_HYPER'].includes(key)?value.EFFECT_TYPE:undefined;
+    if(key==='ANIM_NAME'||key==='ANI_NAME'||key==='animation')continue;
+    const type=key==='PARTICLE_NAME'?8:key==='MAIN_EFFECT_NAME'?4:
+      key==='NAME'||key==='NAME_HYPER'?value.EFFECT_TYPE:undefined;
     enqueueResources(index,typeof child==='string'&&type>=2&&type<=9?resolveEffectTemplateKey(index.templates,child,type):child,queue);
   }
 }
@@ -433,7 +439,7 @@ function compiledEffectSetLifetimeCaps(profile){
  * whole web simulation packets, and retain one carry particle as a bound.
  * Unknown numeric declarations stay reported rather than becoming a guess.
  */
-export function collectEffectMeshBudget(profile,index,loadout,{tickSeconds=1/60,effectQuality,targetCount=1,moonlightReactions=false}={}){
+export function collectEffectMeshBudget(profile,index,loadout,{tickSeconds=1/60,effectQuality,targetCount=1,moonlightReactions=false,practice=false}={}){
   if(!(Number.isFinite(tickSeconds)&&tickSeconds>0))throw new TypeError('Positive fixed effect tick required');
   if(!Number.isInteger(targetCount)||targetCount<1)throw new TypeError('Positive opposing-target count required');
   const quality=normalizeEffectQuality(isAddProfile(profile)?{...effectQuality,sourceFamily:'add'}:effectQuality);
@@ -450,6 +456,16 @@ export function collectEffectMeshBudget(profile,index,loadout,{tickSeconds=1/60,
   const quadTemplates=new Set([...templateClosure(profile,index,addQuadRoots)].filter(name=>{
     const t=index.templates[name];return t.fields.particleType==='PT_3D_PLANE'||t.kind==='particle'&&!t.fields.particleType;
   }));
+  // Only equip-time practice bursts opt in. Preserve the existing emitter
+  // graph and lifetime limits. The renderer applies DrawCount separately.
+  if(practice&&quality.level==='medium'&&quality.particleDivisor===8){
+    const id=professionIdForProfile(profile),equipped=skillId=>(loadout??[]).some(slot=>Number(slot?.skillId)===skillId);
+    const planes=id==='RF'&&equipped(24026)?['CannonBlade_P06','CannonBladeP02','SwordFire_F01','SwordFire_F03','SwordFire_F04']:
+      id==='LP'&&equipped(29009)?['ADD_PSYCHIC_STORM_09','ADD_PSYCHIC_STORM_10','ADD_PSYCHIC_STORM_15']:[];
+    for(const name of planes){
+      if(templates.has(name)&&index.templates[name]?.fields?.particleType==='PT_3D_PLANE')quadTemplates.add(name);
+    }
+  }
   const {multiplicity,unbounded}=collectBurstMultiplicities(profile,index,active?.roots??roots,{burstRoots:active?.burstRoots??burstRoots,burstGroups:[...compiledBurstGroups(profile,loadout),...compiledAdd.groups],unconfirmedRoots:compiledAdd.unconfirmedRoots,damageLifetimeCaps:compiledDamageLifetimeCaps(profile),effectSetLifetimeCaps:compiledEffectSetLifetimeCaps(profile),tickSeconds,targetCount,
     qualityFor,quadTemplates,onUnsupported:row=>unsupported.push(row)});
   for(const name of templates){
@@ -457,7 +473,7 @@ export function collectEffectMeshBudget(profile,index,loadout,{tickSeconds=1/60,
     if(quadTemplates.has(name)){
       const copies=unbounded.has(name)?1:multiplicity.get(name)??1;
       if(Number.isSafeInteger(copies)&&copies>=0)quadCopies.set(name,copies);
-      else {quadCopies.set(name,1);unsupported.push({name,detail:'Unconfirmed finite compiled Add quad-emitter count; single-emitter lower bound retained'});}
+      else {quadCopies.set(name,1);unsupported.push({name,detail:'Unconfirmed finite quad-emitter count; single-emitter lower bound retained'});}
     }
     if(!usesNativeMeshGeometry(t))continue;
     const f=t.fields,drawUpper=effectNumberUpperBound(f.DrawCount??1);
@@ -496,10 +512,10 @@ export function collectEffectMeshBudget(profile,index,loadout,{tickSeconds=1/60,
  * Keep only the latest plan so editing many combinations cannot grow a cache. */
 export function createEffectPrewarmPlanner(profile,index,{effectQuality}={}) {
   let previousKey,previousBudget;
-  return (slots,{targetCount=1,moonlightReactions=false}={})=>{
-    const key=JSON.stringify([(slots??[]).map(slot=>Number(slot?.skillId)),targetCount,moonlightReactions]);
+  return (slots,{targetCount=1,moonlightReactions=false,practice=false}={})=>{
+    const key=JSON.stringify([(slots??[]).map(slot=>Number(slot?.skillId)),targetCount,moonlightReactions,practice]);
     if(key===previousKey)return previousBudget;
-    const budget=collectEffectMeshBudget(profile,index,slots,{effectQuality,targetCount,moonlightReactions});
+    const budget=collectEffectMeshBudget(profile,index,slots,{effectQuality,targetCount,moonlightReactions,practice});
     previousKey=key;previousBudget=budget;return budget;
   };
 }

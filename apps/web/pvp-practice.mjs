@@ -35,8 +35,12 @@ export function createPvpPractice({localId,nickname=localId,loadout,map,createSi
         phase==='fight'?{[localId]:input}:{},{snapshot:false});
       const events=simulation.drainEvents();
       for(const event of events)if(event.type==='hit')match.recordHit({attackerId:event.actorId,targetId:event.targetId,damage:event.amount});
-      match.advance(dt,simulation);events.push(...match.drainEvents());
-      const pvp=match.snapshot(),result=pvp.phase==='result'?pvp.result:null;
+      // advance already returns a detached snapshot. Draining changes only
+      // the event queue, so mirror that single change on the returned copy.
+      const pvp=match.advance(dt,simulation);
+      events.push(...match.drainEvents());
+      pvp.events.length=0;
+      const result=pvp.phase==='result'?pvp.result:null;
       if(result)ended=true;
       return {pvp,events,result};
     },

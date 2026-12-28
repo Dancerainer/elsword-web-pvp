@@ -49,9 +49,13 @@ class NativeCharacterToon extends MaterialPluginBase {
     {name:'nativeRimOp',size:1,type:'float'}],vertex:'uniform vec3 nativeCharacterLight;',fragment:'uniform vec4 nativeCharacterColor;\nuniform float nativeCharacterMode;\nuniform float nativeRimOp;'};}
   hardBindForSubMesh(ubo){
     const mode=this.awakenedWeapon?3:this.invincible?2:this.damage?1:0,dir=this.damage?this.direction:this.resources.direction,m=this._material;
-    ubo.updateFloat3('nativeCharacterLight',...dir);ubo.updateFloat('nativeCharacterMode',mode);
+    ubo.updateFloat3('nativeCharacterLight',dir[0],dir[1],dir[2]);ubo.updateFloat('nativeCharacterMode',mode);
     const color=m.albedoColor;ubo.updateFloat4('nativeCharacterColor',color.r,color.g,color.b,m.alpha);
-    for(const [name,key]of [['nativeNormalRamp','normal'],['nativeDamageRamp','damage'],['nativeInvincibleRamp','invincible'],['nativeFireRamp','fire']])ubo.setTexture(name,this.resources.textures[key]);
+    const textures=this.resources.textures;
+    ubo.setTexture('nativeNormalRamp',textures.normal);
+    ubo.setTexture('nativeDamageRamp',textures.damage);
+    ubo.setTexture('nativeInvincibleRamp',textures.invincible);
+    ubo.setTexture('nativeFireRamp',textures.fire);
     ubo.updateFloat('nativeRimOp',this.rim?.operation==='add'?1:this.rim?.operation==='multiply'?2:0);
     ubo.setTexture('nativeRimTexture',this.rim?.texture??this.resources.textures.normal);
   }

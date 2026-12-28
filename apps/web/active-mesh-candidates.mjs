@@ -18,42 +18,71 @@ export function installActiveMeshCandidates(scene,{sceneMeshProvider=null,append
   if(installed.has(scene))return installed.get(scene);
   const original=scene.getActiveMeshCandidates,result={data:[],length:0};
   const requested=typeof sceneMeshProvider==='function'&&original===sceneMeshProvider,
-   records=new Map(),enabled=new Set(),ordinals=new Map(),sorted=[],observers=[];
+   records=new Map(),ordinals=new Map(),ordered=[],observers=[];
+  // One bit per scene.meshes ordinal. Enumerating set bits in ascending
+  // order preserves the stock provider's order without re-sorting the entire
+  // active pool after each burst of particle births and retirements.
+  let enabledWords=new Uint32Array(0),enabledCount=0,orderDirty=true;
   const stats={requests:0,indexRequests:0,fallbackRequests:0,transitionFallbacks:0,membershipRebuilds:0,
    appendUpdates:0,appendInspections:0,committedTransitions:0,fullInspections:0,liveVisits:0,nodeSamples:0,enabledEvents:0,mode:'fallback'};
-  let inspected=0,skipped=0,disposed=false,dirty=true,hardDirty=true,sortedDirty=true,indexSafe=false,signature=null,pendingTransition=false,transitionScheduled=false,disposeObserver=null;
+  let inspected=0,skipped=0,disposed=false,dirty=true,hardDirty=true,indexSafe=false,signature=null,pendingTransition=false,transitionScheduled=false,disposeObserver=null;
   const compatible=()=>requested&&scene instanceof Scene&&Engine.Version==='9.29.0'&&
    Node.prototype.isEnabled===stockEnabled&&Node.prototype.setEnabled===stockSetEnabled&&
    Object.getOwnPropertyDescriptor(Node.prototype,'onEffectiveEnabledStateChangedObservable')?.get===stockEffective&&
    Object.getOwnPropertyDescriptor(Node.prototype,'onEnabledStateChangedObservable')?.get===stockOwn&&
    scene.addMesh===stockAddMesh&&scene.removeMesh===stockRemoveMesh&&scene.getNodes===stockGetNodes;
+  function finishTransition(){pendingTransition=false;transitionScheduled=false;}
   function markTransition(){
+    stats.enabledEvents++;
     // A descendant notification can re-enter candidates before its parent has
     // emitted its own notification. Keep the literal filter authoritative for
     // the rest of this notification turn; a normal later RAF uses the index.
     pendingTransition=true;
-    if(!transitionScheduled){transitionScheduled=true;queueMicrotask(()=>{pendingTransition=false;transitionScheduled=false;});}
+    if(!transitionScheduled){transitionScheduled=true;queueMicrotask(finishTransition);}
   }
-  function update(node){
-    stats.enabledEvents++;markTransition();
-    if(node.isEnabled!==stockEnabled||ordinals.has(node)&&node.setEnabled!==stockSetEnabled){indexSafe=false;dirty=true;return;}
-    if(!ordinals.has(node))return;
-    stats.nodeSamples++;const active=node.isEnabled(),had=enabled.has(node);
-    if(active===had)return;
-    if(active)enabled.add(node);else enabled.delete(node);sortedDirty=true;
+  function setEnabledBit(ordinal,active){
+    const word=ordinal>>>5,mask=1<<(ordinal&31);
+    if(Boolean(enabledWords[word]&mask)===Boolean(active))return;
+    enabledWords[word]^=mask;
+    enabledCount+=active?1:-1;orderDirty=true;
+  }
+  function update(node,row){
+    markTransition();
+    const ordinal=row.ordinal;
+    if(node.isEnabled!==stockEnabled||ordinal!==undefined&&node.setEnabled!==stockSetEnabled){indexSafe=false;dirty=true;return;}
+    if(ordinal===undefined)return;
+    stats.nodeSamples++;setEnabledBit(ordinal,node.isEnabled());
   }
   function untrack(node){const row=records.get(node);if(!row)return;
-    row.effective.remove(row.effectiveObserver);row.own.remove(row.ownObserver);records.delete(node);enabled.delete(node);sortedDirty=true;
+    row.ordinal=undefined;
+    row.effective.remove(row.effectiveObserver);row.own.remove(row.ownObserver);records.delete(node);
+    const ordinal=ordinals.get(node);if(ordinal!==undefined)setEnabledBit(ordinal,false);
   }
-  function clearTracking(){for(const node of records.keys())untrack(node);enabled.clear();ordinals.clear();sorted.length=0;sortedDirty=true;}
+  function clearTracking(){for(const node of records.keys())untrack(node);ordinals.clear();enabledWords=new Uint32Array(0);enabledCount=0;ordered.length=0;orderDirty=true;}
   function track(node){
-    if(!(node instanceof Node)||node.isEnabled!==stockEnabled||ordinals.has(node)&&node.setEnabled!==stockSetEnabled||
+    const ordinal=ordinals.get(node);
+    if(!(node instanceof Node)||node.isEnabled!==stockEnabled||ordinal!==undefined&&node.setEnabled!==stockSetEnabled||
       getterFor(node,'onEffectiveEnabledStateChangedObservable')!==stockEffective||getterFor(node,'onEnabledStateChangedObservable')!==stockOwn)return false;
-    if(!records.has(node)){
-      const effective=node.onEffectiveEnabledStateChangedObservable,own=node.onEnabledStateChangedObservable;
-      records.set(node,{effective,own,effectiveObserver:effective.add(()=>update(node),-1,true),ownObserver:own.add(()=>update(node),-1,true)});
+    let row=records.get(node);
+    // A public array replacement can promote an existing transform to a
+    // mesh candidate or vice versa. Reinstall its listeners if its role changes.
+    if(row&&appendOnlyMembership&&(row.ordinal===undefined)!==(ordinal===undefined)){
+      untrack(node);row=null;
     }
-    if(ordinals.has(node)){stats.nodeSamples++;if(node.isEnabled())enabled.add(node);else enabled.delete(node);}
+    if(!row){
+      const effective=node.onEffectiveEnabledStateChangedObservable,own=node.onEnabledStateChangedObservable;
+      row={effective,own,ordinal,effectiveObserver:null,ownObserver:null};
+      // Only the opt-in scene guarantees stable enabled methods/getters.
+      // Non-mesh descendants still guard reentry before their mesh parent
+      // notifies. They need neither a closure nor an ordinal lookup per signal.
+      // Mesh own fires before effective in Babylon 9.29. Keep BOTH updates:
+      // another own observer can interrupt delivery of the effective signal.
+      const listener=appendOnlyMembership&&ordinal===undefined?markTransition:()=>update(node,row);
+      row.effectiveObserver=effective.add(listener,-1,true);
+      row.ownObserver=own.add(listener,-1,true);
+      records.set(node,row);
+    }else row.ordinal=ordinal;
+    if(ordinal!==undefined){stats.nodeSamples++;setEnabledBit(ordinal,node.isEnabled());}
     return true;
   }
   const changed=()=>!signature||dirty||signature.meshes!==scene.meshes||signature.meshesLength!==scene.meshes.length||
@@ -74,11 +103,15 @@ export function installActiveMeshCandidates(scene,{sceneMeshProvider=null,append
       signature.lights!==scene.lights||signature.lightsLength!==scene.lights.length||
       signature.cameras!==scene.cameras||signature.camerasLength!==scene.cameras.length||
       signature.skeletons!==scene.skeletons||signature.skeletonsLength!==scene.skeletons.length)return false;
+    const required=Math.ceil(source.length/32);
+    if(required>enabledWords.length){
+      const next=new Uint32Array(Math.max(required,enabledWords.length*2));
+      next.set(enabledWords);enabledWords=next;
+    }
     for(let i=signature.meshesLength;i<source.length;i++){
       const mesh=source.data[i];stats.appendInspections++;
       if(ordinals.has(mesh))return false;
       ordinals.set(mesh,i);if(!track(mesh))return false;
-      sortedDirty=true;
     }
     for(let i=signature.transformsLength;i<scene.transformNodes.length;i++){
       stats.appendInspections++;if(!track(scene.transformNodes[i]))return false;
@@ -87,7 +120,9 @@ export function installActiveMeshCandidates(scene,{sceneMeshProvider=null,append
     dirty=false;stats.appendUpdates++;return true;
   }
   function rebuild(source){
-    dirty=false;hardDirty=false;stats.membershipRebuilds++;stats.fullInspections+=source.length;ordinals.clear();enabled.clear();sortedDirty=true;indexSafe=true;
+    dirty=false;hardDirty=false;stats.membershipRebuilds++;stats.fullInspections+=source.length;ordinals.clear();indexSafe=true;
+    // Removal can shift every later ordinal, including across word boundaries.
+    enabledWords=new Uint32Array(Math.ceil(source.length/32));enabledCount=0;orderDirty=true;
     signature={meshes:scene.meshes,meshesLength:scene.meshes.length,transforms:scene.transformNodes,transformsLength:scene.transformNodes.length,
       lights:scene.lights,lightsLength:scene.lights.length,cameras:scene.cameras,camerasLength:scene.cameras.length,skeletons:scene.skeletons,skeletonsLength:scene.skeletons.length};
     for(let i=0;i<source.length;i++){const mesh=source.data[i];if(ordinals.has(mesh)){indexSafe=false;break;}ordinals.set(mesh,i);}
@@ -108,6 +143,18 @@ export function installActiveMeshCandidates(scene,{sceneMeshProvider=null,append
     }
     result.length=count;result.data.length=count;return result;
   }
+  function refreshOrder(source){
+    let count=0;
+    for(let word=0;word<enabledWords.length&&count<enabledCount;word++){
+      // Isolate and clear the lowest set bit. clz32 also handles bit 31
+      // when the intermediate value is a signed JavaScript integer.
+      for(let bits=enabledWords[word];bits;bits&=bits-1){
+        const ordinal=word*32+31-Math.clz32(bits&-bits);
+        ordered[count++]=source.data[ordinal];
+      }
+    }
+    ordered.length=count;orderDirty=false;
+  }
   function candidates(){
     const source=original.call(scene);stats.requests++;
     if(disposed||!compatible())return fallback(source);
@@ -115,8 +162,11 @@ export function installActiveMeshCandidates(scene,{sceneMeshProvider=null,append
     if(changed()&&!appendMembers(source))rebuild(source);
     if(!indexSafe)return fallback(source,'fallback-membership');
     if(pendingTransition){stats.transitionFallbacks++;return fallback(source,'fallback-transition');}
-    if(sortedDirty){sorted.length=0;for(const mesh of enabled)sorted.push(mesh);sorted.sort((a,b)=>ordinals.get(a)-ordinals.get(b));sortedDirty=false;}
-    let count=0;for(const mesh of sorted)result.data[count++]=mesh;
+    // Keep a private snapshot for stable frames. Reentrant fallbacks and
+    // callers of the public provider can both overwrite result.data.
+    if(orderDirty)refreshOrder(source);
+    const count=ordered.length;
+    for(let i=0;i<count;i++)result.data[i]=ordered[i];
     result.length=count;result.data.length=count;inspected=source.length;skipped=source.length-count;
     stats.indexRequests++;stats.liveVisits+=count;stats.mode='indexed';return result;
   }
@@ -131,7 +181,7 @@ export function installActiveMeshCandidates(scene,{sceneMeshProvider=null,append
     commitEnabledChanges(){
       if(!disposed&&pendingTransition){pendingTransition=false;stats.committedTransitions++;}
     },
-    proof:()=>({inspected,skipped,candidates:result.length,...(requested?{tracking:{...stats,trackedNodes:records.size,trackedMeshes:ordinals.size,enabled:enabled.size,released:disposed}}:{})}),dispose(){
+    proof:()=>({inspected,skipped,candidates:result.length,...(requested?{tracking:{...stats,trackedNodes:records.size,trackedMeshes:ordinals.size,enabled:enabledCount,released:disposed}}:{})}),dispose(){
     if(disposed)return;disposed=true;
     if(scene.getActiveMeshCandidates===candidates)scene.getActiveMeshCandidates=original;
     for(const [observable,observer]of observers)observable.remove(observer);

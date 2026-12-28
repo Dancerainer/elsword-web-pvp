@@ -75,7 +75,23 @@ export function interpolateActorPresentation(previous, current, alpha) {
  */
 export function createActorRenderClock() {
   let previous = new Map(), current = new Map();
-  function capture(actors) { return new Map(actors.map(actor => [actor.id, captureActorPresentation(actor)])); }
+  // Only the previous side of interpolateActorPresentation reads these
+  // snapshots. Network captures still own a full copy of their transition.
+  function capture(actors) {
+    const poses = new Map();
+    for (const actor of actors) {
+      const t = actor.presentationTransition, c = actor.core;
+      poses.set(actor.id, {
+        id: actor.id, x: actor.x, y: actor.y, z: actor.z, deathAlpha: actor.deathAlpha,
+        state: actor.state, stateSerial: actor.stateSerial, animationName: actor.animationName,
+        animationTime: actor.animationTime, animationTransitionSerial: actor.animationTransitionSerial,
+        presentationTransition: t && { serial: t.serial, enabled: t.enabled, elapsedSeconds: t.elapsedSeconds },
+        core: c && { phase: c.phase, animationName: c.animationName, animationTime: c.animationTime,
+          x: c.x, y: c.y, z: c.z },
+      });
+    }
+    return poses;
+  }
   return {
     reset(actors) { current = capture(actors); previous = current; },
     push(actors) { previous = current; current = capture(actors); },

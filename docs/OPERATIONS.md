@@ -11,6 +11,8 @@ The four Windows launchers at the repository root retain their original paths. E
 
 Check the deployment and active matches before stopping a service. Keep credentials, target addresses, account files, settings and runtime logs private.
 
+See [room worker measurements and rollback](ROOM_LOAD.md) before changing capacity or switching loader modes.
+
 ## Updating a server with installed clients
 
 A change to `dist/game.js` changes the program version, even for a UI rename. An installed client with a different version can receive `409 client-program-outdated`. A stale update pointer makes `GET /api/client-update` return `404 unavailable`.
