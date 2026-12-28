@@ -1,18 +1,28 @@
 import {setVector3Exact,setQuaternionExact} from './transform-values.mjs';
+import {syncFxBoneWorld} from './fx-bone-world-v82.mjs';
+import {groupRigidSources} from './rigid-material-groups.mjs';
+import {canShareCompoundDraws,prepareCompoundPasses,selectCompoundPasses,acquireCompoundPasses,releaseCompoundPasses,reserveCompoundSlot} from './compound-mesh-passes.mjs';
+import {createRigidPartPalette} from './rigid-part-palette.mjs';
+import {installRigidBoundsMathV95} from './rigid-bounds-math-v95.mjs';
+import {submitQuadBuffers} from './native-quad-submit.mjs';
+import {shortenStaticFxRoots} from './static-fx-roots.mjs';
 import {isElswordProfile,isElesisProfile,isAddProfile} from '../../packages/professions/identity.mjs';
 import { Mesh, MeshBuilder, Matrix, Quaternion, Vector3, Color3, ShaderMaterial, Texture, SceneLoader, Engine, VertexBuffer } from '@babylonjs/core';
 import '@babylonjs/core/Meshes/thinInstanceMesh.js';
 import { createEffectRuntime } from '../../packages/effect-runtime/index.mjs';
 import {normalizeEffectQuality,showsDamageParticle,showsCharacterHit,createEffectPresentationPolicy,effectMeshPresentationIndices} from '../../packages/effect-runtime/presentation-quality.mjs';
 import { createActorView, sampleAnimation, copySampledAnimation } from './actor-presentation.mjs';
+import {createPrivateActorTiming} from './actor-source-timing-v92.mjs';
+import {copyQuadPrefix} from './native-quad-copy-v93.mjs';
 import {installOwnedFxMaterialUpdates} from './fx-owned-material-updates.mjs';
 import {resolveEffectTemplateKey} from '../../packages/combat-assets/effect-template-key.mjs';
 import {createEffectPrewarmPlanner,effectNumberUpperBound,collectSwordCallbackQuadCopies,collectActiveArmorCastQuadCopies} from './effect-prewarm.mjs';
 import {createRenderPreparationCache,scheduleRenderPreparation,createPreparationDiagnostics,updateControlledEffectLookup} from './render-preparation.mjs';
+import {registerNativeQuadPreparationMesh} from './native-quad-preparation-v89.mjs';
 import {createAwakeningEffects,awakeningAttachmentsFor,awakeningActorEligible} from './awakening-effects.mjs';
 import {createAddTimeRingEffects} from './add-time-ring-effects-v61.mjs';
 import {installAddCrestDisplayProfile} from '../../packages/combat-assets/add-crest-display-v61.mjs';
-import {createAddFormationEffects} from './add-formation-effects.mjs';
+import {createAddFormationEffects,createFormationPoseCache,formationBone,formationGlowBone} from './add-formation-effects.mjs';
 import {isAddFactoryFollower} from '../../packages/combat-core/add-factory.mjs';
 import {createDestructionRageEffects} from './destruction-rage-effects.mjs';
 import {createCounterWaitEffects} from './counter-wait-effects-v49.mjs';
@@ -23,7 +33,7 @@ import {createBattleLifeEffects} from './battle-life-effects.mjs';
 import {consumeParticleCrash} from '../../packages/effect-runtime/particle-control-events.mjs';
 import {writeNativeEffectBoneMatrix,writeNativeEffectBonePlaneMatrix} from './native-effect-bone-matrix.mjs';
 import {createProjectedHitView} from './projected-hit-effects.mjs';
-import {arcEffectPose} from '../../packages/combat-assets/effect-transform.mjs';
+import {arcEffectPoseForAnimation} from '../../packages/combat-assets/effect-transform.mjs';
 import {createAddChaserTrails} from './add-chaser-trails-v61.mjs';
 import {createNativeMeshTrails} from './mesh-trails.mjs';
 import {xCrashMeshTransform} from '../../packages/combat-core/xcrash-mesh-transform.mjs';
@@ -35,18 +45,22 @@ import {createLandingEffects} from './landing-effects.mjs';
 import {createCommonHitEffects,characterHitConsumer} from './common-hit-effects.mjs';
 import {installNativeEffectRenderState} from './effect-render-state.mjs';
 import {installNativeEffectMaterial} from './native-effect-material.mjs';
+import {canUseRigidNativeEffectMaterial,canRepeatRigidParticleDraw,createRigidNativeEffectMaterialPool,supportsRigidFormationUV,isRigidNativeEffectMaterial} from './rigid-native-effect-material-v78.mjs';
 import {addPrismHasTex0Consumer,installAddPrismMaterial,installAddPrismBlackPass,updateAddPrismBlackPass} from './add-prism-display-v57.mjs';
 import {nativeMeshBillboardRotationToRef} from './native-mesh-billboard.mjs';
 import {usesNativeMeshGeometry} from './native-particle-geometry.mjs';
 import {createNativeParticleDrawCounts} from './native-particle-draw-count.mjs';
 import {setNativeTransparentLayer,installNativeParticleMatrixBuffer} from './native-effect-draw-order-v3.mjs';
-import {setNativeSequenceRenderOrder,nativeSequenceRenderOrder,compareNativeTransparentSubMeshes,nativeParticleTextureEventId} from './native-sequence-render-order.mjs';
-import {createNativeQuadFramePlan} from './native-quad-frame-plan.mjs';
+import {setNativeSequenceRenderOrderFields,setNativeSequenceMeshOrder,nativeSequenceRenderOrder,compareNativeTransparentSubMeshes,nativeParticleTextureEventId,preserveTiedMeshPasses,releaseTiedMeshPasses} from './native-sequence-render-order.mjs';
+import {createQuadSlots} from './native-quad-slots.mjs';
+import {createNativeQuadFramePlan,canPackQuadPasses} from './native-quad-frame-plan.mjs';
+import {drawFormationLayers,stageFormationLayer,commitFormationWorld,supportsParticleWorlds} from './formation-layer-draws.mjs';
 import {createNativeQuadBatcher} from './native-quad-batch-v5.mjs';
 import {refreshNativeQuadBounds} from './native-quad-bounds-v5.mjs';
 import {nativeEffectDepthProfile,nativeEffectMeshHasNoOutput,nativeEffectMeshHasOnlyCombatHelpers} from './native-effect-depth-v7.mjs';
 import {sharedNativeQuadMaterial} from './native-quad-materials.mjs';
 import {createEffectRenderState,createEffectRenderOffsets,offsetEffectPosition} from './effect-render-anchors.mjs';
+import {createParticleBoneOrigin} from './particle-bone-origin.mjs';
 import {createMapEffects} from './map-effects.mjs';
 import {singlePlayMeshPeriod} from '../../packages/combat-core/literal-mesh-clock.mjs';
 import {isGMSpawnRotationEffect,sampleGMSpawnRotation,GM_SPAWN_TEMPLATE} from '../../packages/combat-core/gm-sword-spawn-instance.mjs';
@@ -57,6 +71,7 @@ import {installAddMoonlightSource} from '../../packages/combat-core/add-moonligh
 import {installAddDeCommandSource} from '../../packages/combat-core/add-de-command-v45.mjs';
 
 const SCALE=.01,DEG=Math.PI/180;
+const identityParticleScale=Object.freeze([1,1,1]);
 const blends={D3DBLEND_ZERO:0,D3DBLEND_ONE:1,D3DBLEND_SRCCOLOR:768,D3DBLEND_INVSRCCOLOR:769,D3DBLEND_SRCALPHA:770,D3DBLEND_INVSRCALPHA:771,D3DBLEND_DESTALPHA:772,D3DBLEND_INVDESTALPHA:773,D3DBLEND_DESTCOLOR:774,D3DBLEND_INVDESTCOLOR:775};
 const vertex=`precision highp float;
 attribute vec3 position; attribute vec2 uv;
@@ -93,8 +108,11 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
   const voidDisplays=createAddVoidCollapseDisplayRegistry();
   const planPrewarm=createEffectPrewarmPlanner(profile,index,{effectQuality:quality}),prepareMesh=createRenderPreparationCache();
   const projectedHits=createProjectedHitView({scene,engine,index,profile,assetBase,onUnsupported});
-  const performanceState={updateMs:0,renderMs:0,quadInstances:0,quadBatches:0,clampedVertexColors:0,runtimeMeshCreates:0,runtimeMeshCreateMs:0};
+  const performanceState={updateMs:0,renderMs:0,quadInstances:0,quadBatches:0,clampedVertexColors:0,runtimeMeshCreates:0,runtimeMeshCreateMs:0,runtimeQuadCreates:0,runtimeQuadCreateMs:0};
   const coldMeshTemplates=new Map();
+  const coldQuadTemplates=new Map();
+  const rigidUVTemplates=new Set();
+  const rigidMaterialPools=new Map(),partGeometries=new Map();
   const quadFrame=createNativeQuadFramePlan();
   const textureLoads=new Map(),textureErrors=new Map();
   const gpuDraws=new Map(),gpuTextures=new Map(),gpuTextureJobs=new Map();
@@ -115,7 +133,8 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     })();gpuTextureJobs.set(path,job);return job;
   }
   scene.setRenderingOrder(0,null,null,compareNativeTransparentSubMeshes);
-  const quadBatcher=createNativeQuadBatcher({scene,upload:uploadQuadBatch});
+  const quadBatcher=createNativeQuadBatcher({scene,upload:uploadQuadBatch,
+    uploadTransient:(batch,data)=>uploadQuadBatch(batch,data,true),reuseTransientPrefix:true});
   scene.onDisposeObservable.addOnce(()=>quadBatcher.dispose());
   let meshSerial=0;
   function note(id,detail){if(!notes.has(id)){notes.add(id);onUnsupported({type:'unsupported-visual',id,detail});}}
@@ -147,14 +166,16 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     // Transparent Babylon draws otherwise suppress an explicit/source TRUE.
     material.forceDepthWrite=depth.depthWrite;
   }
-  function batch(t,path,slot=0){
-    const baseKey=t.name+'|'+path,key=baseKey+'|'+slot;if(batches.has(key))return batches.get(key);
+  const quadSlots=createQuadSlots({scene,share:isAddProfile(profile)&&!environment&&!diagnoseGpu,create:batch});
+  function batch(t,path,slot,preparing,passes){
+    const baseKey=t.name+'|'+path,key=baseKey+'|'+slot;
+    const createdAt=preparing?0:performance.now();
     // NumParticles is a cap per emitter; a template can have many live emitters.
-    // A slot represents one emitter/texture/DrawCount pass, not all copies of
+    // A plane reserves one or more passes of an emitter, never all copies of
     // that template. XCrash trace children have NumParticles=1: reserving256
     // instances for each of thousands of slots stalls their first creation.
     // Grow only when the actual group needs more room; no particle is capped.
-    const capacity=Math.max(1,Math.ceil(typeof t.fields.NumParticles==='number'?t.fields.NumParticles:1));
+    const capacity=passes*Math.max(1,Math.ceil(typeof t.fields.NumParticles==='number'?t.fields.NumParticles:1));
     // Native3974..4022 emits two triangles with CULL_NONE, not duplicate faces.
     const mesh=MeshBuilder.CreatePlane('native-particle:'+key,{size:1,sideOrientation:Mesh.FRONTSIDE},scene);
     // Native ParticleSystem3974..4022: top Y uses V=0, bottom Y V=1.
@@ -185,6 +206,9 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     // transparent-queue batch may concatenate several consecutive sequences,
     // then restore this slot for another camera without changing those rows.
     const result={mesh,material,capacity,count:0,matrices:new Float32Array(capacity*16),colors:new Float32Array(capacity*4),gpuCapacity:capacity,gpuMatrices:new Float32Array(capacity*16),gpuColors:new Float32Array(capacity*4)};
+    // These multi-emitter planes frequently share sorted runs. Leave rare
+    // single draws on the immediate path without adding per-mesh observers.
+    result.deferRows=deferPlaneUploads&&(t.name==='ADD_Effect_Explosion_29_1'||t.name==='ADD_Rushing_Drone_Loop_01');
     if(diagnoseGpu&&engine._gl&&diagnoseTemplate(t.name))mesh.onAfterRenderObservable.add(()=>{
       const gl=engine._gl;
       try{
@@ -206,45 +230,151 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
           vertexColor:Array.from(result.colors.slice(0,4)),instances:result.count});
       }catch(error){gpuDraws.set(t.name,{name:t.name,error:String(error)});}
     });
-    setNativeTransparentLayer([mesh],t.fields.Layer);installNativeParticleMatrixBuffer(mesh,result.gpuMatrices);mesh.thinInstanceSetBuffer('fxColor',result.gpuColors,4,false);mesh.thinInstanceCount=0;mesh.setEnabled(false);batches.set(key,result);quadBatcher.register(result);return result;
+    setNativeTransparentLayer([mesh],t.fields.Layer);installNativeParticleMatrixBuffer(mesh,result.gpuMatrices);mesh.thinInstanceSetBuffer('fxColor',result.gpuColors,4,false);mesh.thinInstanceCount=0;mesh.setEnabled(false);registerNativeQuadPreparationMesh(mesh);batches.set(key,result);quadBatcher.register(result);
+    if(!preparing){performanceState.runtimeQuadCreates++;performanceState.runtimeQuadCreateMs+=performance.now()-createdAt;
+      coldQuadTemplates.set(t.name,(coldQuadTemplates.get(t.name)??0)+1);}return result;
   }
-  function uploadQuadBatch(b,{matrices,colors,count}){
-    if(count>b.gpuCapacity){
+  const deferPlaneUploads=isAddProfile(profile)&&!environment&&!diagnoseGpu&&engine.webGLVersion===2;
+  function uploadQuadBatch(b,{matrices,colors,count},preserveSourceBounds=false,boundsCount=count,sourceUpload=false){
+    const grow=count>b.gpuCapacity;
+    if(grow){
       while(count>b.gpuCapacity)b.gpuCapacity*=2;
       b.gpuMatrices=new Float32Array(b.gpuCapacity*16);b.gpuColors=new Float32Array(b.gpuCapacity*4);
+    }
+    // A draw hook that replaced a transient binding also invalidated its
+    // private mirror. Reattach the owned buffers before the full restore.
+    if(grow||preserveSourceBounds&&(b.mesh._thinInstanceDataStorage?.matrixData!==b.gpuMatrices||
+      b.mesh._userThinInstanceBuffersStorage?.data?.fxColor!==b.gpuColors)){
       installNativeParticleMatrixBuffer(b.mesh,b.gpuMatrices);b.mesh.thinInstanceSetBuffer('fxColor',b.gpuColors,4,false);
     }
-    b.gpuMatrices.set(matrices.subarray(0,count*16));b.gpuColors.set(colors.subarray(0,count*4));
+    copyQuadPrefix(matrices,b.gpuMatrices,0,count*16);copyQuadPrefix(colors,b.gpuColors,0,count*4);
     b.mesh.thinInstanceCount=count;
     if(count){
-      b.mesh.thinInstanceBufferUpdated('matrix');
-      if(!refreshNativeQuadBounds(b.mesh,b.gpuMatrices,count))b.mesh.thinInstanceRefreshBoundingInfo(false);
+      submitQuadBuffers(b,sourceUpload&&b.deferRows&&!grow);
+      // Formal FX updates always refresh the source bounds. Transparent queue
+      // merge/restore changes only temporary GPU rows after source culling and
+      // sorting; the stock draw path needs no synthetic merged bounds. Buffer
+      // growth above uses installNativeParticleMatrixBuffer's scoped bounds
+      // suppression, so it also preserves the original BoundingInfo objects.
+      if(!preserveSourceBounds&&!refreshNativeQuadBounds(b.mesh,b.gpuMatrices,boundsCount))b.mesh.thinInstanceRefreshBoundingInfo(false);
     }
-    if(count)b.mesh.thinInstancePartialBufferUpdate('fxColor',count,0);
+    else b.pendingRows=false;
   }
+  const privateTimings=new WeakMap();let privateTimingSnapshots=0;
   const glbs=[...new Set(Object.values(index.templates).filter(t=>usesNativeMeshGeometry(t)&&drawCountFor(t)>0&&!invisibleMeshTemplates.has(t.name)).map(t=>t.glb))];
   let nextGlb=0;
   await Promise.all(Array.from({length:Math.min(4,glbs.length)},async()=>{
     while(nextGlb<glbs.length){const file=glbs[nextGlb++];const container=await (loadContainer?loadContainer(assetBase,file):SceneLoader.LoadAssetContainerAsync(assetBase,file,scene));for(const g of container.animationGroups)g.stop();containers.set(file,container);}
   }));
-  function makeMesh(t){
+  // This view owns immutable glTF containers. Decide once per template,
+  // before prewarming, so a repeated draw reserves only one physical view.
+  const rigidTemplates=new Set(),repeatDraws=new Set(),compoundDraws=new Map(),zeroAlphaCulled=new Set();
+  const opaque=engine._gl?.getContextAttributes?.()?.alpha===false;
+  for(const t of Object.values(index.templates)){
+    const container=containers.get(t.glb);
+    if(!container||!usesNativeMeshGeometry(t)||!canUseRigidNativeEffectMaterial(t,container))continue;
+    rigidTemplates.add(t);
+    if(t.kind!=='particle'||!['PT_MESH','PT_SKINMESH'].includes(t.fields.particleType))continue;
+    if(drawCountFor(t)<=8&&canRepeatRigidParticleDraw(engine,container))repeatDraws.add(t);
+    else if(!diagnoseGpu&&!environment&&isAddProfile(profile)&&drawCountFor(t)>1){
+      const capacity=effectNumberUpperBound(t.fields.DrawCount);
+      if(canShareCompoundDraws(scene,t,container,capacity))
+        compoundDraws.set(t,{scene,capacity,width:drawCountFor(t),free:[],reserved:0});
+    }
+    // Only skip a sampled zero-alpha draw when its destination factor
+    // equals one and the source cannot write depth. The particle itself,
+    // including its children, RNG, controls and later fades, stays alive.
+    const f=t.fields,dest=f.DestBlendMode??'D3DBLEND_DESTALPHA';
+    if(!nativeEffectDepthProfile(t).depthWrite&&(f.SourceBlendMode??'D3DBLEND_SRCALPHA')==='D3DBLEND_SRCALPHA'&&
+      (dest==='D3DBLEND_INVSRCALPHA'||dest==='D3DBLEND_ONE'||opaque&&dest==='D3DBLEND_DESTALPHA'))zeroAlphaCulled.add(t);
+  }
+  if(compoundDraws.size)scene.onDisposeObservable.addOnce(()=>{
+    for(const views of liveMeshes.values())for(const view of views)if(view.compound)selectCompoundPasses(view.compound);
+  });
+  function makeMesh(t,preparing=false){
     if(!usesNativeMeshGeometry(t)||invisibleMeshTemplates.has(t.name))return null;
     const container=containers.get(t.glb);if(!container)return null;
     const sourcePose=effectPoses[t.poseData];
     if(!sourcePose){note(t.name+':pose','Original complete pose document missing; effect mesh omitted');return null;}
-    const v=createActorView(container,scene,'fx-'+t.name+'-'+(++meshSerial),SCALE,sourcePose);
+    const rigid=rigidTemplates.has(t);
+    let privateSourceTiming=privateTimings.get(sourcePose);
+    if(!privateSourceTiming){privateSourceTiming=createPrivateActorTiming(sourcePose);privateTimings.set(sourcePose,privateSourceTiming);privateTimingSnapshots++;}
+    const v=createActorView(container,scene,'fx-'+t.name+'-'+(++meshSerial),SCALE,sourcePose,{cloneMaterials:!rigid,reuseSample:true,omitRigidPickingCache:rigid,privateSourceTiming,
+      reusePickingCloud:preparing&&rigid&&!diagnoseGpu&&!environment&&isAddProfile(profile),
+      compactStaticFx:repeatDraws.has(t)&&t.fields.particleType==='PT_MESH'&&!diagnoseGpu});
     setNativeTransparentLayer(v.meshes,t.fields.Layer);
-    v.sourceMaterials=[];
-    for(const mesh of v.meshes){const m=mesh.material;if(!m||!mesh.getTotalVertices())continue;
-      if('unlit' in m)m.unlit=true;blend(m,t);mesh.isPickable=false;mesh.renderOutline=false;
+    const sourceMeshes=v.meshes.filter(mesh=>mesh.getTotalVertices()>0),visible=new Set(effectMeshPresentationIndices(t,sourceMeshes.length,quality));
+    if(rigid&&visible.size===sourceMeshes.length)v.parts=createRigidPartPalette(v,t,partGeometries);
+    const groups=rigid&&!v.parts&&sourceMeshes.length>1&&!t.events.some(e=>e.property.toUpperCase()==='TEX0UV')
+      ?groupRigidSources(sourceMeshes):null;
+    if(compoundDraws.has(t))v.compound=prepareCompoundPasses(sourceMeshes,compoundDraws.get(t));
+    v.sourceMaterials=[];const rigidMaterials=new Map();
+    for(const mesh of v.meshes){
+      // Empty glTF transform meshes have no drawable bounds. Animated or
+      // non-identity hierarchies keep these parents in their original place.
+      if(rigid&&!mesh.geometry&&!mesh.subMeshes?.length&&!mesh.skeleton&&!mesh.hasLODLevels){
+        mesh.layerMask=0;
+        continue;
+      }
+      let m=v.parts?.source??groups?.sources.get(mesh)??mesh.material;if(!m||!mesh.getTotalVertices())continue;
+      let rigidColor=null,rigidUV=null,registered=false;
+      if(rigid){let adapter=rigidMaterials.get(m);
+        registered=!!adapter;
+        if(!adapter){let pool=rigidMaterialPools.get(t.name);
+          if(!pool){
+            // EFFECT12–17 share their traced weapon matrix. These lines use
+            // the source UV, unlike the four-layer animated arm rings.
+            const line=t.name==='ADD_Effect_Line05_2'&&t.fields.Mesh==='ADD_Effect_Line05.Y'&&
+              t.fields.NumParticles===3&&t.fields.BillBoardType==='BT_NONE';
+            const formationLayers=repeatDraws.has(t)&&!!m.albedoTexture&&
+              (supportsParticleWorlds(t,container)?'worlds':!container.animationGroups.length&&
+                (line||t.fields.NumParticles===4&&supportsRigidFormationUV(t)));
+            const f=t.fields;
+            const lineShader=formationLayers===true&&line&&!diagnoseGpu&&f.DrawCount===2&&f.Layer===15&&
+              f.SourceBlendMode==='D3DBLEND_SRCALPHA'&&f.DestBlendMode==='D3DBLEND_DESTALPHA'&&
+              f.ZEnable!==false&&f.ZWriteEnable===false&&engine.getCaps().maxVertexUniformVectors>=128&&
+              !t.events.some(e=>e.property.toUpperCase()==='TEX0UV');
+            // The two billboard halves have their own nativePart transforms.
+            // The original child materials remain ordinary even when this is enabled.
+            const pairedLines=!!v.parts&&!diagnoseGpu&&!environment&&isAddProfile(profile)&&!!engine.getCaps().instancedArrays&&
+              t.name==='ADD_Effect_Line12_5'&&f.Mesh==='ADD_Effect_Line04.Y'&&f.Layer===15&&
+              f.SourceBlendMode==='D3DBLEND_SRCALPHA'&&f.DestBlendMode==='D3DBLEND_DESTALPHA'&&
+              f.ZEnable!==false&&f.ZWriteEnable===false&&(f.DrawCount??1)===1;
+            pool=createRigidNativeEffectMaterialPool({scene,name:'native-color:'+t.name,pairedLines,
+              formationLayers:lineShader?'lines':formationLayers,onMaterial:material=>blend(material,t)});
+            rigidMaterialPools.set(t.name,pool);
+          }
+          adapter=pool.acquire(m,v.parts?.meshes??groups?.members.get(m)??sourceMeshes.filter(mesh=>mesh.material===m));
+          if(adapter.layers){
+            v.layers=adapter.layers;
+            // The private static attachment shader reads only the packed
+            // arrays. World palettes and ordinary materials use their adapters.
+            if(v.layers.offsets)v.layers.staticAttachment=true;
+          }
+          rigidMaterials.set(m,adapter);}
+        m=mesh.material=adapter.material;rigidColor=adapter.color;
+        if(supportsRigidFormationUV(t)&&m.albedoTexture){rigidUV=adapter.uv;rigidUVTemplates.add(t.name);}}
+      if('unlit' in m)m.unlit=true;if(!rigid)blend(m,t);mesh.isPickable=false;mesh.renderOutline=false;
+      if(rigid)installRigidBoundsMathV95(mesh);
+      // All meshes in this group bind the same private per-view state.
+      // Advance it once, without removing any child from its draw order.
+      if(registered)continue;
       const prism=installAddPrismMaterial(m,t);
-      v.sourceMaterials.push({material:m,color:m.albedoColor?.clone(),alpha:m.alpha,texture:m.albedoTexture,prism,
-        nativeColor:prism?.color??installNativeEffectMaterial(m,t.fields)});
+      v.sourceMaterials.push({material:m,color:m.albedoColor?.clone(),alpha:m.alpha,texture:m.albedoTexture,prism,rigidUV,
+        nativeColor:rigidColor??prism?.color??installNativeEffectMaterial(m,t.fields)});
     }
+    if(v.parts){
+      const {mesh,source}=v.parts,adapter=rigidMaterialPools.get(t.name).acquire(source,[mesh],v.parts);
+      rigidMaterials.set(mesh,adapter);mesh.material=adapter.material;
+      v.sourceMaterials.push({material:mesh.material,nativeColor:adapter.color,texture:mesh.material.albedoTexture});
+    }
+    if(rigid&&t.kind==='particle'&&t.fields.particleType==='PT_MESH')shortenStaticFxRoots(v);
+    if(rigidMaterials.size){const dispose=v.dispose;v.dispose=()=>{if(v.disposed)return;
+      try{dispose();}finally{for(const adapter of rigidMaterials.values())adapter.release();rigidMaterials.clear();}};}
     // Only private FX clones opt in, after all blend/native-color plugins exist.
     // Unsupported/custom-plugin materials keep Babylon's original traversal.
     v.materialUpdates=installOwnedFxMaterialUpdates(v);
-    const sourceMeshes=v.meshes.filter(mesh=>mesh.getTotalVertices()>0),visible=new Set(effectMeshPresentationIndices(t,sourceMeshes.length,quality));
+    if(repeatDraws.has(t))v.repeatMesh=sourceMeshes[0];
     // Child enablement remains fixed across pool reuse and native pose/color
     // sampling. Re-enabling a pooled root cannot restore omitted fragments.
     for(const [i,mesh]of sourceMeshes.entries())if(!visible.has(i))mesh.setEnabled(false);
@@ -268,34 +398,42 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
       const t=index.templates[name],templateJobs=[];
       if(t.animationRequiresUnconfirmedRate){note(name+':animation-rate','Time-varying original .X lacks a confirmed tick rate; mesh omitted instead of displaying a wrong frozen deformation');warmed.add(name);continue;}
       if(drawCountFor(t)<=0||invisibleMeshTemplates.has(name)){warmed.add(name);continue;}
-      const demand=budget.demands.get(name),wanted=Math.max(meshBudgets.get(name)?.views??0,demand?.views??0);
+      const sourceDemand=budget.demands.get(name),compound=compoundDraws.get(t);
+      const slots=compound?sourceDemand?.views??0:0;
+      // Preserve the full number of complete particles the logical pool
+      // could serve even when the declared [2,3] resolved to two passes.
+      const demand=slots?{...sourceDemand,views:Math.floor(slots/compound.width),sharedDraws:true}:
+        sourceDemand?.drawCount>1&&repeatDraws.has(t)?
+        {...sourceDemand,views:sourceDemand.views/sourceDemand.drawCount,sharedDraws:true}:sourceDemand;
+      const wanted=Math.max(meshBudgets.get(name)?.views??0,demand?.views??0);
       if(demand&&demand.views>=wanted)meshBudgets.set(name,demand);
       const quadCopies=budget.quadCopies?.get(name)??1,prepared=preparedBudgets.get(name);
       // Resource prewarm and previous loadouts retain their meshes/materials.
       // Only grow a completed capacity; never skip an in-flight or failed job.
       // Rewalking all retained slots also queued a browser yield for every
       // already-created particle batch on every practice skill change.
+      const remaining=Math.max(wanted-(meshCounts.get(name)??0),slots-(compound?.reserved??0));
       if(prepared&&prepared.views>=wanted&&prepared.quadCopies>=quadCopies&&
-        (!usesNativeMeshGeometry(t)||(meshCounts.get(name)??0)>=wanted))continue;
-      if(usesNativeMeshGeometry(t))for(let i=meshCounts.get(name)??0;i<wanted;i++){
+        (!usesNativeMeshGeometry(t)||remaining<=0))continue;
+      if(usesNativeMeshGeometry(t))for(let i=0;i<remaining;i++){
         await scheduleRenderPreparation(()=>{
+          if(compound&&compound.reserved<slots)reserveCompoundSlot(compound);
           // A concurrent loadout preparation may have filled the same pool
           // while this job waited for a browser task boundary.
-          if((meshCounts.get(name)??0)<wanted){const view=makeMesh(t);if(view){pools.get(name).push(view);diagnostic?.created();}}
+          if((meshCounts.get(name)??0)<wanted){const view=makeMesh(t,true);if(view){pools.get(name).push(view);diagnostic?.created();}}
         });
       }
-      if(usesNativeMeshGeometry(t))for(const view of meshViews.get(name)??[])for(const mesh of view.meshes)
+      if(usesNativeMeshGeometry(t))for(const view of meshViews.get(name)??[])for(const mesh of view.parts?[...view.meshes,view.parts.mesh]:view.meshes)
         if(mesh.material&&mesh.getTotalVertices()){
           const job=prepareMesh(mesh);diagnostic?.observe(job,name+' / '+mesh.name);track(templateJobs,job);
         }
       if(t.fields.particleType==='PT_3D_PLANE'||t.kind==='particle'&&!t.fields.particleType){
         const drawSlots=Math.max(1,Math.floor(effectNumberUpperBound(t.fields.DrawCount??1)??1))*(budget.quadCopies?.get(name)??1);
         for(const path of [...Object.values(t.textures).map(v=>v.file),...(t.untexturedPlane?['@native-untextured']:[])]){
-          // Each whole-sequence DrawCount pass owns a slot. Prepare those
-          // source passes now, so a first smoke/critical burst cannot create
-          // its second/fourth plane and instance buffers on the combat tick.
+          // Reserve each original pass in order. Eligible ADD planes keep the
+          // instance rows together and prepare their independent submeshes now.
           for(let slot=0;slot<drawSlots;slot++){
-            const b=await scheduleRenderPreparation(()=>batch(t,path,slot));
+            const b=await scheduleRenderPreparation(()=>quadSlots.prepare(t,path,slot));
             const job=(textureLoads.get(path)??Promise.resolve()).then(()=>prepareMesh(b.mesh,{useInstances:true}));
             diagnostic?.observe(job,name+' / '+path+' / draw '+slot);track(templateJobs,job);
           }
@@ -313,7 +451,7 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     diagnostic?.finish();
     }catch(error){diagnostic?.finish(error);throw error;}
   }
-  async function prewarm(slots){await prepareBudget(planPrewarm(slots));}
+  async function prewarm(slots,{practice=false}={}){await prepareBudget(planPrewarm(slots,{practice}));}
   async function prewarmResources(slots){
     const source=planPrewarm(slots);
     // Prepare every source material/pose and authored draw pass, without
@@ -324,7 +462,7 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     const quadCopies=new Map([...source.quadCopies].map(([name])=>[name,1]));
     await prepareBudget({...source,demands,quadCopies});
   }
-  async function prewarmActors(actors,{targetActors=actors}={}){
+  async function prewarmActors(actors,{targetActors=actors,practiceOwner}={}){
     // Opponents can carry a different frozen loadout. Preparing only this
     // browser's slots makes their first visible cast synchronously clone and
     // compile source meshes on the battle tick. Sum the actual roster's burst
@@ -347,7 +485,7 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     for(const actor of actors){
       const targetCount=Math.max(1,targetActors.filter(other=>other!==actor&&(actor.id==null||other.id!==actor.id)&&
         (actor.team==null||other.team==null||other.team!==actor.team)).length);
-      const actorBudget=planPrewarm(actor.loadout??[],{targetCount,moonlightReactions});
+      const actorBudget=planPrewarm(actor.loadout??[],{targetCount,moonlightReactions,practice:actor===practiceOwner});
       for(const name of actorBudget.templates)budget.templates.add(name);
       budget.unsupported.push(...actorBudget.unsupported);
       for(const [name,demand]of actorBudget.demands){const existing=budget.demands.get(name);
@@ -364,7 +502,9 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     if(runtime.count||parents.size)throw Error('Cannot release live effect pools');
     let released=0;
     for(const [name,all]of meshViews){
-      const budget=meshBudgets.get(name),keep=Math.min(all.length,budget?.drawCount??1);
+      const budget=meshBudgets.get(name),keep=Math.min(all.length,budget?.sharedDraws?1:budget?.drawCount??1);
+      const compound=compoundDraws.get(index.templates[name]);
+      if(compound)compound.free.length=compound.reserved=Math.min(compound.reserved,budget?.drawCount??1);
       const idle=pools.get(name),retired=new Set();
       let remaining=all.length;
       while(remaining>keep&&idle?.length){const view=idle.pop();retired.add(view);view.dispose();released++;remaining--;yield released;}
@@ -388,14 +528,41 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
       return false;
     });if(complete)return released;}
   }
-  const runtime=createEffectRuntime({index,onUnsupported,seed:2016,nativeRandom,effectQuality:quality,opaqueTarget:true,uvConsumer:addPrismHasTex0Consumer,onBirth(p){
+  const runtime=createEffectRuntime({index,onUnsupported,seed:2016,nativeRandom,effectQuality:quality,opaqueTarget:true,
+    uvConsumer:(t,channel)=>addPrismHasTex0Consumer(t,channel)||channel==='Tex0UV'&&rigidUVTemplates.has(t.name),onBirth(p){
     const drawCount=drawCountFor(p.template,p.options.drawCount);if(drawCount<=0)return;
     if(p.template.animationRequiresUnconfirmedRate){note(p.name+':animation-rate','Time-varying original .X lacks a confirmed tick rate; mesh omitted instead of displaying a wrong frozen deformation');return;}
-    if(usesNativeMeshGeometry(p.template)){const pool=pools.get(p.name),views=[];for(let i=0;i<drawCount;i++){
+    if(usesNativeMeshGeometry(p.template)){
+      const pool=pools.get(p.name),views=[];
+      const copies=Number.isSafeInteger(drawCount)&&drawCount<=8&&
+        (repeatDraws.has(p.template)||drawCount<=compoundDraws.get(p.template)?.capacity)?1:drawCount;
+      for(let i=0;i<copies;i++){
       let view=pool?.pop();if(!view){const began=performance.now();view=makeMesh(p.template);
         if(view){performanceState.runtimeMeshCreates++;performanceState.runtimeMeshCreateMs+=performance.now()-began;coldMeshTemplates.set(p.name,(coldMeshTemplates.get(p.name)??0)+1);}}
-      if(view){view.root.setEnabled(true);views.push(view);}}if(views.length)liveMeshes.set(p.id,views);}
-  },onDeath(p){const views=liveMeshes.get(p.id);if(views){for(const v of views){v.root.setEnabled(false);(pools.get(p.name)??[]).push(v);}liveMeshes.delete(p.id);}}});
+      if(view){
+        // Babylon 9.29 forwards this count to drawElementsInstanced in its
+        // ordinary mesh path. No per-instance attributes or shader variant
+        // are needed. Reset on every birth, including single-pass overrides.
+        view.parts?.setPacked(true);
+        if(view.compound)acquireCompoundPasses(view.compound,copies===1?drawCount:1);
+        if(view.repeatMesh){
+          view.repeatCount=copies===1?drawCount:1;
+          view.repeatMesh.overridenInstanceCount=view.repeatCount>1?view.repeatCount:0;
+        }
+        // A batched layer is enabled only if selected to lead a draw. In
+        // particular, newborn transparent sparks never need an enabled tree.
+        if(!view.layers||copies!==1)view.root.setEnabled(true);
+        views.push(view);}}if(views.length)liveMeshes.set(p.id,views);}
+  },onDeath(p){
+    const views=liveMeshes.get(p.id);if(!views)return;
+    for(const v of views){
+      if(v.compound)releaseCompoundPasses(v.compound);
+      if(v.splitDraws)releaseTiedMeshPasses(v);
+      if(v.layers){v.layers.deferred=false;v.pendingRing=false;}
+      v.root.setEnabled(false);pools.get(p.name).push(v);
+    }
+    liveMeshes.delete(p.id);
+  }});
   const mapEffects=environment?createMapEffects({runtime,index}):null;
   const zero=new Vector3(),size=new Vector3(),rotation=new Quaternion(),world=new Matrix();
   const billboardMatrix=new Matrix(),billboardRotation=new Quaternion(),localBillboardRotation=new Quaternion();
@@ -412,7 +579,7 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
   const addChaserTrails=createAddChaserTrails({scene,engine,index,profile,samplers,texture,prepareMesh,onUnsupported});
   // Quicksilver's link changes only the main mesh; its DamageEffect and hit
   // particles retain their own anchors and unscaled source payload.
-  const controlledAnchor=e=>e?.sourceAddQuicksilverLink?.mainAnchor??e?.sourcePosedAnchor??e?.currentAnchor;
+  const controlledAnchor=e=>e?.sourceAddFeedbackLink?.mainAnchor??e?.sourceAddQuicksilverLink?.mainAnchor??e?.sourcePosedAnchor??e?.currentAnchor;
   function rotationFor(p,controlled){
     const fields=p.template.fields,angles=p.values.Rotate,billboard=p.options.billboardType??fields.BillBoardType;
     const sourceRotation=controlledAnchor(controlled)?.rotation;
@@ -456,14 +623,28 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
   const addTimeRing=createAddTimeRingEffects({samplers,start,stop:id=>{const parent=parents.get(id);if(parent)endParent(id,parent,true);},hasEffect:id=>parents.has(id)});
   const castDisplay=createCastDisplay({runtime,samplers,index,profile,onUnsupported});
   const battleLife=createBattleLifeEffects({runtime,samplers,index,onUnsupported});
-  const activeBatches=new Set(),batchSlots=new Map();
-  function render({actors}={}){
+  const activeBatches=new Set();
+  const formationPose=createFormationPoseCache(samplers,profile);
+  const quadPlan={frame:quadFrame,flush:flushQuads,camera:null,sequences:null,liveMeshes,emitters:runtime.emitters,rings:new Map()};
+  const particleOrigin=isAddProfile(profile)&&!environment?createParticleBoneOrigin(samplers):null;
+  function render(input,quadPlans){
+    try{return renderFrame(input,quadPlans);}
+    finally{particleOrigin?.end();}
+  }
+  function renderFrame({actors}={},quadPlans){
+    quadPlan.rings.clear();
     const renderStarted=performance.now();performanceState.quadInstances=performanceState.quadBatches=performanceState.clampedVertexColors=0;
     // Only the live particle loop consumes displayed effect anchors. Keep all
     // draw cleanup and projected hits below active even when it is empty.
     const displayState=createEffectRenderState(runtime.count?latestState:null,actors,samplers);
-    const displayControls=displayState?new Map(displayState.effects.filter(effect=>controlledEffects.has(effect.id)).map(effect=>[effect.id,effect])):controlledEffects;
+    formationPose.begin(displayState);
+    let displayControls=controlledEffects;
+    if(displayState){
+      displayControls=new Map();
+      for(const effect of displayState.effects)if(controlledEffects.has(effect.id))displayControls.set(effect.id,effect);
+    }
     const displayOffset=createEffectRenderOffsets(runtime,displayState),displayBones=new Map();
+    particleOrigin?.begin(displayState);
     quadBatcher.beginFrame();
     // Source uses the view rotation transpose. Sample it once per render,
     // rather than discarding local rotation or reading camera Euler angles.
@@ -473,14 +654,40 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     // number in the thousands after a long fight, even when no FX are visible.
     for(const b of activeBatches)b.count=0;
     const cameraPosition=scene.activeCamera?.globalPosition.asArray()??[0,0,0];
-    batchSlots.clear();quadFrame.beginFrame();
+    quadSlots.beginFrame();quadFrame.beginFrame();
     // Map insertion order is the native particle birth/list order. The actual
     // transparent queue applies sequence/layer/distance order once at drawing;
     // sorting all particles here again adds work but cannot change that queue.
     for(const p of runtime.particles.values()){
       if(invisibleMeshTemplates.has(p.name))continue;
-      const t=p.template,fields=t.fields,values=p.values,drawCount=drawCountFor(t,p.options.drawCount);if(drawCount<=0||p.options.hidden===true)continue;
-      let scale=p.options.scale??[1,1,1];const s=values.Size;
+      const t=p.template,fields=t.fields,values=p.values,drawCount=drawCountFor(t,p.options.drawCount),
+        hidden=p.options.hidden===true;
+      // Native mesh sequences remain allocated across this display-only gate.
+      // Hide their actual roots too; skipping a quad append alone would leave
+      // last frame's mesh enabled. Recovery reuses each still-live sequence.
+      const particleMeshes=liveMeshes.get(p.id);
+      const faded=particleMeshes&&values.Color[3]===0&&!p.particleControl&&!scene.activeCamera?.outputRenderTarget&&zeroAlphaCulled.has(t);
+      let ring=null;
+      if(particleMeshes)for(const view of particleMeshes){
+        if(view.layers&&particleMeshes.length===1&&!hidden&&!faded){
+          ring=quadPlan.rings.get(p.emitterId);
+          if(!ring)quadPlan.rings.set(p.emitterId,ring=[]);
+          view.pendingRing=true;ring.push(view);
+        }else if(view.root.isEnabled(false)===(hidden||faded))view.root.setEnabled(!(hidden||faded));
+      }
+      if(drawCount<=0||hidden||faded)continue;
+      let scale=p.options.scale??identityParticleScale;const s=values.Size;
+      const layer=particleMeshes?.[0];
+      const attachment=ring&&!layer.layers.worlds&&!p.particleControl&&!values.AniName&&layer.sourceMaterials.length===1;
+      // All particles of a live emitter share its attachment and sequence
+      // position. Only reuse the first layer's resolved inputs if it passed
+      // all control and ownership checks in this render.
+      if(attachment&&ring.options===p.options){
+        setNativeSequenceRenderOrderFields(layer.meshes,p.emitterId,ring.origin,cameraPosition,p.id,0,layer.nativeChildOffset);
+        if(quadPlans?.length)preserveTiedMeshPasses(layer,p.id,quadPlans);
+        stageFormationLayer(layer,ring.bone,s,scale,SCALE,values,ring);
+        continue;
+      }
       // Archenemy's compiled callback owns the effect transform. The combat
       // packet includes this tick's mesh integration; do not integrate it a
       // second time through the presentation-only particle clock.
@@ -488,9 +695,11 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
       // NPC ownership also marks ordinary particle sequences. Only the main
       // mesh consumes the combat transform; particles retain their authored
       // emission radius, velocity, age and emitter-relative Trace movement.
-      if((controlled?.sourceAddFury||controlled?.sourceAddQuicksilverLink||isAddFactoryFollower(controlled)||controlled?.sourceAddSummonSerial!==undefined||controlled?.name==='DamageEffect_SA_APT_Magnetron_Dynamo_Start')&&
+      if((controlled?.sourceAddFury||controlled?.sourceAddQuicksilverLink||controlled?.sourceAddFeedbackLink||isAddFactoryFollower(controlled)||controlled?.sourceAddSummonSerial!==undefined||controlled?.name==='DamageEffect_SA_APT_Magnetron_Dynamo_Start')&&
           (t.kind!=='mesh'||p.name!==controlled.mainEffectName))controlled=null;
-      if(controlled?.sourceAddQuicksilverLink)
+      if(controlled?.sourceAddFeedbackLink)
+        scale=controlled.sourceAddFeedbackLink.mainScale.map((value,i)=>value/s[i]);
+      else if(controlled?.sourceAddQuicksilverLink)
         scale=controlled.sourceAddQuicksilverLink.mainScale.map((value,i)=>value/s[i]);
       else if(controlled?.sourceElesisShadowLink)
         scale=[controlled.definition.SCALE_X,controlled.definition.SCALE_Y,controlled.definition.SCALE_Z];
@@ -509,33 +718,43 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
         if(!displayBones.has(parent.id)){
           const owner=actors.find(actor=>actor.id===parent.ownerId);
           displayBones.set(parent.id,parent.sourceBoneTargetMeshBound?effectIn(displayState,parent.id)?.currentAnchor?.matrix??tracedMatrix:
-            owner?samplers.effectAnchorSampler(parent,owner)?.matrix??tracedMatrix:tracedMatrix);
+            owner?formationPose.sample(parent,owner,displayState)?.matrix??tracedMatrix:tracedMatrix);
         }
         tracedMatrix=displayBones.get(parent.id);
       }
       const delta=controlled?null:displayOffset(p);
-      const position=offsetEffectPosition(controlledAnchor(controlled)?.position??p.position,delta);
       const sourceControl=controlledEffects.get(p.options.effectParentId);
       const oldAnchor=controlledAnchor(sourceControl)?.position;
       const shownAnchor=controlledAnchor(controlled)?.position;
       const sequenceDelta=controlled!==sourceControl&&oldAnchor&&shownAnchor?shownAnchor.map((n,i)=>n-oldAnchor[i]):delta;
-      const sequencePosition=offsetEffectPosition(runtime.emitters.get(p.emitterId)?.position??p.position,sequenceDelta);
+      const emitterPosition=runtime.emitters.get(p.emitterId)?.position;
+      const sequencePosition=offsetEffectPosition(emitterPosition??p.position,sequenceDelta);
+      // The layer shader is restricted to static single-mesh attachments.
+      // Their absolute bone matrix replaces local translation and rotation.
+      if(attachment&&tracedMatrix&&parent?.formationBone&&!controlled&&!sourceControl&&
+        !colorControl&&!p.options.sourceVoidCollapseDisplay){
+        setNativeSequenceRenderOrderFields(layer.meshes,p.emitterId,sequencePosition,cameraPosition,p.id,0,layer.nativeChildOffset);
+        if(quadPlans?.length)preserveTiedMeshPasses(layer,p.id,quadPlans);
+        stageFormationLayer(layer,tracedMatrix,s,scale,SCALE,values);
+        if(ring.length===1&&emitterPosition){
+          ring.options=p.options;ring.origin=sequencePosition;
+          ring.bone=tracedMatrix;ring.size=s;ring.scale=scale;ring.units=SCALE;ring.copiedLayers=0;
+        }
+        continue;
+      }
+      const position=offsetEffectPosition(controlledAnchor(controlled)?.position??p.position,delta);
       const crash=consumeParticleCrash(p.particleControl);
       zero.set((position[0]+(crash?.[0]??0))*SCALE,(position[1]+(crash?.[1]??0))*SCALE,-(position[2]+(crash?.[2]??0))*SCALE);rotationFor(p,controlled);
-      const views=liveMeshes.get(p.id);
-      if(views){for(const [drawOrder,view] of views.entries()){
-        setNativeSequenceRenderOrder(view.meshes,{emitterId:p.emitterId,
-          position:sequencePosition,
-          cameraPosition,particleOrder:p.id,drawOrder});
+      const views=particleMeshes;
+      if(views){for(let drawOrder=0;drawOrder<views.length;drawOrder++){const view=views[drawOrder];
+        if(view.layers)view.layers.deferred=false;
+        setNativeSequenceRenderOrderFields(view.meshes,p.emitterId,sequencePosition,cameraPosition,p.id,drawOrder,view.nativeChildOffset);
+        if(view.parts)setNativeSequenceMeshOrder(view.parts.mesh,p.emitterId,sequencePosition,cameraPosition,p.id,drawOrder);
+        if(drawOrder===0&&quadPlans?.length)preserveTiedMeshPasses(view,p.id,quadPlans,views);
         if(tracedMatrix){
           view.sourceBoneWorld??=Matrix.Identity();view.sourceBoneValues??=new Float32Array(16);
-          // freezeWorldMatrix(matrix) directly replaces Babylon's matrix but
-          // does not advance its parent update ID. Descendants otherwise keep
-          // the first position during unanimated mesh trails/attached swords.
-          // Unfreeze BEFORE writing: the frozen matrix aliases this buffer.
-          view.root.unfreezeWorldMatrix();
-          Matrix.FromArrayToRef(writeNativeEffectBoneMatrix(tracedMatrix,view.sourceBoneValues,s,scale,SCALE),0,view.sourceBoneWorld);
-          view.root.freezeWorldMatrix(view.sourceBoneWorld);
+          syncFxBoneWorld(view.root,view.sourceBoneWorld,
+            writeNativeEffectBoneMatrix(tracedMatrix,view.sourceBoneValues,s,scale,SCALE));
         }else{
           if(view.root.isWorldMatrixFrozen)view.root.unfreezeWorldMatrix();
           setVector3Exact(view.root.position,zero.x,zero.y,zero.z);view.root.rotationQuaternion??=new Quaternion();setQuaternionExact(view.root.rotationQuaternion,rotation.x,rotation.y,rotation.z,rotation.w);
@@ -543,13 +762,14 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
         }
         if(drawOrder===0||!copySampledAnimation(views[0],view)){
           const name=values.AniName?.animation??view.clips.keys().next().value;
-          const arc=controlled&&arcEffectPose({...t,initialAnimation:{name,playback:values.AniName?.playback}},view.sourceLibrary,controlled);
+          const arc=controlled&&arcEffectPoseForAnimation(t,view.sourceLibrary,controlled,name,values.AniName?.playback);
           if(arc?.bind){view.resetBindPose();view.sample=null;}
           else if(arc)sampleAnimation(view,arc.controllerState.animationName,arc.controllerState.animationTime,arc.controllerState.animationLoop,arc.controllerState.presentationTransition);
           else if(name&&!t.animationMissingTickRate)sampleAnimation(view,name,controlled?.sourceShadowMesh?.animationTime??(controlled?.sourceArcHandle||controlled?.sourceLiteralMeshClock||controlled?.sourceXCrashMeshClock?controlled.animationTime:null)??p.meshAnimationTime??p.age*(values.AniSpeed??1),values.AniName?.playback==='XAP_LOOP'||fields.particleType==='PT_SKINMESH');
         }
         for(const source of view.sourceMaterials){const m=source.material;
           source.prism?.uv.setUV(values.Tex0UV);
+          source.rigidUV?.setUV(values.Tex0UV);
           if(source.nativeColor){source.nativeColor.setColor(addVoidCollapseColor(values.Color,colorControl,p.options.sourceVoidCollapseDisplay));m.alpha=1;}
           else {if(source.color)m.albedoColor.set(source.color.r*values.Color[0],source.color.g*values.Color[1],source.color.b*values.Color[2]);m.alpha=source.alpha*(p.options.sourceVoidCollapseDisplay?addVoidCollapseColor(values.Color,colorControl,p.options.sourceVoidCollapseDisplay)[3]:values.Color[3]*(colorControl?.sourceAddVoidCollapse?.alpha??1));}
           // PT_MESH/skin Clone opens the model, not OpenTexture. The Texture
@@ -557,6 +777,13 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
           // original material (or explicit XET), never that event's sampler.
           // See fixed V5 ParticleSystem5317..5322,5556..5575 and XMesh372..422.
           m.albedoTexture=source.texture;}
+        // An explicit large DrawCount can request separate views. Each
+        // pass still needs a valid first slot, even outside the batch plan.
+        if(view.layers?.worlds&&views.length>1){
+          view.layers.passes=1;
+          view.layers.worlds.set(view.repeatMesh.computeWorldMatrix(true).m);
+          view.repeatMesh.alwaysSelectAsActiveMesh=false;
+        }
         updateAddPrismBlackPass(view,position,cameraPosition);
         }continue;
       }
@@ -573,30 +800,71 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
       row.sourceColor=addVoidCollapseColor(values.Color,colorControl,p.options.sourceVoidCollapseDisplay);
       world.copyToArray(row.matrix);
     }
-    for(const {emitterId,groups} of quadFrame.finishFrame()){
+    formationPose.end();
+    quadPlan.camera=cameraPosition;
+    quadPlan.sequences=quadFrame.finishFrame();
+    performanceState.renderMs=performance.now()-renderStarted;
+    if(quadPlans)quadPlans.push(quadPlan);
+    else flushQuads();
+  }
+  function flushQuads(plans){
+    const started=performance.now(),cameraPosition=quadPlan.camera;
+    if(quadPlan.rings.size)drawFormationLayers(quadPlan,plans);
+    for(const sequence of quadPlan.sequences){
+      const {emitterId,groups}=sequence;
       // Native texture map groups precede their whole-group DrawCount repeats.
       // Neither birth-path segments nor emitter-wide repeated passes match it.
       let order=0;
-      for(const group of groups)for(let draw=0;draw<group.drawCount;draw++){
-        let b=null;
-        for(const row of group.rows){
-          if(draw>=row.drawCount)continue;
-          const {p,path,matrix}=row;
-          if(!b){
-            const key=p.name+'|'+path,slot=batchSlots.get(key)??0;batchSlots.set(key,slot+1);
-            b=batch(p.template,path,slot);
-            activeBatches.add(b);
-            setNativeSequenceRenderOrder([b.mesh],{emitterId,
-              position:row.sequencePosition,cameraPosition,drawOrder:order++});
+      for(const group of groups){
+        const repeats=group.drawCount>1&&canPackQuadPasses(sequence,group,plans,cameraPosition)?group.drawCount:1;
+        const passes=repeats>1?1:quadSlots.splitCount(sequence,group);
+        for(let draw=0;draw<group.drawCount;draw+=repeats*passes){
+          let b=null;
+          for(const row of group.rows){
+            if(draw>=row.drawCount)continue;
+            const {p,path,matrix}=row;
+            if(!b){
+              b=quadSlots.acquire(p.template,path,passes);
+              activeBatches.add(b);
+              setNativeSequenceMeshOrder(b.mesh,emitterId,row.sequencePosition,cameraPosition,0,order);
+              order+=passes;
+              const needed=group.rows.length*repeats;
+              if(b.capacity<needed){
+                while(b.capacity<needed)b.capacity*=2;
+                b.matrices=new Float32Array(b.capacity*16);b.colors=new Float32Array(b.capacity*4);
+              }
+            }
+            b.matrices.set(matrix,b.count*16);writeNativeParticleColor(b.colors,b.count*4,row.sourceColor);b.count++;
           }
-          if(b.count>=b.capacity){b.capacity*=2;const matrices=new Float32Array(b.capacity*16),colors=new Float32Array(b.capacity*4);matrices.set(b.matrices);colors.set(b.colors);b.matrices=matrices;b.colors=colors;}
-          b.matrices.set(matrix,b.count*16);writeNativeParticleColor(b.colors,b.count*4,row.sourceColor);b.count++;
+          // Repeat ABC as ABCABC, never AABBCC. The same quads reach the GPU
+          // with the same blend factors, but need only one upload and bounds.
+          // Only this upload knows the exact repeated suffix. Merged queues
+          // and restoration uploads must scan their own complete prefixes.
+          if(b)b.boundsCount=b.count;
+          if(repeats>1){
+            const n=b.count;
+            for(let i=1;i<repeats;i++){
+              b.matrices.copyWithin(i*n*16,0,n*16);
+              b.colors.copyWithin(i*n*4,0,n*4);
+            }
+            b.count=n*repeats;
+          }
         }
       }
     }
-    for(const b of activeBatches){b.mesh.setEnabled(b.count>0);if(!b.count){b.mesh.thinInstanceCount=0;activeBatches.delete(b);continue;}uploadQuadBatch(b,b);if(b.count){performanceState.quadBatches++;performanceState.quadInstances+=b.count;b.material.setMatrix('viewProjection',scene.getTransformMatrix());}}
+    for(const b of activeBatches){
+      b.mesh.setEnabled(b.count>0);
+      if(!b.count){b.pendingRows=false;b.mesh.thinInstanceCount=0;activeBatches.delete(b);continue;}
+      uploadQuadBatch(b,b,false,b.boundsCount,true);
+      // All passes share the original bounds. Attach them after the one
+      // bounds refresh and let the transparent queue order each separately.
+      if(b.passCount>1)b.mesh.subMeshes=b.split;
+      performanceState.quadBatches+=b.passCount;
+      performanceState.quadInstances+=b.count*b.passCount;
+      b.material.setMatrix('viewProjection',scene.getTransformMatrix());
+    }
     projectedHits.render();
-    performanceState.renderMs=performance.now()-renderStarted;
+    performanceState.renderMs+=performance.now()-started;
   }
   function ownerAnchor(parent,state){
     if(parent.sourceBoneTargetMeshBound){
@@ -626,7 +894,7 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     const a=actorIn(state,parent.ownerId);if(!a)return parent.birthAnchor?.position;
     if(parent.birthAnchor?.customPosition)return parent.birthAnchor.position;
     const follow=parent.definition.TRACE===1||parent.definition.TRACE_MORE===1||parent.definition.TRACE_MATRIX===1;
-    return (follow?samplers.effectAnchorSampler(parent,a):parent.birthAnchor)?.position;
+    return follow?formationPose.position(parent,a,state):parent.birthAnchor?.position;
   }
   function addParticle(entry,parent,state,impact,{start=false,passive=false,timed=false,mainAnchor=null}={}){
     const parentQuality=presentationPolicy.effect(parent);
@@ -645,7 +913,11 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     const anchor=s=>{
       const a=actorIn(s,parent.ownerId);if(!a)return null;let pos;
       if(entry.POSITION_TYPE===2)pos=impact;
-      else if((entry.POSITION_TYPE??0)===0)pos=samplers.effectBoneSampler(effectIn(s,parent.id)??parent.lastXCrashMesh??parent,a,entry.BONE_NAME,{nativeMissingFramePosition:true});
+      else if((entry.POSITION_TYPE??0)===0){
+        const carrier=effectIn(s,parent.id);
+        pos=particleOrigin&&carrier?particleOrigin.read(s,carrier,a,entry.BONE_NAME):
+          samplers.effectBoneSampler(carrier??parent.lastXCrashMesh??parent,a,entry.BONE_NAME,{nativeMissingFramePosition:true});
+      }
       else if(entry.POSITION_TYPE===1)pos=samplers.effectAnchorSampler({definition:{BONE_NAME:entry.BONE_NAME}},a)?.position;
       else if(entry.POSITION_TYPE===3)pos=start?mainAnchor?.position:ownerAnchor(parent,s);
       else {note('particle-position:'+entry.POSITION_TYPE,'Unsupported native position type');return null;}
@@ -688,7 +960,7 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     };
     sampleOrientation(state);
     const rotationSource=track&&(inheritMain||positionType===1)?sampleOrientation:null;
-    const emitter=runtime.add(entry.PARTICLE_NAME,{effectQuality:parentQuality,position,
+    const emitter=runtime.add(entry.PARTICLE_NAME,{effectQuality:parentQuality,position,presentationEffectParentId:parent.id,
       ...(parent.name==='DamageEffect_ATT_Void_Field'?{sourceColorParentId:parent.id,sourceVoidCollapseDisplay:parent.voidDisplay}:{}),
       // SetParticleTable copies the damage mesh's land plane before its first
       // SetParticleData call (DamageEffect.cpp5477), including UseLand flames.
@@ -715,6 +987,7 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     const damage=profile.damageEffects[event.name]?.raw,main=damage?.MAIN_EFFECT_NAME??resolveEffectTemplateKey(index.templates,event.name,event.definition?.EFFECT_TYPE);
     if(main===null){note(event.name+':type','EffectSet type has no matching source template registry');return;}
     const parent={...event,id:event.effectId,ownerId:event.actorId,damage,mainEffectName:main,elapsed:0,animationTime:0,passive:[]};
+    parent.formationBone=formationBone(parent);
     // A damage declaration can still deliver later START/TIME/HIT particles
     // even when its main sequence is invisible or unsupported. A pure visual
     // with no successfully created emitter has no work to retain. In
@@ -729,6 +1002,7 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     const sourceMain=effectIn(state,parent.id);
     if(parent.name==='DamageEffect_ATT_Void_Field')parent.voidDisplay=voidDisplays.acquire(parent,sourceMain);
     if(sourceMain?.sourceAddSummonSerial!==undefined)parent.sourceAddSummonSerial=sourceMain.sourceAddSummonSerial;
+    parent.formationGlowBone=formationGlowBone(parent);
     // Qualified single-play damage meshes already have an original main
     // clock in combat/owner snapshots. A late network birth must sample that
     // phase instead of starting another complete local playback. Pure visual
@@ -742,7 +1016,7 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
           localRotation:sampleGMSpawnRotation(e,e.meshLifetimeElapsed??e.elapsed)}:null;}:
         sourceMain?.sourceElesisShadowLink?s=>{const e=effectIn(s,parent.id);return e?.ownerId===parent.ownerId&&!e.dead?{
         position:e.currentAnchor.position,velocity:[0,0,0],nowLifeTime:e.elapsed,animationTime:e.animationTime}:null;}:
-        t.kind==='mesh'&&(sourceMain?.sourceAddFury||sourceMain?.sourceAddQuicksilverLink||isAddFactoryFollower(sourceMain)||sourceMain?.sourceAddSummonSerial!==undefined||sourceMain?.name==='DamageEffect_SA_APT_Magnetron_Dynamo_Start')?s=>{const e=effectIn(s,parent.id),anchor=controlledAnchor(e)??e?.birthAnchor;return e&&!e.dead&&anchor?{
+        t.kind==='mesh'&&(sourceMain?.sourceAddFury||sourceMain?.sourceAddQuicksilverLink||sourceMain?.sourceAddFeedbackLink||isAddFactoryFollower(sourceMain)||sourceMain?.sourceAddSummonSerial!==undefined||sourceMain?.name==='DamageEffect_SA_APT_Magnetron_Dynamo_Start')?s=>{const e=effectIn(s,parent.id),anchor=controlledAnchor(e)??e?.birthAnchor;return e&&!e.dead&&anchor?{
         position:anchor.position,velocity:[0,0,0],nowLifeTime:e.meshLifetimeElapsed??e.elapsed,animationTime:e.animationTime}:null;}:
         event.sourceSetTargetMesh?s=>{const candidate=effectIn(s,parent.id),e=candidate?.ownerId===parent.ownerId?candidate:null;return e?{
         position:e.currentAnchor.position,velocity:[0,0,0],nowLifeTime:e.meshLifetimeElapsed,animationTime:e.animationTime}:null;}:
@@ -895,6 +1169,7 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     destructionRage.step(state);
     counterWait.step(state);
     addFormation.step(state);addTimeRing.step(state);
+    formationPose.begin(state);
     const liveEffectIds=new Set((state.effects??[]).map(e=>e.id));
     for(const [id,parent] of parents){const actor=actorIn(state,parent.ownerId);
       if(parent.voidDisplay)updateAddVoidCollapseDisplay(parent.voidDisplay,effectIn(state,id));
@@ -913,7 +1188,7 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
       const controlled=controlledEffects.get(id);
       if(parent.definition.TRACE_MATRIX===1&&actor&&!parent.birthAnchor?.customPosition)
         parent.sourceBoneMatrix=parent.sourceBoneTargetMeshBound?effectIn(state,id)?.currentAnchor?.matrix??parent.sourceBoneMatrix??null:
-          samplers.effectAnchorSampler(parent,actor)?.matrix??null;
+          formationPose.sample(parent,actor,state)?.matrix??null;
       if(controlled?.sourceXCrashMeshClock)parent.lastXCrashMesh={mainEffectName:controlled.mainEffectName,
         definition:controlled.definition,animationTime:controlled.animationTime,elapsed:controlled.elapsed,
         currentAnchor:controlled.currentAnchor,birthAnchor:controlled.birthAnchor};
@@ -929,7 +1204,9 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
         parent.animationTime=controlled?.sourceXCrashMeshClock?controlled.animationTime:parent.animationTime+dt;
         if(!liveEffectIds.has(id)&&!runtime.emitters.has(parent.emitterId)&&parent.passive.length===0)parents.delete(id);}
     }
-    runtime.step(dt,state);
+    particleOrigin?.begin(state);
+    try{runtime.step(dt,state);}
+    finally{particleOrigin?.end();formationPose.end();}
     voidDisplays.prune(runtime.emitters);
     performanceState.updateMs=performance.now()-updateStarted;
   }
@@ -946,19 +1223,22 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
     for(const p of runtime.particles.values()){
       counts[p.name]=(counts[p.name]??0)+1;
       const views=liveMeshes.get(p.id);
+      if(views&&samples.length<64)commitFormationWorld(views[0]);
       if(views&&samples.length<64)samples.push({name:p.name,effectParentId:p.options.effectParentId,age:p.age,axis:[...p.axis],visualRotation:[...p.visualRotation],
         position:[...p.position],scale:p.options.scale??[1,1,1],size:[...p.values.Size],
-        rotate:[...p.values.Rotate],color:[...p.values.Color],drawCount:views.length,
+        rotate:[...p.values.Rotate],color:[...p.values.Color],drawCount:views.length===1?views[0].repeatCount??views[0].compound?.count??1:views.length,
         meshes:views[0].meshes.filter(m=>m.getTotalVertices()>0).map(m=>({
           name:m.name.slice(views[0].id.length+1),world:m.computeWorldMatrix(true).asArray(),
-          realColor:m.material?.pluginManager?.getPlugin('NativeEffectRealColor')!=null}))});
+          realColor:isRigidNativeEffectMaterial(m.material)||m.material?.pluginManager?.getPlugin('NativeEffectRealColor')!=null,
+          lightweightRealColor:isRigidNativeEffectMaterial(m.material)}))});
     }
     return {counts,samples,particleAnchors:[...runtime.particles.values()].slice(-128).map(p=>({name:p.name,effectParentId:p.options.effectParentId,
       position:[...p.position],kind:p.template.kind,particleType:p.template.fields.particleType})),sequences:[...runtime.emitters.values()].slice(-128).map(e=>({name:e.name,id:e.id,effectParentId:e.options.effectParentId,
-      quality:e.quality,densityDivisor:e.divisor,position:[...e.position],landPosition:e.options.landPosition})),batches:[...batches.values()].filter(b=>b.count>0).map(b=>({
-      name:b.mesh.name,instances:b.count,layer:b.mesh.alphaIndex,
-      center:b.mesh.getBoundingInfo().boundingSphere.centerWorld.asArray(),
-      sequence:nativeSequenceRenderOrder(b.mesh)}))};
+      quality:e.quality,densityDivisor:e.divisor,position:[...e.position],landPosition:e.options.landPosition})),batches:[...batches.values()].filter(b=>b.count>0).flatMap(b=>
+      Array.from({length:b.passCount},(_,pass)=>({
+        name:b.mesh.name,instances:b.count,layer:b.mesh.alphaIndex,
+        center:b.mesh.getBoundingInfo().boundingSphere.centerWorld.asArray(),
+        sequence:pass?{...nativeSequenceRenderOrder(b.mesh),drawOrder:pass}:nativeSequenceRenderOrder(b.mesh)})))};
   }
   function textureStatus(){
     const row=path=>{const t=textures.get(path),size=t?.getSize();return {path,url:t?.url??assetBase+path,
@@ -970,26 +1250,30 @@ export async function createEffectsView({scene,engine,index,profile,samplers,eff
         textures:Object.values(index.templates[name].textures??{}).map(t=>row(t.file))}))};
   }
   function ownedMaterialUpdatesProof(){
-    const total={views:0,installed:0,active:0,scopedCalls:0,visitedMeshes:0,fallbacks:0},templates={};
+    const total={views:0,installed:0,active:0,scopedCalls:0,visitedMeshes:0,fallbacks:0},templates={},poseStorage={views:0,bindRows:0,blendRows:0};
     for(const [name,views]of meshViews){
       const row={views:0,installed:0,active:0,scopedCalls:0,visitedMeshes:0,fallbacks:0};
-      for(const view of views){const state=view.materialUpdates?.proof();if(!state)continue;row.views++;
+      for(const view of views){poseStorage.views++;poseStorage.bindRows+=view.bindPose.length;poseStorage.blendRows+=view.blendPose?.length??0;
+        const state=view.materialUpdates?.proof();if(!state)continue;row.views++;
         for(const key of ['installed','active','scopedCalls','visitedMeshes','fallbacks'])row[key]+=state[key];}
       for(const key of Object.keys(total))total[key]+=row[key];
       if(row.installed||row.scopedCalls||row.fallbacks)templates[name]=row;
     }
-    return {scope:'resident-private-fx-views',...total,templates};
+    return {scope:'resident-private-fx-views',...total,templates,poseStorage,
+      lightweightMaterialViews:[...meshViews.values()].reduce((sum,views)=>sum+views.filter(v=>v.sourceMaterials.some(s=>isRigidNativeEffectMaterial(s.material))).length,0),
+      lightweightSharedPrograms:[...rigidMaterialPools.values()].reduce((sum,pool)=>sum+pool.proof().programs,0),
+      restoredFormationUVTemplates:[...rigidUVTemplates]};
   }
   return {hasPendingWork:()=>parents.size>0||runtime.emitters.size>0||projectedHits.runtime.emitters.size>0||activeBatches.size>0,
     event,beginEventBatch,endEventBatch,step,render,prewarm,prewarmResources,prewarmActors,releaseBurstPools,releaseBurstPoolsAsync,setMap:map=>mapEffects?.setMap(map),async prewarmMap(){
     const budget=planPrewarm([]);
     const demands=new Map([...budget.demands].map(([name,demand])=>[name,{...demand,views:demand.views*12,budgetScope:'six-actors-entry-and-exit-bursts'}]));
     await prepareBudget({...budget,demands});
-  },hasEffect:id=>parents.has(id),cancelDamagedOwner(actorId){for(const [id,parent]of parents)if(parent.ownerId===actorId&&parent.deleteConditions?.includes(1))endParent(id,parent,true);},clear(){counterWait.clear();destructionRage.clear();addFormation.clear();addTimeRing.clear();latestState=null;mapEffects?.clear();costumeParticles.clear();battleLife.clear();castDisplay.clear();projectedHits.clear();quadFrame.clear();batchSlots.clear();quadBatcher.beginFrame();awakening.clear();overheatIcons.clear();landing.clear();commonHits.clear();meshTrails.clear();addChaserTrails.clear();runtime.clear();parents.clear();voidDisplays.clear();controlledEffects.clear();startParticleEmitters.clear();timedParticleEmitters.clear();hitParticleEmitters.clear();coldMeshTemplates.clear();for(const key of Object.keys(performanceState))performanceState[key]=0;for(const b of activeBatches){b.mesh.setEnabled(false);b.mesh.thinInstanceCount=0;b.count=0;}activeBatches.clear();},get count(){return runtime.count;},
-    performance(){const batching=quadBatcher.performance();return {fxEffectQuality:quality.level,fxParticleDivisor:quality.particleDivisor,fxUpdateMs:performanceState.updateMs,fxRenderMs:performanceState.renderMs,fxParticles:runtime.count,fxEmitters:runtime.emitters.size,fxActiveParents:parents.size,fxQuadDrawSlots:batches.size,fxQuadInstances:performanceState.quadInstances,fxQuadBatches:performanceState.quadBatches,fxTransparentDrawCalls:batching.outputDraws,fxQuadMergedDraws:batching.mergedDraws,fxQuadMergeMs:batching.mergeMs,fxBatchFallbacks:batching.fallbacks,fxClampedVertexColors:performanceState.clampedVertexColors,fxRuntimeMeshCreates:performanceState.runtimeMeshCreates,fxRuntimeMeshCreateMs:performanceState.runtimeMeshCreateMs,fxMeshesLive:liveMeshes.size,fxPoolInstances:meshSerial,fxPoolResident:[...meshCounts.values()].reduce((n,count)=>n+count,0)};},
+  },hasEffect:id=>parents.has(id),cancelDamagedOwner(actorId){for(const [id,parent]of parents)if(parent.ownerId===actorId&&parent.deleteConditions?.includes(1))endParent(id,parent,true);},clear(){counterWait.clear();destructionRage.clear();addFormation.clear();addTimeRing.clear();latestState=null;mapEffects?.clear();costumeParticles.clear();battleLife.clear();castDisplay.clear();projectedHits.clear();quadFrame.clear();quadBatcher.beginFrame();awakening.clear();overheatIcons.clear();landing.clear();commonHits.clear();meshTrails.clear();addChaserTrails.clear();runtime.clear();parents.clear();voidDisplays.clear();controlledEffects.clear();startParticleEmitters.clear();timedParticleEmitters.clear();hitParticleEmitters.clear();coldMeshTemplates.clear();coldQuadTemplates.clear();for(const key of Object.keys(performanceState))performanceState[key]=0;for(const b of activeBatches){b.mesh.setEnabled(false);b.mesh.thinInstanceCount=0;b.count=0;}activeBatches.clear();},get count(){return runtime.count;},
+    performance(){const batching=quadBatcher.performance();return {fxEffectQuality:quality.level,fxParticleDivisor:quality.particleDivisor,fxUpdateMs:performanceState.updateMs,fxRenderMs:performanceState.renderMs,fxParticles:runtime.count,fxEmitters:runtime.emitters.size,fxActiveParents:parents.size,fxQuadDrawSlots:quadSlots.capacity,fxQuadMeshes:batches.size,fxQuadInstances:performanceState.quadInstances,fxQuadBatches:performanceState.quadBatches,fxTransparentDrawCalls:batching.outputDraws,fxQuadMergedDraws:batching.mergedDraws,fxQuadMergeMs:batching.mergeMs,fxBatchFallbacks:batching.fallbacks,fxClampedVertexColors:performanceState.clampedVertexColors,fxRuntimeMeshCreates:performanceState.runtimeMeshCreates,fxRuntimeMeshCreateMs:performanceState.runtimeMeshCreateMs,fxRuntimeQuadCreates:performanceState.runtimeQuadCreates,fxRuntimeQuadCreateMs:performanceState.runtimeQuadCreateMs,fxMeshesLive:liveMeshes.size,fxPoolInstances:meshSerial,fxPoolResident:[...meshCounts.values()].reduce((n,count)=>n+count,0)};},
     activity(){return {landing:landing.proof(),battleLife:battleLife.proof(),castDisplay:castDisplay.proof(),hitParticles:Object.fromEntries(hitParticleEmitters),commonHits:commonHits.proof(),...(mapEffects?{map:mapEffects.proof()}: {})};},
     sourceMeshClocks(){return [...runtime.particles.values()].filter(p=>p.options.sourceControl).map(p=>({
       name:p.name,effectId:p.options.effectParentId,animationTime:p.meshAnimationTime,globalTime:p.age,
       ...(p.name===GM_SPAWN_TEMPLATE?{localRotation:[...p.values.Rotate]}:{})}));},
-    proof({includeDraws=false}={}){return {ownedMaterialUpdates:ownedMaterialUpdatesProof(),quadFramePlan:quadFrame.proof(),coldMeshTemplates:Object.fromEntries(coldMeshTemplates),destructionRage:destructionRage.proof(),counterWait:counterWait.proof(),addFormation:addFormation.proof(),addTimeRing:addTimeRing.proof(),...(diagnoseGpu?{gpuDiagnostics:{draws:[...gpuDraws.values()],textures:[...gpuTextures.values()]}}:{}),textureStatus:textureStatus(),effectSetTargets:[...controlledEffects.values()].filter(e=>e.sourceSetTargetMesh&&e.active&&e.currentAnchor).slice(0,32).map(e=>({effectId:e.id,setId:e.sourceEffectSetId,ownerId:e.ownerId,name:e.name,position:[...e.currentAnchor.position],birthPosition:[...e.birthAnchor.position],elapsed:e.meshLifetimeElapsed,lifeTime:e.lifeTimeSeconds})),effectQuality:quality,...(includeDraws?{nativeParticleDraws:nativeParticleDrawProof()}:{}),sourceTemplates:Object.keys(index.templates).length,invisibleMeshTemplates:[...invisibleMeshTemplates],activeInvisibleMeshParticles:[...runtime.particles.values()].filter(p=>invisibleMeshTemplates.has(p.name)).length,indexes:[...indexSources],activeParticles:runtime.count,activeEmitters:runtime.emitters.size,activeEffectParents:parents.size,startParticleEmitters:Object.fromEntries(startParticleEmitters),timedParticleEmitters:Object.fromEntries(timedParticleEmitters),hitParticleEmitters:Object.fromEntries(hitParticleEmitters),projectedHits:projectedHits.proof(),commonHits:commonHits.proof(),awakening:awakening.proof(),costumes:costumeParticles.proof(),battleLife:battleLife.proof(),castDisplay:castDisplay.proof(),overheatIcons:overheatIcons.proof(),landing:landing.proof(),meshTrails:meshTrails.proof(),addChaserTrails:addChaserTrails.proof(),meshPools:pools.size,prewarmedTemplates:warmed.size,meshInstances:meshSerial,meshPoolBudgets:Object.fromEntries(meshBudgets),meshPoolBudgetScope:'sum-of-frozen-roster-bursts-or-single-prewarm',batchedQuadMaterials:new Set([...batches.values()].map(b=>b.material)).size,quadDrawSlots:batches.size,nativeQuadVertexColor:'DWORD-saturated-8bit-before-texture-modulation',opaqueViewport:true,quadFacesPerDraw:1,sourceLayerOrder:true,sequenceDistanceWithinTemplate:true,crossTemplateSequenceOrder:true,quadWholeSequenceDrawCount:true,unsupported:[...runtime.notes,...notes],pending:['Native render-target/post-processing, outline and light parameters','Target emission scheduling, RNG and GPU blend comparison']};}};
+    proof({includeDraws=false}={}){return {privateSourceTiming:{views:meshSerial,snapshots:privateTimingSnapshots,sourceMapsSaved:2*(meshSerial-privateTimingSnapshots)},ownedMaterialUpdates:ownedMaterialUpdatesProof(),quadFramePlan:quadFrame.proof(),coldMeshTemplates:Object.fromEntries(coldMeshTemplates),coldQuadTemplates:Object.fromEntries(coldQuadTemplates),destructionRage:destructionRage.proof(),counterWait:counterWait.proof(),addFormation:addFormation.proof(),addTimeRing:addTimeRing.proof(),...(diagnoseGpu?{gpuDiagnostics:{draws:[...gpuDraws.values()],textures:[...gpuTextures.values()]}}:{}),textureStatus:textureStatus(),effectSetTargets:[...controlledEffects.values()].filter(e=>e.sourceSetTargetMesh&&e.active&&e.currentAnchor).slice(0,32).map(e=>({effectId:e.id,setId:e.sourceEffectSetId,ownerId:e.ownerId,name:e.name,position:[...e.currentAnchor.position],birthPosition:[...e.birthAnchor.position],elapsed:e.meshLifetimeElapsed,lifeTime:e.lifeTimeSeconds})),effectQuality:quality,...(includeDraws?{nativeParticleDraws:nativeParticleDrawProof()}:{}),sourceTemplates:Object.keys(index.templates).length,invisibleMeshTemplates:[...invisibleMeshTemplates],activeInvisibleMeshParticles:[...runtime.particles.values()].filter(p=>invisibleMeshTemplates.has(p.name)).length,indexes:[...indexSources],activeParticles:runtime.count,activeEmitters:runtime.emitters.size,activeEffectParents:parents.size,startParticleEmitters:Object.fromEntries(startParticleEmitters),timedParticleEmitters:Object.fromEntries(timedParticleEmitters),hitParticleEmitters:Object.fromEntries(hitParticleEmitters),projectedHits:projectedHits.proof(),commonHits:commonHits.proof(),awakening:awakening.proof(),costumes:costumeParticles.proof(),battleLife:battleLife.proof(),castDisplay:castDisplay.proof(),overheatIcons:overheatIcons.proof(),landing:landing.proof(),meshTrails:meshTrails.proof(),addChaserTrails:addChaserTrails.proof(),meshPools:pools.size,prewarmedTemplates:warmed.size,meshInstances:meshSerial,meshPoolBudgets:Object.fromEntries(meshBudgets),meshPoolBudgetScope:'sum-of-frozen-roster-bursts-or-single-prewarm',batchedQuadMaterials:new Set([...batches.values()].map(b=>b.material)).size,quadDrawSlots:quadSlots.capacity,quadMeshes:batches.size,nativeQuadVertexColor:'DWORD-saturated-8bit-before-texture-modulation',opaqueViewport:true,quadFacesPerDraw:1,sourceLayerOrder:true,sequenceDistanceWithinTemplate:true,crossTemplateSequenceOrder:true,quadWholeSequenceDrawCount:true,unsupported:[...runtime.notes,...notes],pending:['Native render-target/post-processing, outline and light parameters','Target emission scheduling, RNG and GPU blend comparison']};}};
 }

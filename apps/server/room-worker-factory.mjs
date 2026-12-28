@@ -14,6 +14,9 @@ export async function createRoomWorkerFactory({root,assetRoot,metadataFactory,wo
     if(!Number.isSafeInteger(value)||value<=0)throw Error('invalid-room-worker-limits');
   const workers=new Set(),recentFailures=[];
   const factory=async({match,emit,finish})=>{
+    // Never send indexed server data to a custom worker. Resolve the map,
+    // versions and loadouts before allocating a process on invalid matches.
+    const bootstrap=workerEntry===ENTRY?metadataFactory.roomBootstrap?.(match):undefined;
     const child=fork(workerEntry,[],{cwd:root,serialization:'advanced',stdio:['ignore','ignore','pipe','ipc'],
       // Do not inherit test runners, coverage hooks or a debugger's listen port.
       execArgv:[],env:{...process.env,WEB_PVP_ROOM_WORKER_CHILD:'1',RF_ROOM_WORKER_CHILD:'1'}});
@@ -21,7 +24,7 @@ export async function createRoomWorkerFactory({root,assetRoot,metadataFactory,wo
     let latestSnapshot=null,lastMetrics={pid:child.pid,matchPlayerCount:match.players.length},startupResolve,startupReject,failure=null,stderrBytes=0,stderrTail=Buffer.alloc(0);
     child.stderr.on('data',chunk=>{stderrBytes+=chunk.length;stderrTail=Buffer.concat([stderrTail,chunk]).subarray(-8192);if(failure){failure.stderrBytes=stderrBytes;failure.stderrTail=stderrTail.toString('utf8');}});
     const startup=new Promise((resolve,reject)=>{startupResolve=resolve;startupReject=reject;});
-    const row={diagnostics:()=>({...lastMetrics,pendingInputs,pendingBytes,maxPendingInputs:maxObservedInputs,maxPendingBytes:maxObservedBytes,
+    const row={diagnostics:()=>({...lastMetrics,roomMode:bootstrap?'catalog':'full',pendingInputs,pendingBytes,maxPendingInputs:maxObservedInputs,maxPendingBytes:maxObservedBytes,
       pendingRequests:requests.size,connected:child.connected}),close:()=>fail(Error('room-worker-factory-closed'))};workers.add(row);
     const fail=(error,detail={})=>{
       if(stopped)return;stopped=true;clearTimeout(startupTimer);workers.delete(row);
@@ -87,7 +90,8 @@ export async function createRoomWorkerFactory({root,assetRoot,metadataFactory,wo
       }
       if(message.kind==='finish')Promise.resolve(finish(message.result)).catch(()=>{});
     });
-    send({kind:'initialize',root,assetRoot,match,bindings:factory.relayBindings?.(match)??[]});
+    try{send({kind:'initialize',root,assetRoot,match,bootstrap,bindings:factory.relayBindings?.(match)??[]});}
+    catch(error){fail(error);}
     await startup;
     const driver={ownership:OWNERSHIP_PROTOCOL,inputValidation:'room-worker-v1',cachedSnapshot:true,
       // Reuse the server's decoded batch size without serializing it again.

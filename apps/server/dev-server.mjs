@@ -80,7 +80,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
   disconnectTimers = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout},
   onlineEventTransport = 'sse', pollWaitMs = 10_000, trustLoopbackProxy = false, resourceValidation = 'metadata',
   pollTimers = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout},
-  roomWorkers = true, roomCapacity = DEFAULT_ROOM_CAPACITY, resourceDeliveryEnabled = true, clientUpdateRoot=null,
+  roomWorkers = true, roomCatalog = true, roomCapacity = DEFAULT_ROOM_CAPACITY, resourceDeliveryEnabled = true, clientUpdateRoot=null,
   accessLog = serverSetting('ACCESS_LOG') === '1',
   updateBandwidthOptions = {}, rtcTurn = null, relayPacerIntervalMs = 50, relayPacerMode = 'adaptive',
   ownedRelayClock = Date.now, ownedRelayTimers = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout} } = {}) {
@@ -96,6 +96,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
     &&Object.keys(roomCapacity).length>0&&Object.keys(roomCapacity).every(key=>['maxActivePlayers','maxActiveRooms'].includes(key));
   const initialRoomCapacity=normalizeRoomCapacity(legacyCapacity?DEFAULT_ROOM_CAPACITY:roomCapacity);
   if(typeof roomWorkers!=='boolean')throw Error('invalid-room-workers');
+  if(typeof roomCatalog!=='boolean')throw Error('invalid-room-catalog');
   if(!['metadata','digest'].includes(resourceValidation))throw Error('invalid-resource-validation');
   if(typeof trustLoopbackProxy!=='boolean')throw Error('invalid-loopback-proxy-config');
   if (!Number.isFinite(heartbeatSeconds) || heartbeatSeconds <= 0 || !Number.isFinite(heartbeatTimeoutSeconds)
@@ -179,7 +180,7 @@ export async function createDevServer({ root = ROOT, credentials, additionalCred
   if (driverFactory === undefined) {
     try {
       const {createBattleDriverFactory} = await import('./battle-driver.mjs');
-      driverFactory = await createBattleDriverFactory({root, assetRoot});
+      driverFactory = await createBattleDriverFactory({root, assetRoot, roomCatalog:roomWorkers&&roomCatalog});
       if(roomWorkers&&driverFactory){
         const {createRoomWorkerFactory}=await import('./room-worker-factory.mjs');
         driverFactory=await createRoomWorkerFactory({root,assetRoot,metadataFactory:driverFactory});
@@ -1336,6 +1337,7 @@ export function serverLaunchOptions({env = process.env, fullAssetRoot} = {}) {
     onlineEventTransport: read('ONLINE_EVENT_TRANSPORT') || 'sse',
     trustLoopbackProxy: read('TRUST_LOOPBACK_PROXY') === '1',
     roomWorkers: read('ROOM_WORKERS') !== '0',
+    roomCatalog: read('ROOM_CATALOG') !== '0',
     resourceDeliveryEnabled: delivery === '1' ||
       (delivery === undefined && full && ['127.0.0.1', 'localhost', '::1'].includes(read('HOST') ?? '127.0.0.1')),
   }};

@@ -12,6 +12,61 @@ function fixture(t){
  const literal=()=>{const r=provider.call(scene),out=[];for(let i=0;i<r.length;i++)if(r.data[i].isEnabled())out.push(r.data[i]);return out;};
  return {scene,handle,query,literal,equal:()=>assert.deepEqual(query(),literal()),box:name=>MeshBuilder.CreateBox(name,{},scene)};
 }
+test('shared transform guards protect the first inherited notification before a mesh parent updates',t=>{
+ const f=fixture(t),parent=f.box('parent'),child=f.box('child');
+ const first=new TransformNode('first',f.scene),second=new TransformNode('second',f.scene);
+ first.parent=parent;second.parent=parent;child.parent=second;
+ f.equal();
+ const listeners=node=>[node.onEnabledStateChangedObservable,node.onEffectiveEnabledStateChangedObservable]
+   .map(observable=>observable.observers[0].callback);
+ assert.equal(new Set([first,second].flatMap(listeners)).size,1);
+ assert.equal(new Set([first,second,parent,child].flatMap(listeners)).size,3);
+ const observed=[];
+ first.onEffectiveEnabledStateChangedObservable.add(()=>{
+  // The parent has changed, but the sibling's cached ancestor flag has not.
+  const names=f.query().map(node=>node.name);
+  assert.deepEqual(names,f.literal().map(node=>node.name));
+  assert.equal(f.handle.proof().tracking.mode,'fallback-transition');
+  observed.push(names);
+ });
+ for(const enabled of [false,true]){
+  parent.setEnabled(enabled);
+  f.handle.commitEnabledChanges();f.equal();
+  assert.equal(f.handle.proof().tracking.mode,'indexed');
+ }
+ assert.deepEqual(observed,[['child'],['parent']]);
+});
+test('an interrupted mesh own notification cannot leave a stale bit when effective never fires',t=>{
+ const f=fixture(t),mesh=f.box('mesh');
+ f.equal();
+ let effective=0;
+ mesh.onEffectiveEnabledStateChangedObservable.add(()=>effective++);
+ const interrupt=mesh.onEnabledStateChangedObservable.add(()=>{
+  f.equal();assert.equal(f.handle.proof().tracking.mode,'fallback-transition');
+  throw Error('observer interrupted own delivery');
+ });
+ assert.throws(()=>mesh.setEnabled(false),/interrupted own/);
+ assert.equal(effective,0);
+ f.handle.commitEnabledChanges();f.equal();assert.deepEqual(f.query(),[]);
+ mesh.onEnabledStateChangedObservable.remove(interrupt);
+ mesh.setEnabled(true);f.handle.commitEnabledChanges();f.equal();
+ assert.equal(effective,1);assert.deepEqual(f.query(),[mesh]);
+});
+test('cached listener ordinals and transform membership follow a new public mesh array',t=>{
+ const f=fixture(t),a=f.box('a'),b=f.box('b'),root=new TransformNode('root',f.scene);
+ a.parent=root;f.scene.addTransformNode(a);f.equal();
+ // A Mesh is also a TransformNode. Keep it under observation while absent
+ // from scene.meshes, then reinstate it at a different ordinal.
+ f.scene.meshes=[b];f.equal();
+ a.setEnabled(false);f.handle.commitEnabledChanges();f.equal();
+ assert.deepEqual(f.query(),[b]);
+ f.scene.meshes=[b,a];f.equal();
+ a.setEnabled(true);b.setEnabled(false);f.handle.commitEnabledChanges();f.equal();
+ assert.deepEqual(f.query(),[a]);
+ f.scene.removeTransformNode(a);f.equal();
+ root.setEnabled(false);f.handle.commitEnabledChanges();f.equal();
+ assert.deepEqual(f.query(),[]);
+});
 test('outer frame commit keeps recursive notification snapshots literal and avoids dormant scans after mutation returns',async t=>{
  const f=fixture(t),root=new TransformNode('fx-root',f.scene),child=f.box('child'),sibling=f.box('sibling');
  child.parent=root;sibling.parent=root;
@@ -88,4 +143,32 @@ test('dispose leaves pending microtasks and explicit commits unable to retain or
  const f=fixture(t),a=f.box('a');f.equal();a.setEnabled(false);f.handle.dispose();
  const proof=f.handle.proof();f.handle.commitEnabledChanges();await later();
  assert.deepEqual(f.handle.proof(),proof);assert.equal(proof.tracking.trackedNodes,0);
+});
+test('ordinal bits preserve sparse, full and empty words through append, reparent and removal',t=>{
+ const f=fixture(t),pool=[],root=new TransformNode('root',f.scene);
+ const check=()=>{
+  f.handle.commitEnabledChanges();
+  const expected=f.literal(),actual=f.query();
+  assert.deepEqual(actual.map(mesh=>mesh.name),expected.map(mesh=>mesh.name));
+  const {mode,enabled}=f.handle.proof().tracking;
+  assert.equal(mode,'indexed');assert.equal(enabled,expected.length);
+ };
+ check();
+ for(let i=0;i<131;i++){
+  const mesh=f.box('mesh-'+i);pool.push(mesh);
+  mesh.setEnabled(i===0||i===31||i===32||i===63||i===96||i===127||i===130);
+  if([0,30,31,32,62,63,64,96,127,128,130].includes(i))check();
+ }
+ assert.equal(f.handle.proof().tracking.membershipRebuilds,1);
+ for(let i=pool.length-1;i>=0;i--){pool[i].parent=root;pool[i].setEnabled(true);}
+ check();
+ // A camera can alter its borrowed list without changing scene membership.
+ f.scene.getActiveMeshCandidates().data.reverse();check();
+ root.setEnabled(false);check();root.setEnabled(true);check();
+ for(let i=0;i<pool.length;i++)pool[i].setEnabled(i%32===31||i%32===0);
+ check();
+ f.scene.removeMesh(pool[0]);f.scene.addMesh(pool[0]);check();
+ for(const i of [32,63,127,128,130]){f.scene.removeMesh(pool[i]);check();}
+ for(const i of [127,128,130,32,63]){f.scene.addMesh(pool[i]);check();}
+ root.setEnabled(false);check();root.setEnabled(true);check();
 });

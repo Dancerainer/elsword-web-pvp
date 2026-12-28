@@ -1,6 +1,8 @@
+import {characterAssets,skipModelTest} from '../helpers/character-assets.mjs';
+import {resolve} from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,readFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {AssetContainer,Animation,AnimationGroup,Bone,Matrix,MeshBuilder,MorphTarget,MorphTargetManager,
   NullEngine,PBRMaterial,RenderTargetTexture,Scene,Skeleton,Texture,TransformNode,Vector3} from '@babylonjs/core';
@@ -62,10 +64,10 @@ test('actual Babylon view disposal reclaims clone resources and preserves source
 });
 
 test('converted original RF and core clones return to practice resource counts across repeated matches',
-  {skip:!existsSync(new URL('../../artifacts/rf/rf-runtime.glb',import.meta.url))},async()=>{
+  {skip:skipModelTest('rf')},async()=>{
     const engine=new NullEngine(),scene=new Scene(engine);engine.getCaps().maxVertexUniformVectors=1024;
     try{
-      const path=name=>new URL('../../artifacts/rf/'+name,import.meta.url);
+      const path=name=>resolve(characterAssets,'rf',name);
       const body=await loadPoseContainer(scene,path('rf-runtime.glb'));
       const core=await loadPoseContainer(scene,path('effects/Motion_Raven_RageMode_Nasod.glb'));
       const pose=JSON.parse(gunzipSync(readFileSync(path('pose-tracks.json.gz'))));
@@ -91,6 +93,7 @@ function fakeView(id,log=[]){return {id,root:{setEnabled(enabled){log.push([id,'
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}
 function preparation(createView,mode='online'){
   const state={views:new Map(),onlineMatch:{id:'first'},simulation:{id:'first'},mode,authoritativePvp:{phase:'intro'},
+    onlineLoadingDiagnostics:{stage(){}},addSummonView:{async prewarmActors(){}},
     practiceSnapshot:{actors:[{id:'practice'}]},effectsView:{async prewarmActors(){}},hitLighting:{async prewarm(){}},nameplates:{clear(){}},weaponTrails:{clear(){}},
     prepareActorCostume:async()=>null,publishCostume(){}};
   const fn=new Function('state','createView',`with(state){const onlineFactory={},bodyContainer={},coreContainer={},characterPose={},corePose={},professionId='RF',professionAssets=new Map([['RF',{bodyContainer,coreContainer,characterPose,corePose}]]),styleCharacter=()=>{},styleNasodCore=view=>view;${modeGuardSource}${prepareSource}return onlineFactory.prepareViews;}`)(state,createView);
@@ -99,9 +102,10 @@ function preparation(createView,mode='online'){
 
 test('an invalidated body load is disposed before publication and never disposes a newer match/practice view with the same id',async()=>{
   const wait=deferred(),old=fakeView('old-body'),newer=fakeView('replacement');let calls=0;
-  const {state,fn,context}=preparation(()=>{calls++;return wait.promise;});
+  const started=deferred();
+  const {state,fn,context}=preparation(()=>{calls++;started.resolve('body');return wait.promise;});
   const promise=fn([{id:'reused'}],context());
-  await Promise.resolve();
+  assert.equal(await Promise.race([started.promise,promise]),'body');
   state.onlineMatch={id:'new'};state.simulation={id:'new'};state.views.set('reused',newer);wait.resolve(old);
   assert.equal(await promise,false);assert.equal(calls,1,'do not begin a core load after the match changes');
   assert.equal(old.disposeCount,1);assert.equal(newer.disposeCount,0);assert.equal(state.views.get('reused'),newer);
@@ -127,8 +131,14 @@ test('preparation failure cleans up its own batch; a valid batch reuses existing
   for(const view of [first,firstCore,second])assert.equal(view.disposeCount,1,view.id);
   assert.equal(existing.disposeCount,0);assert.deepEqual([...state.views.keys()],['practice']);
   const duplicate=fakeView('duplicate'),newCore=fakeView('duplicate-core'),winner=fakeView('published-by-other-loader');
-  const good=preparation(async(_container,id)=>id.endsWith('-core')?newCore:duplicate);
-  const pending=good.fn([{id:'a'}],good.context());await Promise.resolve();good.state.views.set('a',winner);
+  const body=deferred(),started=deferred();
+  const good=preparation((_container,id)=>{
+    if(id.endsWith('-core'))return Promise.resolve(newCore);
+    started.resolve(id);return body.promise;
+  });
+  const pending=good.fn([{id:'a'}],good.context());
+  assert.equal(await Promise.race([started.promise,pending]),'a');
+  good.state.views.set('a',winner);body.resolve(duplicate);
   assert.equal(await pending,true);assert.equal(good.state.views.get('a'),winner);assert.equal(winner.disposeCount,0);
   assert.equal(duplicate.disposeCount,1);assert.equal(newCore.disposeCount,1);
 });
@@ -159,7 +169,7 @@ for(const rejected of [false,true])test(`a match canceled during hit shader prep
 test('returnToLobby clears dependent presentation first and keeps only practice actor views over repeated account sets',()=>{
   const log=[],practice=fakeView('practice',log),practiceCore=fakeView('practice-core',log);practice.core=practiceCore;
   const snapshot={actors:[{id:'practice',loadout:[]}]},sim={state:{actors:snapshot.actors},restore(){log.push(['restore']);},actor:()=>snapshot.actors[0]};
-  const state={lobbyHandoff:null,views:new Map([['practice',practice]]),practiceSnapshot:snapshot,practiceSimulation:sim,simulation:sim,
+  const state={bootSession:{offlinePractice:false},lobbyHandoff:null,views:new Map([['practice',practice]]),practiceSnapshot:snapshot,practiceSimulation:sim,simulation:sim,
     resultPresentation:{clear(){}},cameraHandoff:{reset(){}},spectatorCamera:{reset(){log.push(['spectator','clear']);}},spectatorHint:{hidden:false},cameraTargetId:'dead-player',cameraHeld:true,cameraTracking:{},
     matchEntry:{clear(){}},pendingLoadingState:null,
     practiceGeneration:0,pvpPractice:null,ownershipMode:'local-owner-v1',

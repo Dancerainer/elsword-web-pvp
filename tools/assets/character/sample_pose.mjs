@@ -40,9 +40,11 @@ export function nativeQuaternionNlerp(left,right,weight) {
 
 function quaternionValuesToRef(ax,ay,az,aw,bx,by,bz,bw,weight,result) {
   if(!Number.isFinite(weight)||weight<0||weight>1)throw new Error('Invalid native quaternion weight');
+  // For finite components a zero norm means every component is zero, including
+  // signed zero. Avoid two allocating hypot calls; keep output normalization.
   if(!Number.isFinite(ax)||!Number.isFinite(ay)||!Number.isFinite(az)||!Number.isFinite(aw)
     ||!Number.isFinite(bx)||!Number.isFinite(by)||!Number.isFinite(bz)||!Number.isFinite(bw)
-    ||Math.hypot(ax,ay,az,aw)===0||Math.hypot(bx,by,bz,bw)===0)throw new Error('Invalid quaternion');
+    ||(ax===0&&ay===0&&az===0&&aw===0)||(bx===0&&by===0&&bz===0&&bw===0))throw new Error('Invalid quaternion');
   if(ax*bx+ay*by+az*bz+aw*bw<0){bx=-bx;by=-by;bz=-bz;bw=-bw;}
   const x=ax+(bx-ax)*weight,y=ay+(by-ay)*weight,z=az+(bz-az)*weight,w=aw+(bw-aw)*weight;
   const length=Math.hypot(x,y,z,w);
@@ -62,7 +64,7 @@ export function nativeQuaternionNlerpToRef(left,right,weight,result) {
  * subarray wrappers or transient vectors. The caller owns result exclusively. */
 export function sampleChannelToRef(channel,time,quaternion,result) {
   const stride=channel?.stride;
-  if(!channel?.times?.length||(stride!==undefined&&![3,4].includes(stride))
+  if(!channel?.times?.length||(stride!==undefined&&stride!==3&&stride!==4)
     ||channel.times.length*(stride??1)!==channel.values.length)throw new Error('Invalid channel');
   const {times,values}=channel,width=stride??values[0].length;
   if(result?.length!==width)throw new Error('Invalid channel result');
@@ -243,10 +245,55 @@ export function samplePose(library, clipName, timeSeconds, options = {}) {
 }
 
 const poseSamplePlans=new WeakMap();
-/** Reusable, caller-owned output for one live actor/effect. Frozen hierarchy
- * traversal is shared by buffers, but world matrices and interpolation scratch
- * never are. The original allocating samplePose remains the reference path. */
-export function createPoseSampleBuffer(library) {
+const poseSubsetPlans=new WeakMap();
+const poseSubsetFrameShapes=new WeakMap(),poseSubsetClipShapes=new WeakMap();
+// Source frames/channels are immutable after library construction (as the
+// shared traversal/bind plans already require). Check subset eligibility once;
+// unusual/malformed rows retain full sampling's exact time-dependent failure
+// behavior instead of silently disappearing outside the requested ancestry.
+function subsetFramesSupported(library){
+  if(poseSubsetFrameShapes.has(library))return poseSubsetFrameShapes.get(library);
+  let supported=true;
+  for(const frame of library.frames){
+    const matrix=frame.nativeRowMatrix;
+    if(!matrix||matrix.length!==16||!Array.from(matrix).every(Number.isFinite)){supported=false;break;}
+    try{const bind=bindTrs(matrix);if(![...bind.translation,...bind.scale,...bind.rotation].every(Number.isFinite)){supported=false;break;}}
+    catch{supported=false;break;}
+  }
+  poseSubsetFrameShapes.set(library,supported);return supported;
+}
+function subsetClipSupported(library,clip){
+  let shapes=poseSubsetClipShapes.get(library);if(!shapes){shapes=new WeakMap();poseSubsetClipShapes.set(library,shapes);}
+  if(shapes.has(clip))return shapes.get(clip);
+  let supported=subsetFramesSupported(library);
+  for(const frame of library.frames){
+    if(!supported)break;
+    const track=clip.tracks.get(frame.name);if(!track)continue;
+    for(const property of ['translation','scale','rotation']){
+      const channel=track[property],width=property==='rotation'?4:3,stride=channel?.stride,times=channel?.times,values=channel?.values;
+      if(!times?.length||!values||stride!==undefined&&stride!==width||values.length!==times.length*(stride??1)){
+        supported=false;break;
+      }
+      for(let index=0;index<times.length;index++){
+        if(!Number.isFinite(times[index])||Math.abs(times[index])>1e12||index>0&&times[index]<times[index-1]){supported=false;break;}
+        const row=stride===undefined?values[index]:null;
+        if(stride===undefined&&row?.length!==width){supported=false;break;}
+        let norm=0;
+        for(let axis=0;axis<width;axis++){
+          const value=stride===undefined?row[axis]:values[index*stride+axis];
+          if(!Number.isFinite(value)){supported=false;break;}
+          if(property==='rotation')norm+=value*value;
+        }
+        // Extreme raw quaternion magnitudes can underflow the sign test or
+        // overflow interpolation. Preserve the original full path for them.
+        if(!supported||property==='rotation'&&(!(norm>=1e-12)||norm>1e12)){supported=false;break;}
+      }
+      if(!supported)break;
+    }
+  }
+  shapes.set(clip,supported);return supported;
+}
+function poseSamplePlan(library) {
   let plan=poseSamplePlans.get(library);
   if(!plan){
     // The legacy sampler keys evaluation by name. A duplicate can suppress a
@@ -267,11 +314,42 @@ export function createPoseSampleBuffer(library) {
       plan={order,bind:new Array(library.frames.length)};poseSamplePlans.set(library,plan);
     }
   }
-  if(plan.referenceOnly)return {library,plan,matrices:new Map()};
-  const world=library.frames.map(()=>Array(16).fill(0));
-  return {library,plan,world,matrices:new Map(plan.order.map(index=>[library.frames[index].name,world[index]])),
+  return plan;
+}
+function poseSampleBuffer(library,plan,names=null) {
+  if(plan.referenceOnly)return {library,plan,matrices:new Map(),...(names?{subsetNames:names}:{})};
+  const world=new Array(library.frames.length);
+  for(const index of plan.order)world[index]=Array(16).fill(0);
+  return {library,plan,world,matrices:new Map((names?names.map(name=>library.framesByName.get(name)):plan.order).map(index=>[library.frames[index].name,world[index]])),
+    ...(names?{subsetNames:names}:{}),
     local:Array(16).fill(0),translation:new Float64Array(3),scale:new Float64Array(3),rotation:new Float64Array(4),
     oldTranslation:new Float64Array(3),oldScale:new Float64Array(3),oldRotation:new Float64Array(4)};
+}
+
+/** Reusable, caller-owned output for one live actor/effect. Frozen hierarchy
+ * traversal is shared by buffers, but world matrices and interpolation scratch
+ * never are. The original allocating samplePose remains the reference path. */
+export function createPoseSampleBuffer(library) { return poseSampleBuffer(library,poseSamplePlan(library)); }
+
+/** Private attachment storage evaluates only requested frames and their full
+ * ancestor closure. Validate the entire hierarchy first, including unrelated
+ * cycles/parents; duplicate names retain the allocating sampler's semantics.
+ * This separate buffer cannot change the full sampler's output contract. */
+export function createPoseSubsetSampleBuffer(library,frameNames) {
+  const full=poseSamplePlan(library);
+  if(!Array.isArray(frameNames)||!frameNames.length||frameNames.some(name=>typeof name!=='string'||!library.framesByName.has(name)))
+    throw new Error('Unknown original subset frame');
+  const names=[...new Set(frameNames)];
+  if(full.referenceOnly)return poseSampleBuffer(library,full,names);
+  const indices=names.map(name=>library.framesByName.get(name)).sort((a,b)=>a-b),key=indices.join(',');
+  let plans=poseSubsetPlans.get(library);if(!plans){plans=new Map();poseSubsetPlans.set(library,plans);}
+  let plan=plans.get(key);
+  if(!plan){
+    const included=new Set();
+    for(let index of indices)while(index!==null&&!included.has(index)){included.add(index);index=library.frames[index].parent;}
+    plan={order:full.order.filter(index=>included.has(index)),bind:full.bind};plans.set(key,plan);
+  }
+  return poseSampleBuffer(library,plan,names);
 }
 
 function copyPoseTrs(track,frame,index,time,buffer,translation,scale,rotation){
@@ -291,6 +369,23 @@ function copyPoseTrs(track,frame,index,time,buffer,translation,scale,rotation){
  * matrices, Maps or Sets. Returned matrices are valid until this same buffer
  * is sampled again; copy a matrix when retaining it as a world-space birth. */
 export function samplePoseToRef(library,clipName,timeSeconds,buffer,options={}) {
+  if(buffer?.subsetNames)throw new Error('Subset pose buffer requires subset sampling');
+  return samplePoseBufferToRef(library,clipName,timeSeconds,buffer,options);
+}
+
+/** Exact same TRS and multiplication loop as full sampling. Only the
+ * prevalidated traversal differs; the returned Map contains requested names.
+ * Its matrices belong to this buffer until it is sampled again. */
+export function samplePoseSubsetToRef(library,clipName,timeSeconds,buffer,options={}) {
+  if(!buffer?.subsetNames)throw new Error('Subset pose sample buffer required');
+  const result=samplePoseBufferToRef(library,clipName,timeSeconds,buffer,options);
+  if(!buffer.plan.referenceOnly)return result;
+  // A duplicate-name hierarchy cannot safely use an index subset. Keep its
+  // original name-keyed traversal and project only after that full evaluation.
+  return buffer.matrices=new Map(buffer.subsetNames.map(name=>[name,result.get(name)]));
+}
+
+function samplePoseBufferToRef(library,clipName,timeSeconds,buffer,options) {
   if(!Number.isFinite(timeSeconds))throw new Error('Invalid animation time');
   const clip=library.clips.get(clipName);if(!clip)throw new Error(`Unknown original animation: ${clipName}`);
   if(buffer?.library!==library)throw new Error('Pose sample buffer belongs to another library');
@@ -298,6 +393,17 @@ export function samplePoseToRef(library,clipName,timeSeconds,buffer,options={}) 
   const {rootTranslationOverride=null,worldMatrix=null,transition=null}=options;
   if(transition&&(!Number.isFinite(transition.weight)||transition.weight<0||transition.weight>1||!Number.isFinite(transition.timeSeconds)||!library.clips.has(transition.clipName)))throw new Error('Invalid previous animation track');
   const previous=transition&&transition.weight<1?library.clips.get(transition.clipName):null;
+  if(buffer.subsetNames){
+    buffer.lastSampleWasFull=!subsetClipSupported(library,clip)||!!previous&&!subsetClipSupported(library,previous);
+    if(buffer.lastSampleWasFull){
+      const complete=samplePose(library,clipName,timeSeconds,options);
+      for(const name of buffer.subsetNames){
+        const source=complete.get(name),target=buffer.matrices.get(name);
+        for(let index=0;index<16;index++)target[index]=source[index];
+      }
+      return buffer.matrices;
+    }
+  }
   const {local,translation,scale,rotation,oldTranslation,oldScale,oldRotation}=buffer;
   for(const index of buffer.plan.order){
     const frame=library.frames[index],track=clip.tracks.get(frame.name),oldTrack=previous?.tracks.get(frame.name);

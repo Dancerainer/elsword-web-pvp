@@ -54,7 +54,7 @@ export async function createAwakeningBeadView({document,host,index,loadIndex,nat
   controllerFactory=createAwakeningBeadController,className='wake-bead-fire',textureRoot='/assets/ui/awakening-bead/',canvasWidth=335,canvasHeight=145}){
   let controller=null,canvas=null,gl=null,program=null,buffer=null,texture=null,image=null,vertices=null;
   const shaders=[],timers=new Set(),aborters=new Set(),textures=new Map();
-  let dpr=0,stopped=false,ready=false,reported=false,phase='index',pendingImageReject=null,stopReason=null;
+  let dpr=0,blank=false,stopped=false,ready=false,reported=false,phase='index',pendingImageReject=null,stopReason=null;
   function report(reason,error){
     if(reported)return;reported=true;
     onUnsupported({type:'unsupported-visual',id:className+'-'+reason,
@@ -100,14 +100,20 @@ export async function createAwakeningBeadView({document,host,index,loadIndex,nat
       if(!ready||stopped)return;
       controller.step(dt,orbs);
       const ratio=Math.max(1,globalThis.devicePixelRatio||1);
-      if(dpr!==ratio){dpr=ratio;canvas.width=Math.round(canvasWidth*dpr);canvas.height=Math.round(canvasHeight*dpr);gl.viewport(0,0,canvas.width,canvas.height);}
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      for(const template of controller.templates??[controller.template]){
+      if(dpr!==ratio){dpr=ratio;canvas.width=Math.round(canvasWidth*dpr);canvas.height=Math.round(canvasHeight*dpr);gl.viewport(0,0,canvas.width,canvas.height);blank=false;}
+      // Preserve the emitter clock even on empty frames. Clear on first use,
+      // resize and the transition to empty, then leave a transparent HUD alone.
+      const live=controller.runtime.count;
+      if(live||!blank){gl.clear(gl.COLOR_BUFFER_BIT);blank=live===0;}
+      if(live)for(const template of controller.templates??[controller.template]){
         const particles=controller.templates?[...controller.runtime.particles.values()].filter(p=>p.name===template.name):controller.runtime.particles.values();
         const count=writeAwakeningBeadVertices(particles,vertices);
         if(count){gl.bindTexture(gl.TEXTURE_2D,textures.get(template.name));gl.bufferSubData(gl.ARRAY_BUFFER,0,vertices.subarray(0,count*8));for(let i=0;i<(template.fields.DrawCount??1);i++)gl.drawArrays(gl.TRIANGLES,0,count);}
       }
-      canvas.dataset.particles=String(controller.runtime.count);canvas.dataset.active=String(controller.proof().availableBeadsActive??controller.proof().active);
+      // An emitter may be active before its first visible particle.
+      const status=controller.proof(),particles=String(live),active=String(status.availableBeadsActive??status.active);
+      if(canvas.dataset.particles!==particles)canvas.dataset.particles=particles;
+      if(canvas.dataset.active!==active)canvas.dataset.active=active;
     },dispose(){cleanup('disposed');}};
   try{
     if(!(Number.isFinite(loadTimeoutMs)&&loadTimeoutMs>0))throw new TypeError('Positive HUD resource timeout required');

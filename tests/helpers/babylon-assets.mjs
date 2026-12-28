@@ -1,6 +1,7 @@
-// Headless loader for the actual converted assets. Only textures are omitted:
-// the original node hierarchy, geometry, skin bindings and animation bytes stay intact.
+// Headless loader for the actual converted assets. Textures are omitted by default.
+// The original node hierarchy, geometry, skin bindings and animation bytes stay intact.
 import { readFileSync } from 'node:fs';
+import { basename,dirname } from 'node:path';
 import { GLTFFileLoader, GLTFLoaderAnimationStartMode } from '@babylonjs/loaders/glTF/index.js';
 
 export function readGlb(filename) {
@@ -19,9 +20,12 @@ export function readGlb(filename) {
   } };
 }
 
-export async function loadPoseContainer(scene, filename, {materials=false}={}) {
+export async function loadPoseContainer(scene, filename, {materials=false,embeddedTextures=false}={}) {
   const source = readGlb(filename), json = structuredClone(source.json), binary = source.binary;
-  if(materials){
+  if(embeddedTextures){
+    // Retain real per-material wrappers for sampler identity tests in NullEngine.
+    if(json.images?.some(image=>image.bufferView==null))throw Error('Expected embedded GLB textures');
+  }else if(materials){
     // Keep real exported material slots/flags for headless material regressions;
     // only texture I/O requires a browser. PNG bytes are checked separately.
     for(const material of json.materials??[]){
@@ -33,11 +37,11 @@ export async function loadPoseContainer(scene, filename, {materials=false}={}) {
     for (const mesh of json.meshes) for (const primitive of mesh.primitives) delete primitive.material;
     delete json.materials;
   }
-  delete json.textures; delete json.images; delete json.samplers;
+  if(!embeddedTextures){delete json.textures; delete json.images; delete json.samplers;}
   const loader = new GLTFFileLoader();
   loader.animationStartMode = GLTFLoaderAnimationStartMode.NONE;
   return loader.loadAssetContainerAsync(scene, { json, bin: {
     byteLength: binary.length,
     readAsync: async (offset, count) => new Uint8Array(binary.buffer, binary.byteOffset + offset, count),
-  } }, '', undefined, String(filename));
+  } }, embeddedTextures?dirname(filename)+'/':'', undefined, embeddedTextures?basename(filename):String(filename));
 }

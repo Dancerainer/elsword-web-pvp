@@ -3,6 +3,7 @@ import {composeCharacterPose,installSharedCharacterAnimations} from '../../packa
 import {mergeVisualEffectIndexes,collectEffectPoseFiles} from '../../packages/combat-assets/effect-indexes.mjs';
 import {PROFESSIONS,PROFESSION_IDS,normalizeProfessionId,isRavenProfession} from '../../packages/professions/catalog.mjs';
 import {getProfessionProfile} from '../../packages/professions/profiles.mjs';
+import {isAddProfession} from '../../packages/professions/identity.mjs';
 import {addCommonBuffVisuals} from '../../packages/combat-assets/common-buffs.mjs';
 import {addCastDisplayVisuals} from '../../packages/combat-assets/cast-display.mjs';
 import {addBattleLifeVisuals} from '../../packages/combat-assets/battle-life.mjs';
@@ -11,6 +12,10 @@ import {loadAddSummonAssets,mergeAddSummonAudio} from '../../packages/combat-ass
 import {createAddSummonSamplers} from '../../packages/combat-assets/add-summon-samplers.mjs';
 import {addPrismEndpointAudio} from '../../packages/combat-core/add-prism-endpoints-2016.mjs';
 import {compactPoseDocument} from '../../packages/combat-assets/compact-pose.mjs';
+import {createPoseAssetWorkerV94,isLargeProfessionPoseV94} from './pose-asset-worker-v94.mjs';
+import {compactCharacterAnimations} from './character-animation-storage.mjs';
+import {compactCharacterGlb} from './character-glb-storage.mjs';
+import {rememberProfessionSampler} from './particle-bone-origin.mjs';
 import {addPlayerFeedbackVisuals,loadPlayerFeedbackVisualIndexes,playerFeedbackVisualIndexFiles} from '../../packages/combat-assets/player-feedback-visuals-v45.mjs';
 const rfIndexes=['fx','buff-fx','shadow-weapon-fx','awakening-fx','critical-fx','core-shield-fx','skill-fx-v11','xx2x-fx','xxx-fx','archenemy-fx-v17','landing-fx'].map(name=>name+'/index.json');
 
@@ -18,16 +23,27 @@ export async function loadProfessionAssets({id,data,loadContainer,map,onUnsuppor
   normalizeProfessionId(id);
   const pendingContainers=[],pendingBranches=[],loadedContainers=new Set();
   const branch=promise=>{pendingBranches.push(promise);return promise;};
-  const container=(base,file)=>{const pending=Promise.resolve().then(()=>loadContainer(base,file)).then(value=>{loadedContainers.add(value);return value;});pendingContainers.push(pending);return pending;};
+  const container=(base,file)=>{const pending=Promise.resolve().then(()=>loadContainer(base,file)).then(value=>{
+    // glTF starts its first animation group while importing. These containers
+    // are source libraries: combat samples their private actor/effect clones.
+    // A shared sibling body may never pass through createActorView itself, so
+    // stopping only the visible body's groups leaves hundreds of hidden source
+    // tracks running on every scene.render (notably DE's borrowed LP body).
+    // Retain every group/key for later clones; stop this owned library only.
+    loadedContainers.add(value);
+    for(const group of value.animationGroups??[])group.stop?.();
+    return value;
+  });pendingContainers.push(pending);return pending;};
   try {
   const base=PROFESSIONS[id].assetBase,profile=getProfessionProfile(id),manifest=await data(base+'manifest.json');
   const visualIndexFiles=manifest.visualEffectIndexes??(id==='RF'?rfIndexes:['fx/index.json']);
   // Only the manifest is a common prerequisite. Do not make small independent
   // JSON/audio/core reads wait for a body GLB decode or its shader preparation.
-  const body=branch(container(base,manifest.runtimeGlb??manifest.glb));
+  const character=file=>container(base,file).then(compactCharacterGlb).then(compactCharacterAnimations);
+  const body=branch(character(manifest.runtimeGlb??manifest.glb));
   const pose=branch(Promise.resolve().then(()=>data(base+manifest.runtimePose)).then(async raw=>
     composeCharacterPose(raw,raw.sharedPose?await data(base+raw.sharedPose):null)));
-  const shared=branch(manifest.sharedCharacterAnimations?.clips.length?container(base,manifest.sharedCharacterAnimations.glb):Promise.resolve(null));
+  const shared=branch(manifest.sharedCharacterAnimations?.clips.length?character(manifest.sharedCharacterAnimations.glb):Promise.resolve(null));
   const summon=branch(id==='MM'&&profile.summonDeclarations?.apocalypse?
     loadAddSummonAssets({base,data,loadContainer:container,profile}):Promise.resolve(null));
   const coreFile=manifest.mechanismResources?.ravenNasodCore?.glb??null;
@@ -44,7 +60,8 @@ export async function loadProfessionAssets({id,data,loadContainer,map,onUnsuppor
   }));
   const [bodyContainer,characterPose,sharedContainer,apocalypse,[coreContainer,corePose],originalAudio,{indexes,fxIndex,effectIndex,effectPoses}]=
     await Promise.all([body,pose,shared,summon,core,sound,visuals]);
-  const samplers=createNativeSamplers({characterPose,effectIndex,effectPoses,profile,map,onUnsupported});
+  const samplers=createNativeSamplers({characterPose,effectIndex,effectPoses,profile,map,onUnsupported,compactDefenders:isAddProfession(id),staticEffectHelpers:isAddProfession(id)});
+  rememberProfessionSampler(samplers);
   if(apocalypse)Object.assign(samplers,createAddSummonSamplers({...apocalypse,onUnsupported}));
   let audio=originalAudio;
   if(apocalypse)audio=mergeAddSummonAudio(audio,apocalypse.audio);
@@ -81,10 +98,13 @@ export async function loadProfessionAssets({id,data,loadContainer,map,onUnsuppor
  * A rejected leaf is evicted while successful partial loads remain owned here
  * for retry. In particular, a late pose failure cannot leak/redecode its GLB.
  * Dispose only after all actor/effect consumers of these containers retire. */
-export function createProfessionAssetCache({data,loadContainer,loadImage=loadDecodedProfessionImage,...options}) {
+export function createProfessionAssetCache({data,loadContainer,loadImage=loadDecodedProfessionImage,poseWorker=false,...options}) {
   const json=new Map(),containers=new Map(),images=new Map(),assetRecords=new Map(),professions=new Map();
   const attempts={json:0,containers:0,images:0},failures={json:0,containers:0,images:0};
   const ownedContainers=new Set(),ownedImages=new Set();let disposed=false;
+  // Explicit opt-in preserves injected filesystem/test loaders. Production
+  // passes true; a factory is useful for transport/lifecycle checks.
+  const poseLoader=poseWorker?(typeof poseWorker==='function'?poseWorker():createPoseAssetWorkerV94()):null;
   const open=()=>{if(disposed)throw Error('Profession asset cache disposed');};
   const key=url=>assetUrl(new URL(url,'http://profession-assets.local').pathname);
   function cached(cache,kind,url,load,owned,release) {
@@ -98,7 +118,11 @@ export function createProfessionAssetCache({data,loadContainer,loadImage=loadDec
   }
   const releaseContainer=value=>value?.dispose?.();
   const releaseImage=value=>{if(value)value.src='';};
-  const cachedData=url=>cached(json,'json',url,async()=>compactPoseDocument(await data(url)));
+  const cachedData=url=>cached(json,'json',url,()=>{
+    const fallback=async()=>compactPoseDocument(await data(url));
+    return poseLoader&&isLargeProfessionPoseV94(url)
+      ?poseLoader.load(new URL(assetUrl(url),globalThis.location?.href??'http://asset.local').href,fallback,url):fallback();
+  });
   const cachedContainer=(base,file)=>cached(containers,'containers',base+file,()=>loadContainer(base,file),ownedContainers,releaseContainer);
   const cachedImage=url=>cached(images,'images',url,()=>loadImage(assetUrl(url)),ownedImages,releaseImage);
   function loadAssetRecord(id) {
@@ -136,8 +160,8 @@ export function createProfessionAssetCache({data,loadContainer,loadImage=loadDec
       return new Map(ordered.map((id,index)=>[id,values[index]]));
     },
     proof(){return {disposed,professions:professions.size,assetRecords:assetRecords.size,json:json.size,containers:containers.size,images:images.size,
-      attempts:{...attempts},failures:{...failures}};},
-    dispose(){if(disposed)return;disposed=true;professions.clear();assetRecords.clear();json.clear();containers.clear();images.clear();
+      attempts:{...attempts},failures:{...failures},...(poseLoader?{poseWorker:poseLoader.proof()}: {})};},
+    dispose(){if(disposed)return;disposed=true;poseLoader?.dispose();professions.clear();assetRecords.clear();json.clear();containers.clear();images.clear();
       for(const value of ownedContainers)releaseContainer(value);ownedContainers.clear();
       for(const value of ownedImages)releaseImage(value);ownedImages.clear();},
   };

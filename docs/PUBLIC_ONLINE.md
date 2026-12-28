@@ -32,6 +32,7 @@ For each setting, the server checks the new name first. An empty value or `0` ta
 | `ACCOUNT_ROOT`, `CLIENT_UPDATE_ROOT` | Accounts default to `runtime` and updates to `runtime/client-updates`. With a custom accounts directory, updates default to a sibling named `client-updates`. |
 | `ASSET_ROOT`, `RUNTIME_ARCHIVES` | Select an extracted runtime or a folder of release archives for local installation. |
 | `REQUIRE_FULL_ROSTER`, `RESOURCE_DELIVERY` | Use `1` to require all professions or to enable resource delivery at startup. See launcher behavior below. |
+| `ROOM_CATALOG` | Isolated local-owner rooms load prepared rules by default. Set to `0` and restart to load the full asset set in each process during rollback. This keeps worker isolation. |
 | `ROOM_WORKERS`, `ACCESS_LOG` | Use `0` to disable worker processes or `1` to enable access logging, respectively. Access logs may contain account names. |
 | `NETWORK_PEER_MODE`, `ONLINE_EVENT_TRANSPORT` | Peer mode defaults to `hybrid` and also accepts `relay`. Events default to `sse` and also support `poll`. |
 | `RELAY_PACER_INTERVAL_MS`, `RELAY_PACER_MODE` | Defaults are `50` ms and `adaptive`. Other modes are `bounded` and `strict`. |

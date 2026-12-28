@@ -1,4 +1,6 @@
-import {Vector3} from '@babylonjs/core';
+import {BoundingInfo,Engine,Mesh,Vector3} from '@babylonjs/core';
+
+const stockBounds=Mesh.prototype._updateBoundingInfo,stockSubMeshes=Mesh.prototype._updateSubMeshesBoundingInfo;
 
 const sourcePositions=[-.5,-.5,0,.5,-.5,0,.5,.5,0,-.5,.5,0];
 const sourceIndices=[0,1,2,0,2,3];
@@ -45,7 +47,19 @@ export function refreshNativeQuadBounds(mesh,matrices,count){
   }
   if(!affine)return false;
   minimum.set(minX,minY,minZ);maximum.set(maxX,maxY,maxZ);
-  mesh.getBoundingInfo().reConstruct(minimum,maximum);
-  mesh._updateBoundingInfo();
+  const info=mesh.getBoundingInfo();
+  // With a single global submesh the stock update only reprojects the
+  // same box and sphere. Reconstruct directly in the mesh's identity
+  // matrix so the box keeps its world-matrix reference. Locked bounds
+  // and custom update hooks must retain their original two-step path.
+  if(Engine.Version==='9.29.0'&&mesh._updateBoundingInfo===stockBounds&&
+     mesh._updateSubMeshesBoundingInfo===stockSubMeshes&&!info.isLocked&&
+     Object.getPrototypeOf(info)===BoundingInfo.prototype&&info.update===BoundingInfo.prototype.update&&
+     info.reConstruct===BoundingInfo.prototype.reConstruct&&mesh.worldMatrixFromCache?.isIdentity()){
+    info.reConstruct(minimum,maximum,mesh.worldMatrixFromCache);
+  }else{
+    info.reConstruct(minimum,maximum);
+    mesh._updateBoundingInfo();
+  }
   return true;
 }

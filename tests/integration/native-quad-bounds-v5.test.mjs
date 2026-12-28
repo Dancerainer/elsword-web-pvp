@@ -94,3 +94,27 @@ test('noncanonical source geometry, nonidentity base world and projective transf
     const box=MeshBuilder.CreateBox('source-mesh',{},s.scene);assert.equal(refreshNativeQuadBounds(box,data,1),false);
   }finally{s.dispose();}
 });
+
+test('a global particle plane reconstructs once and preserves the cached world alias and custom hooks',()=>{
+  const s=setup();
+  try{
+    const mesh=s.mesh,world=mesh.worldMatrixFromCache,info=mesh.getBoundingInfo(),box=info.boundingBox;
+    const data=Float32Array.from(Matrix.Translation(1,-2,3).m);
+    const update=box._update,stock=mesh._updateBoundingInfo;
+    let projections=0,calls=0;
+    box._update=function(matrix){projections++;return update.call(this,matrix);};
+    assert.equal(refreshNativeQuadBounds(mesh,data,1),true);
+    assert.equal(projections,1);assert.equal(box.getWorldMatrix(),world);
+    assert.deepEqual(box.centerWorld.asArray(),[1,-2,3]);
+    const first=bounds(mesh);
+    mesh._updateBoundingInfo=function(){calls++;return stock.call(this);};
+    assert.equal(refreshNativeQuadBounds(mesh,data,1),true);
+    assert.equal(calls,1);assert.equal(projections,3);assert.deepEqual(bounds(mesh),first);
+    assert.equal(info,mesh.getBoundingInfo());assert.equal(box.getWorldMatrix(),world);
+    mesh._updateBoundingInfo=stock;
+    info.isLocked=true;
+    assert.equal(refreshNativeQuadBounds(mesh,data,1),true);
+    assert.equal(projections,4);assert.equal(box.getWorldMatrix(),Matrix.IdentityReadOnly);
+    assert.deepEqual(bounds(mesh),first);
+  }finally{s.dispose();}
+});

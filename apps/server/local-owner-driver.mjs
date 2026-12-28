@@ -20,6 +20,10 @@ export function createLocalOwnerBattleDriver({match,simulation,pvp,emit,finish,c
   const statusHitCounts=new Map();
   const stats={steps:0,totalStepMs:0,maxStepMs:0,broadcasts:0,broadcastBytes:0,combatSteps:0,ownerReports:0};
   let stopped=false,finished=false,started=false,sequence=0,loadingAge=0,last=clock(),timer=null;
+  // A full PvP snapshot includes every player, spawn, rule and version seal.
+  // Observe just the live fields for synchronous gates. Only detached snapshots
+  // may cross the driver boundary. Snapshot-only test adapters still work.
+  const roomState=()=>pvp.state??pvp.snapshot();
   const ownership=()=>({mode:OWNERSHIP_PROTOCOL,...(match.continuousAuraVersion>0?{continuousAuraVersion:match.continuousAuraVersion}:{}),
     ...(match.ownerStatusVersion===1?{ownerStatusVersion:1}:{}),
     ...(match.combatPlaybackVersion===1?{combatPlaybackVersion:1}:{}),
@@ -34,7 +38,12 @@ export function createLocalOwnerBattleDriver({match,simulation,pvp,emit,finish,c
     ...(includeActions?{recentActions:Object.fromEntries([...recentActions].filter(([,row])=>clock()-row.receivedAt<=1000)
       .map(([id,row])=>[id,{epoch:row.epoch,frameSeq:frameSeq.get(id)??row.frameSeq,actions:structuredClone(row.actions)}]))}:{}),
     inputs:structuredClone(inputs),events:consumeEvents?outEvents.splice(0):structuredClone(outEvents)};}
-  function broadcast(){if(stopped)return;const value=state();stats.broadcastBytes+=Buffer.byteLength(JSON.stringify(value));stats.broadcasts++;emit('state',value);}
+  function broadcast(){
+    if(stopped)return;
+    const value=state(),bytes=Buffer.byteLength(JSON.stringify(value));
+    stats.broadcastBytes+=bytes;stats.broadcasts++;
+    emit('state',value,bytes);
+  }
   function drainRoom(){
     const events=pvp.drainEvents();for(const event of events)if(event.type==='respawn'||event.type==='reconnect'){
       epochs.set(event.playerId,epochs.get(event.playerId)+1);owners.delete(event.playerId);ownedStatuses.delete(event.playerId);statusHitCounts.delete(event.playerId);hitReceipts.delete(event.playerId);hitSourceFrontier.delete(event.playerId);actionReceipts.delete(event.playerId);recentActions.delete(event.playerId);
@@ -51,8 +60,9 @@ export function createLocalOwnerBattleDriver({match,simulation,pvp,emit,finish,c
     owners.clear();ownedStatuses.clear();statusHitCounts.clear();hitReceipts.clear();hitSourceFrontier.clear();actionReceipts.clear();recentActions.clear();simulation.drainEvents();drainRoom();broadcast();
   }
   function finishIfNeeded(){
-    const result=pvp.snapshot();if(result.phase==='result'&&!finished){finished=true;broadcast();
-      Promise.resolve(finish(result.result)).catch(()=>emit('server-error',{error:'result-save-failed'}));stop();}
+    if(!finished&&roomState().phase==='result'){
+      const {result}=pvp.snapshot();finished=true;broadcast();
+      Promise.resolve(finish(result)).catch(()=>emit('server-error',{error:'result-save-failed'}));stop();}
   }
   function tick(dt=.1){
     if(stopped)return;if(!Number.isFinite(dt)||dt<0||dt>30)throw new TypeError('invalid-room-dt');
@@ -61,7 +71,7 @@ export function createLocalOwnerBattleDriver({match,simulation,pvp,emit,finish,c
         emit('player-timeout',{playerId:player.id,reason:'loading-timeout'});
         if(!simulation.state.actors.find(actor=>actor.id===player.id)?.pvpDisconnected)disconnect(player.id);
       }
-      if(!stopped&&pvp.snapshot().phase==='created')begin();
+      if(!stopped&&roomState().phase==='created')begin();
     }return;}
     const before=clock();
     // No combat step: locks/invincibility are room wall-clock values, rather
@@ -87,7 +97,7 @@ export function createLocalOwnerBattleDriver({match,simulation,pvp,emit,finish,c
     owners.delete(id);ownedStatuses.delete(id);statusHitCounts.delete(id);recentActions.delete(id);actionReceipts.delete(id);hitReceipts.delete(id);hitSourceFrontier.delete(id);inputs[id]={held:[],frameSeq:frameSeq.get(id)??0};pvp.disconnect(id,simulation,options);drainRoom();
     actor.hidden=true;actor.hp=0;actor.deathComplete=true;if(actor.core)actor.core.phase='absent';
     simulation.state.effects=simulation.state.effects.filter(effect=>effect.ownerId!==id);
-    if(pvp.snapshot().phase!=='created')started=true;finishIfNeeded();if(!stopped)broadcast();
+    if(roomState().phase!=='created')started=true;finishIfNeeded();if(!stopped)broadcast();
   }
   function reconnect(id){
     if(stopped||!pvp.reconnect(id,simulation))return {resumed:false};
@@ -100,13 +110,15 @@ export function createLocalOwnerBattleDriver({match,simulation,pvp,emit,finish,c
   function consumeInput(id,batch,validatedOwner=false){
       const actor=simulation.state.actors.find(actor=>actor.id===id);if(!actor)throw Error('player-not-in-match');
       if(stopped||actor.pvpDisconnected)return {accepted:false};
-      const newest=batch.frames.at(-1),room=pvp.snapshot(),player=room.players.find(player=>player.id===id);
+      // Keep the admission point fixed even if an emit callback re-enters us.
+      const newest=batch.frames.at(-1),{phase,fightTime,players}=roomState();
+      const {alive,lockUntil,invincibleUntil}=players.find(player=>player.id===id);
       const input=()=>{if((newest.frameSeq??0)>=(inputs[id]?.frameSeq??-1))
         inputs[id]={held:[...newest.held],frameSeq:newest.frameSeq??0};};
       // Loading/intro frames are not a held-input baseline for the first
       // playable life. Keep the same gate for reports without an owner body.
-      if(!started||!['fight','slow'].includes(room.phase))return {accepted:true,ignored:'room-locked',consumedActionIds:[],consumedHitIds:[]};
-      if(!batch.owner){if(room.phase==='fight')input();return {accepted:true};}
+      if(!started||!['fight','slow'].includes(phase))return {accepted:true,ignored:'room-locked',consumedActionIds:[],consumedHitIds:[]};
+      if(!batch.owner){if(phase==='fight')input();return {accepted:true};}
       const report=validatedOwner?batch.owner:validateOwnedState(batch.owner);
       // A room freezes one combat settlement policy. Never relay a historical
       // collision sample into independent local playback, or a playback event
@@ -145,16 +157,16 @@ export function createLocalOwnerBattleDriver({match,simulation,pvp,emit,finish,c
           ownedStatuses.set(id,status);statusHitCounts.set(id,report.actor.sourceHitCountByte);emit('owner-status',{matchId:match.id,playerId:id,status:structuredClone(status)});
         }
       }
-      const mayConsume=player.alive&&room.phase==='fight'&&player.lockUntil<=room.fightTime;
+      const mayConsume=alive&&phase==='fight'&&lockUntil<=fightTime;
       if(mayConsume)input();
-      const retireActions=!player.alive||room.phase==='slow';
+      const retireActions=!alive||phase==='slow';
       const receipts=()=>({consumedActionIds:(report.actions??[]).filter(action=>seen.has(action.id)).map(action=>action.id),
         consumedHitIds:report.hits.filter(hit=>seenHits.has(hit.id)).map(hit=>hit.id)});
       function consumeHits(){
         // A same-life corpse cannot accrue new damage or final-hit credit.
         // Retire its late IDs explicitly so fade reports do not replay an
         // unconsumable hit forever; a respawn clears this life-owned ledger.
-        if(!player.alive){for(const hit of report.hits)seenHits.add(hit.id);}
+        if(!alive){for(const hit of report.hits)seenHits.add(hit.id);}
         else for(const hit of [...report.hits].sort((a,b)=>a.id-b.id))if(!seenHits.has(hit.id)){
           // A late source pose cannot erase an independently unconsumed hit.
           // recordHit retains room phase, team, connection and victim checks.
@@ -206,14 +218,14 @@ export function createLocalOwnerBattleDriver({match,simulation,pvp,emit,finish,c
       // The private synchronous service handler never leaks it before this
       // consumption, so cloning the whole action history again is unnecessary.
       const incoming=report;
-      if(!player.alive)incoming.actor.hp=0;
-      else if(player.invincibleUntil>room.fightTime&&incoming.actor.hp<actor.hp)incoming.actor.hp=invincibleBungeeHp(actor,incoming.actor,simulation.map);
-      if(player.lockUntil>room.fightTime){for(const field of ['x','y','z','vx','vy','vz'])if(actor[field]!==undefined)incoming.actor[field]=actor[field];}
+      if(!alive)incoming.actor.hp=0;
+      else if(invincibleUntil>fightTime&&incoming.actor.hp<actor.hp)incoming.actor.hp=invincibleBungeeHp(actor,incoming.actor,simulation.map);
+      if(lockUntil>fightTime){for(const field of ['x','y','z','vx','vy','vz'])if(actor[field]!==undefined)incoming.actor[field]=actor[field];}
       const beforeHp=actor.hp;applyOwnedState(simulation,id,incoming,{effects:false});
       consumeHits();
       // Invulnerability prevents a forged death as well as a delayed old hit.
-      if(player.alive&&player.invincibleUntil>room.fightTime)actor.hp=incoming.actor.hp<beforeHp?incoming.actor.hp:beforeHp;
-      actor.pvpDead=!player.alive;actor.pvpDisconnected=false;
+      if(alive&&invincibleUntil>fightTime)actor.hp=incoming.actor.hp<beforeHp?incoming.actor.hp:beforeHp;
+      actor.pvpDead=!alive;actor.pvpDisconnected=false;
       owners.set(id,{...incoming,actor:{...incoming.actor,hp:actor.hp},hits:[]});frameSeq.set(id,report.frameSeq);stats.ownerReports++;
       consumeActions();
       // Both the first actor baseline and later clocks may be delivered

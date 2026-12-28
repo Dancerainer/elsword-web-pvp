@@ -1,6 +1,7 @@
 import {Vector3} from '@babylonjs/core';
 import {characterToonMaterial} from './character-toon-material.mjs';
 import {installNativeCharacterEdge,updateNativeCharacterEdge} from './native-character-edge.mjs';
+import {installDynamoDraws} from './add-dynamo-batch.mjs';
 import source from '../../contracts/common-presentation-source-v28.json' with {type:'json'};
 import addSource from '../../contracts/add-common-presentation-v1.json' with {type:'json'};
 function under(mesh,node){for(let p=mesh;p;p=p.parent)if(p===node)return true;return false;}
@@ -19,6 +20,7 @@ export function updateWeaponPresentation(view,actor,professionId,{cameraDistance
     const costumeNames=add?Array.from({length:6},(_,i)=>'Costume_Dynamo0'+(i+1)):[source.costumeWeaponNode];
     nodes.push(...costumeNames.map(name=>view.costume?.body.nodesBySourceName?.get(name)).filter(Boolean));
     const weapons=new Set(view.meshes.filter(mesh=>nodes.some(node=>under(mesh,node))));
+    view.weaponPresentation?.dynamoDraws?.dispose();
     view.weaponPresentation={meshes:view.meshes,costume:view.costume,weapons};
   }
   const awake=add?actor.sourceAdd?.formation===true:(actor.awakening?.remaining??0)>0;let selected=0;
@@ -33,6 +35,8 @@ export function updateWeaponPresentation(view,actor,professionId,{cameraDistance
     else if(!view.armorPresentation?.active)mesh.outlineColor.copyFromFloats(0,0,0);
     installNativeCharacterEdge(mesh);updateNativeCharacterEdge(mesh);
   }
+  if(add&&!view.costume&&view.weaponPresentation.dynamoDraws===undefined)
+    view.weaponPresentation.dynamoDraws=installDynamoDraws(view,key,view.weaponPresentation.weapons);
   const proof={awake,selected,verifiedMount:source.weaponBindings[key]?.node,...(add?{verifiedMounts:names}:{})};
   Object.assign(view.weaponPresentation,proof,{proof});return proof;
 }

@@ -252,27 +252,39 @@ function nearestLineSupport(lines,position,radius,lastLineId){
   return best;
 }
 
+/** Apply identical class rules to the immutable room catalogue and to
+ * each independent full simulation. */
+export function prepareSimulationProfile(id,rawProfile,commonBuffs) {
+  if(!rawProfile?.states||!rawProfile.profileId||professionIdForProfile(rawProfile)!==id)throw new TypeError('Profession/profile class mismatch: '+id);
+  for(const [name,effect]of Object.entries(rawProfile.damageEffects??{})){
+    const main=effect.raw?.MAIN_EFFECT_NAME;
+    if(main&&!rawProfile.effectTemplates?.[main]&&effect.unsupportedMainEffect?.name!==main)throw new TypeError(`Incomplete effect dependency: ${name} -> ${main}`);
+  }
+  const copy=installRavenCommandSource(installAddDeCommandSource(installAddMoonlightSource(installElesisFeedbackSource(installStandupStates(installCommonBuffs(installGuildBuffs(clone(rawProfile)),commonBuffs))))));
+  installAddCorePassiveSource2016(copy);
+  // Every Nasod-capable class uses the same sourced small-parry state and
+  // shield set. Keep initialization aligned with hasNasod, including BM.
+  if([106,107,115].includes(copy.target.unitClass)){
+    copy.states.RSI_PARRYING_SMALL??={...clone(copy.states.RSI_PARRYING),raw:clone(nasodTarget.smallState.raw)};
+    copy.effectSets.EffectSet_RAVEN_PARRING??=clone(nasodTarget.effectSet);
+  }
+  return copy;
+}
+
 export function createSimulation(options = {}) { return new Simulation(options); }
 export class Simulation {
-  constructor({ profile, profiles = {}, commonBuffs = null, map, preset = {}, presets = {}, actors, seed = 1, versions = {}, networkOwnerId = null, observeRemoteDamage:observeDamage = false, collisionSampler, defenderSampler, effectSampler, effectAnchorSampler, effectBoneSampler, effectBoneMatrixSampler, motionOffsetSampler, nasodAttackSampler, summonPoseSampler, summonAnimationDuration, summonDefenderSampler, nativeGeometry, nativeCommands, nativeCommandsByProfession = {}, nativeSkills, nativeSkillsByProfession = {}, nativeSkillValues, nativeNasod, nativeCritical, nativeManaBreak, receiverHitMemory = null } = {}) {
+  constructor({ profile, profiles = {}, roomRules = null, commonBuffs = null, map, preset = {}, presets = {}, actors, seed = 1, versions = {}, networkOwnerId = null, observeRemoteDamage:observeDamage = false, collisionSampler, defenderSampler, effectSampler, effectAnchorSampler, effectBoneSampler, effectBoneMatrixSampler, motionOffsetSampler, nasodAttackSampler, summonPoseSampler, summonAnimationDuration, summonDefenderSampler, nativeGeometry, nativeCommands, nativeCommandsByProfession = {}, nativeSkills, nativeSkillsByProfession = {}, nativeSkillValues, nativeNasod, nativeCritical, nativeManaBreak, receiverHitMemory = null } = {}) {
     if (!profile?.states || !professionIdForProfile(profile)) throw new TypeError('Supported profession target profile required');
     const defaultProfession=professionIdForProfile(profile);
-    this.profiles={...profiles,[defaultProfession]:profiles[defaultProfession]??profile};
-    for(const [id,rawProfile]of Object.entries(this.profiles)){
-      if(!rawProfile?.states||!rawProfile.profileId||professionIdForProfile(rawProfile)!==id)throw new TypeError('Profession/profile class mismatch: '+id);
-      for(const [name,effect]of Object.entries(rawProfile.damageEffects??{})){
-        const main=effect.raw?.MAIN_EFFECT_NAME;
-        if(main&&!rawProfile.effectTemplates?.[main]&&effect.unsupportedMainEffect?.name!==main)throw new TypeError(`Incomplete effect dependency: ${name} -> ${main}`);
-      }
-      const copy=installRavenCommandSource(installAddDeCommandSource(installAddMoonlightSource(installElesisFeedbackSource(installStandupStates(installCommonBuffs(installGuildBuffs(clone(rawProfile)),commonBuffs))))));
-      installAddCorePassiveSource2016(copy);
-      // Every Nasod-capable class uses the same sourced small-parry state and
-      // shield set. Keep initialization aligned with hasNasod, including BM.
-      if([106,107,115].includes(copy.target.unitClass)){
-        copy.states.RSI_PARRYING_SMALL??={...clone(copy.states.RSI_PARRYING),raw:clone(nasodTarget.smallState.raw)};
-        copy.effectSets.EffectSet_RAVEN_PARRING??=clone(nasodTarget.effectSet);
-      }
-      this.profiles[id]=copy;
+    this.roomOnly=roomRules!==null;
+    if(this.roomOnly){
+      // The coordinator already installed and validated the full rules. Each
+      // room owns its copy and can resolve cross-class effects on demand.
+      this.profiles=roomRules.profiles;
+    }else{
+      this.profiles={...profiles,[defaultProfession]:profiles[defaultProfession]??profile};
+      for(const [id,rawProfile] of Object.entries(this.profiles))
+        this.profiles[id]=prepareSimulationProfile(id,rawProfile,commonBuffs);
     }
     this.defaultProfession=defaultProfession;
     this.presets=clone(presets);
@@ -331,7 +343,7 @@ export class Simulation {
       criticalRuntime:nativeCritical?'original-cpp-wasm':'unavailable',manaBreakRuntime:nativeManaBreak?'original-cpp-wasm':'unavailable',
       manaBreakHoldIntent:MANA_BREAK_HOLD_INTENT_VERSION,rsLunaRule:RS_LUNA_PROJECT_VERSION });
     this.state = { schemaVersion: 1, versions: this.versions, profileId: profile.profileId,
-      profileIds:Object.fromEntries(Object.entries(this.profiles).map(([id,p])=>[id,p.profileId])),commonBuffVersion:commonBuffs?.targetVersion??null,
+      profileIds:roomRules?.profileIds??Object.fromEntries(Object.entries(this.profiles).map(([id,p])=>[id,p.profileId])),commonBuffVersion:commonBuffs?.targetVersion??null,
       sceneId: map.sceneId ?? map.id, seed: seed >>> 0 || 1,
       sourceHitSeedPolicy:SOURCE_MISS_SEED_POLICY,sourceHitSeedBase:seed>>>0||1,
       presentationRandom:{version:1,seed:seed>>>0||1,actors:{}},time: 0, step: 0,
@@ -418,6 +430,7 @@ export class Simulation {
       if(passivePolicy)for(const field of passivePolicy.unresolved)this.note('passive-gap:'+field,field,a);
     }
     this.note('fidelity-unverified', 'No target-client trace: this simulation is not an original 1:1 acceptance result');
+    if (this.roomOnly) return; // Lifecycle rooms cannot run attacks.
     if (!collisionSampler) this.note('native-helper-adapter-missing', 'Direct character attacks require the original pose/helper sampler; they emit windows but cannot hit without it');
     if (!effectSampler) this.note('native-effect-adapter-missing', 'Damage effects require the original mesh/template helper sampler; no guessed attack width is used');
     if (!defenderSampler) this.note('native-defender-adapter-missing', 'Defender uses explicit prototype INIT_BODY rectangle; original COLLISION_SPHERE sampler must be supplied for native shapes');
@@ -974,6 +987,7 @@ export class Simulation {
   }
 
   step(dt, input = {}, {snapshot = true} = {}) {
+    if(this.roomOnly)throw new Error('room-combat-step-not-supported');
     finite(dt,'dt'); if (dt <= 0 || dt > .25) throw new RangeError('step dt must be >0 and <=.25 seconds; caller owns fixed timestep');
     this.state.time += dt; this.state.step++;
     retireEffectGroupHits(this.state);

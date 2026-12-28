@@ -11,6 +11,21 @@ function fixture(){
  return {requester,frames,timers,events,document,blur(){focused=false;events.get('blur')();},focus(){focused=true;events.get('focus')();},
   fire(kind){const map=kind==='timer'?timers:frames,[id,fn]=map.entries().next().value;map.delete(id);clock+=1000/60;fn(clock);}};
 }
+test('quality observes actual foreground RAF spacing and forgets intervals across background timers',()=>{
+ const f=fixture(),samples=[];
+ function deliverAt(time){
+  f.requester.requestAnimationFrame(()=>samples.push(f.requester.foregroundFrameMs));
+  const [id,fn]=f.frames.entries().next().value;f.frames.delete(id);fn(time);
+ }
+ deliverAt(0);deliverAt(7);deliverAt(21);deliverAt(21);
+ assert.deepEqual(samples,[null,7,14,14]);
+ f.blur();
+ f.requester.requestAnimationFrame(()=>samples.push(f.requester.foregroundFrameMs));
+ f.fire('timer');f.focus();
+ deliverAt(5000);deliverAt(5007);
+ assert.deepEqual(samples.slice(-3),[null,null,7]);
+ f.requester.dispose();
+});
 test('a stranded native RAF is immediately replaced on blur, background stays60Hz and focus returns to one native RAF',()=>{
  const f=fixture(),times=[];const callback=time=>{times.push(time);f.requester.requestAnimationFrame(callback);};
  f.requester.requestAnimationFrame(callback);f.fire('raf');assert.equal(f.frames.size,1);f.blur();assert.equal(f.frames.size,0);assert.equal(f.timers.size,1);

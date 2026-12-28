@@ -1,3 +1,4 @@
+import {listenOnSafePort} from '../../tools/validation/browser-gm-remote-v34-analysis.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,mkdir} from 'node:fs/promises';
@@ -34,7 +35,7 @@ async function fixture(t,options={}){
  const credential={username:'netcode-player',password:'synthetic-fixture-password',role:'player'};
  const ctx=await createDevServer({root,accountRoot,credentials:credential,additionalCredentials:[],roomWorkers:false,
   driverFactory:async()=>{throw Error('match is not part of this fixture');},rtcIceServers:stun,...options});
- await new Promise(resolve=>ctx.server.listen(0,'127.0.0.1',resolve));
+ await listenOnSafePort(ctx.server);
  t.after(async()=>{ctx.closeStreams();ctx.online.close();ctx.server.closeAllConnections();await new Promise(resolve=>ctx.server.close(resolve));
   assert.ok(path.resolve(accountRoot).startsWith(path.resolve(output)+path.sep));await rm(accountRoot,{recursive:true,force:true});});
  const base='http://127.0.0.1:'+ctx.server.address().port;let cookie;
