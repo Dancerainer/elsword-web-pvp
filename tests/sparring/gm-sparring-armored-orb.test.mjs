@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {opening} from './rf-sparring-recovery-fixture.mjs';
+import {gmSetup} from './gm-sparring-setup.mjs';
 
 for (const seed of [1904919487,934120307]) {
   test('GM keeps her orb when the armored landing overlaps a funded Shadow Step for '+seed,async()=>{
-    const f=await opening('elder-wally-castle-center-stage4',seed,['GM','RF'],0,2875);
+    const f=await opening('elder-wally-castle-center-stage4',seed,['GM','RF'],0,2875,false,gmSetup(seed));
     const {attacker:gm,defender:rf,attack,defend,advance,map}=f;
     const orb=gm.awakening.orbs,start=gm.hp;
     assert.equal(gm.state,'RSI_JUMP_LANDING');

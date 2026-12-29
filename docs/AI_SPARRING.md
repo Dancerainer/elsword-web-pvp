@@ -19,11 +19,18 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
+## Sparring behavior in 5.496
+
+The directions below assume the fighter faces right. Reverse left and right when facing left.
+
+* **Platforms.** A fighter can reverse a dash jump (`6684` or `4486`) to reach a high platform. The controller times the turn from vertical speed and checks the floor above. It can climb away from armor, strike on the rise during a screen stop, or sidestep on the upper platform while an opponent below has MP or an Awakening bead.
+* **Closing distance.** On a clear lane the AI can use a short jump slash (`8Z2` or `82Z`) or a longer approach (`8664Z2` or `66846Z2`). A landing attack depends on actual contact. RF checks for a wall before carrying an opponent with `66ZX`. LK can use a dash push, a longer X string or Mortal Blow when the opponent is in reach and enough MP remains for a Mana Break.
+* **Armor.** The AI compares remaining armor time and health before trading. Against expiring armor it can cover the last frames with a special or extend its own protection with an armored attack. If only the opponent has lasting armor, the AI looks for a retreat.
+* **Way of the Sword.** LK and GM favor X attacks on eligible approaches to build Vitality or Gale. They can follow confirmed heavy hits with a low-cost cancel, protect a confirmed screen-stop pickup, and use X to conserve an active blue gauge. They consider Mana Break earlier while blue is active. When blue expires they allow a red cycle. In the current simulation an incoming hit can drain LK's active Vitality, while GM's active Gale does not lose points from that hit.
+
 ## Implementation and checks
 
-Policy 5.495.1 adds a landing correction to the 5.495 preview. When chasing a stationary opponent on a higher platform, LK and GM can jump before steering off a short intermediate ledge. This matters on both sides of Wally's Castle Roof.
-
-Earlier timing fixtures for an LK Mana Break and RF aerial pickups can miss their setup in both the preview and the offline integration. GM and LK also do not always reverse their jumps as expected after an opponent gets up. The focused checks below cover individual situations and do not imply that every historical input trace still passes.
+The [opening tests](../tests/sparring/openers.test.mjs) include fights in which both controllers choose every input from their team spawns. The [platform](../tests/sparring/high-jump-route.test.mjs), [pressure](../tests/sparring/pressure.test.mjs) and [sword gauge](../tests/sparring/sword-flow.test.mjs) tests isolate movement and follow-ups against specific defenses. Two GM regressions use [recorded 5.495.1 setup inputs](../tests/sparring/gm-sparring-setup.mjs) to reach an armored landing and a frozen core crossing. The current controllers take over for the decisions under test. Those checks only cover the specified situations.
 
 The offline lobby loads the [controller entry point](../packages/combat-core/sparring.mjs) on demand. The [local match](../apps/web/pvp-practice.mjs) feeds both fighters' inputs to the same combat simulation. The AI reads the previous step's events, skill availability and map geometry. It can pursue, disengage, try to catch an airborne target, extend a combo and spend MP on Mana Break. These are simulated opponents. Their decisions do not establish original-client behavior.
 

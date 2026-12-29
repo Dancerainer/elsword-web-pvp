@@ -8,7 +8,7 @@ export const packet=(held,previous)=>({held,pressed:held.filter(k=>!previous.inc
 
 // Advance both controllers from their own team spawns. Save the moment
 // before the decision for input challenges and negative controls.
-export async function opening(sceneId,seed,professions,side,at,reverse=false) {
+export async function opening(sceneId,seed,professions,side,at,reverse=false,setup) {
   const scene=assets.forScene(sceneId);
   const {map,profiles,presets,commonBuffs,versions}=scene;
   const {native,samplers}=await scene.createRuntime();
@@ -38,8 +38,9 @@ export async function opening(sceneId,seed,professions,side,at,reverse=false) {
   let events=[];
   for(let tick=1;tick<at;tick++){
     if(match.state.phase!=='fight'){events=advance();continue;}
-    events=advance({[attacker.id]:attack.input(attacker,defender,events,map),
-      [defender.id]:defend.input(defender,attacker,events,map)});
+    const live={[attacker.id]:attack.input(attacker,defender,events,map),
+      [defender.id]:defend.input(defender,attacker,events,map)};
+    events=advance(setup?setup(tick,live):live);
   }
   const initial=sim.snapshot(),round=match.snapshot();
 

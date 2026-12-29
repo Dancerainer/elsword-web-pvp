@@ -4,6 +4,7 @@ import {createSimulation} from '../../packages/combat-core/index.mjs';
 import {createSparringAI,createSparringLoadout} from '../../packages/combat-core/sparring.mjs';
 import {chooseTeamSpawns,PvpMatch} from '../../packages/pvp/index.mjs';
 import {assets} from './combat-assets.mjs';
+import {gmSetup} from './gm-sparring-setup.mjs';
 
 const scene=assets.forScene('elder-wally-castle-center-stage4');
 const {map,profiles,presets,commonBuffs,versions}=scene;
@@ -11,6 +12,7 @@ const {native,samplers}=await scene.createRuntime();
 
 test('GM crosses a frozen Raven to bypass the core guard and force a break with normals',()=>{
   const seed=934120307;
+  const setup=gmSetup(seed,true);
   const players=['GM','RF'].map((professionId,i)=>({id:i?'practice-model-1':'player',
     team:i,professionId,loadout:createSparringLoadout(professionId)}));
   const spawn=chooseTeamSpawns(map,players);
@@ -37,7 +39,7 @@ test('GM crosses a frozen Raven to bypass the core guard and force a break with 
   let prior=[];
   for(let f=1;f<5715;f++) {
     if (match.state.phase!=='fight') {events=step(null);continue;}
-    const inputs=play();
+    const inputs=setup(f,play());
     // Replay the earlier Awakening that led to the core crossing.
     // The live policy now saves this orb as Raven starts Shadow Step.
     if (f===2876) {

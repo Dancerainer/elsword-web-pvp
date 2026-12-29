@@ -89,6 +89,7 @@ import {gmPaidUpperJab} from './gm-sparring-paid-upper-jab.mjs';
 import {gmCanCatchLkLanding,gmMeetLkAboveLip,gmPaidRampIntercept,gmHopLandingDash,gmCarrySlideToLip} from './gm-sparring-landing-dash-z.mjs';
 import {SKILL_FREE_STATES, SKILL_SLOT_KEYS, ordinaryAwakeningKeys} from './skill-availability.mjs';
 import {createRfSparringNavigation} from './rf-sparring-navigation.mjs';
+import {createSwordFlow,protectBlue} from './sword-sparring-flow.mjs';
 import {armorRetreatKeys, createLkThreatenedClimb, createSparringDisengage} from './sparring-disengage.mjs';
 import {createSparringBreakAdvantage} from './sparring-break-advantage.mjs';
 import {createSwordSparringJuggle,gmKeepsStepPressure} from './sword-sparring-juggle.mjs';
@@ -2342,10 +2343,11 @@ function createGmShelfLift() {
   return {keys,reset};
 }
 
-export function createSwordSparringAI(professionId, {skillAvailability, seed, combatProfile}) {
+export function createSwordSparringAI(professionId, {skillAvailability, seed, combatProfile, adjustIntent}) {
   const ids = skills[professionId];
   if (!ids) throw new Error('Unrecognized sword sparring profession');
   const lord = professionId === 'LK';
+  const swordFlow=createSwordFlow(lord,cast);
   const drillClimb=lord ? createLkDrillClimb() : null;
   const turnSlash = lord ? createLkTurnSlash(slotFor) : null;
   const redJabExit = lord ? null : createGmRedJabExit();
@@ -2502,6 +2504,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     ravenGuardCross?.reset();
     ravenTurnCatch?.reset();
     navigation.reset();
+    swordFlow.reset();
     disengage.reset();
     threatenedClimb?.reset();
     rearShelf?.reset();
@@ -3389,7 +3392,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
       else if ((!lord && self.wayOfSword?.state === -2) || hp <= .25 || (lord && hp<=.30 && self.state==='RSI_DAMAGE_GROGGY' && self.mp>=reserve) ||
           (lord && ravenBreakSerial!=null && ravenBreakSerial===opponent.stateSerial &&
             lkCanStartDuringDrill(self,opponent,gap)) ||
-          self.mp >= Math.max(reserve,self.mpMax*(hp > .55 ? .60 : .45)) ||
+          protectBlue(self,opponent) || self.mp >= Math.max(reserve,self.mpMax*(hp > .55 ? .60 : .45)) ||
           upcomingJab ||
           (lord && (lkTiming.holdOnLanding(self,opponent,frame,map) || anticipateWeaponCrash(self,opponent))) ||
           ((!lord || opponent.state==='RSI_DASH_COMBO_X') && anticipateKnightFollowup(self,opponent))) breakHeld = true;
@@ -6773,6 +6776,8 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     held=smashCross?.keys(self,opponent,map,frame,previous,held,cast)??held;
     if (lord) held=coverShadowExit(self,opponent,map,previous,combatProfile)??held;
     if (!lord) held=gmPaidCrossing(self,opponent,previous,held,activeBreakAdvantage,cast)??held;
+    held=swordFlow.keys(self,opponent,map,frame,previous,held,events) ?? held;
+    if (adjustIntent) held=adjustIntent(self,opponent,map,frame,previous,held,events);
     const pressed=held.filter(key=>!previous.includes(key));
     const released=previous.filter(key=>!held.includes(key));
     previous=held;

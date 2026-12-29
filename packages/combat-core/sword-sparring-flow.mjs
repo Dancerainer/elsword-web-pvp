@@ -1,0 +1,152 @@
+import {normalFloor} from './sparring-lane-navigation.mjs';
+
+// With a fresh gauge, a red command banks points toward blue.
+// Protect a substantial red investment after Vitality or Gale runs out.
+export function prefersBlueOpener(self) {
+  const meter=self.wayOfSword;
+  if (!meter || (self.professionId!=='LK' && self.professionId!=='GM') || meter.state===2) return false;
+  return meter.state===-2 || meter.point >= (self.wayOfSwordLimits?.destruction ?? 0)*.25;
+}
+
+// Both classes profit from spending less time in a blue-mode juggle.
+// Only LK loses meter to incoming hits. Preserve a little more MP for GM.
+export function protectBlue(self,opponent) {
+  if (self.wayOfSword?.state!==2 || !self.state.startsWith('RSI_DAMAGE_') ||
+      self.invincible || self.superArmor || self.forceInvincible>0 ||
+      self.knockdown?.activated || self.manaBreak?.pendingDown || self.manaBreak?.active ||
+      self.knockdown?.now>=self.knockdown?.max || opponent.hp<=0) return false;
+  const reserve=self.manaBreak.minimumCharge;
+  return self.mp>=reserve+(self.professionId==='GM'?25:0);
+}
+
+const wait=new Set(['RSI_WAIT','ESSI_SWORD_WAIT']);
+const groundedReturn=new Set([...wait,'RSI_WALK','RSI_JUMP_LANDING','RSI_DASH_JUMP_LANDING','RSI_DASH_JUMP_POWER_LANDING']);
+const stage=new Map([
+  ['RSI_COMBO_X',1],['RSI_COMBO_XX',2],['ESI_COMBO_XX',2],
+  ['RSI_COMBO_XXX',3],['ESI_COMBO_XXX',3],
+]);
+
+// On level ground, X attacks charge blue, spend red, or preserve an
+// already active blue gauge. Leave ledges and launch conversions to the
+// normal juggle planner. Stop before a new hit would knock the target down.
+function clearLane(self,foe,map,lord,sweep=false) {
+  if (!self.grounded || !foe.grounded || self.lineId==null || self.lineId!==foe.lineId ||
+      Math.abs(self.y-foe.y)>10 || Math.abs(self.z-foe.z)>20) return false;
+  const kd=foe.knockdown;
+  if (!kd || !(kd.max>0)) return false;
+  if (!sweep && kd.max-kd.now-(kd.pending??0)<=(lord?58:43)) return false;
+  const floor=map?.lines?.find(l=>l.lineId===self.lineId);
+  if (!floor || !normalFloor(floor) || Math.abs(floor.start[1]-floor.end[1])>8 ||
+      Math.abs(floor.start[2]-floor.end[2])>25) return false;
+  const dir=self.facing;
+  const edge=Math.max(dir*floor.start[0],dir*floor.end[0]);
+  // A wall retains the slide. Only use this shorter runway for GM's
+  // knockdown reduction or LK's heavy string with blue progress.
+  const wallRoute=sweep ? kd.now>=kd.max*.45 : lord && self.wayOfSword.point>0;
+  if (wallRoute && edge-dir*foe.x<180) {
+    const wall=dir>0?map.bounds?.max:map.bounds?.min;
+    return Math.abs(dir*wall?.[0]-edge)<2;
+  }
+  return edge-dir*foe.x>(lord?360:780);
+}
+
+export function createSwordFlow(lord,cast) {
+  let route, seekRed, lastMode, next, sweep, pickup;
+  function reset() {
+    route=null;
+    seekRed=false;
+    lastMode=null;
+    pickup=null;
+    sweep=null;
+    next=0;
+  }
+  reset();
+  function cancel() { route=null; sweep=null; return null; }
+
+  function keys(self,foe,map,frame,previous,held,events) {
+    const mode=self.wayOfSword?.state;
+    if (lastMode===2 && mode!==2) seekRed=true;
+    if (mode===-2 || mode===2) seekRed=false;
+    lastMode=mode;
+    // Leave a confirmed screen-stop conversion to the free pickup planner
+    // through the landing jab and its follow-ups. Release on escape.
+    if (foe.worldStop>0 && foe.sourceStopQueues?.world?.at(-1)?.sourceId===self.id)
+      pickup=foe.id;
+    if (pickup!=null && pickup===foe.id && (foe.worldStop>0 || foe.state.startsWith('RSI_DAMAGE')))
+      return cancel();
+    pickup=null;
+    if (mode==null || self.hp<=0 || foe.hp<=0 || !self.grounded || self.skillId!=null ||
+        self.buffControls?.attackBlock || self.buffControls?.inputBlock || self.inputLock>0 ||
+        self.manaBreak?.active || self.manaBreak?.pendingDown || foe.superArmor || foe.invincible ||
+        foe.forceInvincible>0 || foe.knockdown?.activated || foe.manaBreak?.active ||
+        foe.manaBreak?.pendingDown || foe.wayOfSword?.state===-2) return cancel();
+
+    const gap=(foe.x-self.x)*self.facing;
+    const reserve=self.manaBreak.minimumCharge;
+    if (!route) {
+      // GM's ZZZX removes knockdown while banking blue. LK's similarly
+      // named fourth slash has a different sword type and reaction.
+      if (!lord && self.state==='ESI_COMBO_ZZZ' && gap>0 && gap<140 && !seekRed &&
+          (prefersBlueOpener(self) || mode===2) && clearLane(self,foe,map,lord,true) &&
+          /^RSI_DAMAGE_BIG_(FRONT|BACK)$/.test(foe.state)) {
+        if (events.some(e=>e.type==='hit' && e.actorId===self.id && e.targetId===foe.id &&
+            e.origin?.state===self.state && e.amount>0 && !e.guarded && !e.countered))
+          sweep=self.stateSerial;
+        if (sweep===self.stateSerial) return previous.includes('X')?[]:['X'];
+      } else sweep=null;
+      if (frame<next || seekRed || !groundedReturn.has(self.state) ||
+          self.hitStop>0 || self.worldStop>0 || self.canNotAttackTime>0 ||
+          gap<32 || gap>135 || previous.includes('X') || foe.hp<foe.hpMax*.14 ||
+          !(prefersBlueOpener(self) || mode===2 && self.mp>=reserve+60)) return null;
+      const still=gap<=115 && wait.has(foe.state) && Math.abs(foe.vx)<10 && !foe.worldStop;
+      // A fresh grounded jab after a slash cancel can be exchanged for X.
+      // Never change the dash launcher or the landing jab on a falling foe.
+      const locked=held.includes('Z') && /^RSI_DAMAGE_(SMALL|BIG)_(FRONT|BACK)$/.test(foe.state) &&
+        (foe.state.includes('_BIG_') || (gap<=105 && foe.stateTime<.16));
+      if (!still && !locked || !clearLane(self,foe,map,lord)) return null;
+      const pressure=foe.mp>=foe.manaBreak?.minimumCharge;
+      const affordable=name=>cast(self,name,reserve,40);
+      const debuff=lord?'armorBreak':'powerBreak';
+      const attack=lord && pressure && affordable('impact') ? 'impact' :
+        affordable(debuff) ? debuff : lord && affordable('impact') ? 'impact' : null;
+      route={target:foe.id,dir:self.facing,floor:self.lineId,start:frame,attack,hits:0};
+      next=frame+150;
+      return ['X'];
+    }
+    if (frame-route.start>105 || self.lineId!==route.floor || route.target!==foe.id ||
+        self.facing!==route.dir || gap<0 || gap>260 || Math.abs(self.z-foe.z)>30) return cancel();
+    const depth=stage.get(self.state);
+    const forward=route.dir>0?'RIGHT':'LEFT';
+    if (!depth) {
+      const launch=!lord && !route.attack && route.hits===2 && self.state==='RSI_DASH';
+      cancel();
+      // The low-MP spinning XX leaves enough recovery for a buffered
+      // escape. Re-enter with dash Z and let the juggle planner lift later.
+      return launch?[forward,'Z']:null;
+    }
+    for (const event of events) {
+      if (event.type!=='hit' || event.actorId!==self.id || event.targetId!==foe.id ||
+          event.origin?.kind!=='character' || event.origin.state!==self.state) continue;
+      if (event.guarded || event.countered || !(event.amount>0)) return cancel();
+      route.hits++;
+    }
+    if (self.hitStop>0 || self.worldStop>0) return [];
+    if (route.hits===0) return [];
+    const tossing=!lord && depth===3 && route.hits>=4 && foe.state.startsWith('RSI_DAMAGE_AIR_FLY_');
+    if (!tossing && (!foe.grounded || foe.lineId!==route.floor ||
+        !/^RSI_DAMAGE_BIG_(FRONT|BACK)$/.test(foe.state))) return cancel();
+    if (depth===1 || depth===2 && route.attack)
+      return route.hits>=depth && !previous.includes('X')?['X']:[];
+    if (depth===2) {
+      if (!lord && route.hits===2 && !previous.includes(forward)) return [forward];
+      return [];
+    }
+    // Power Break intercepts the second hit of GM's XXX before the
+    // launch carries the opponent out of reach. LK cancels the third hit.
+    if (route.hits<(lord?3:4)) return [];
+    const input=cast(self,route.attack,reserve,40);
+    if (input) { cancel(); return input; }
+    return [];
+  }
+  return {keys,reset};
+}

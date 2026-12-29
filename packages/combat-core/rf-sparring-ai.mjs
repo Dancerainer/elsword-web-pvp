@@ -2631,7 +2631,7 @@ function createFrozenRearSpike() {
 
 
 /** One controller per duel. All times are fight ticks at the existing 60 Hz input rate. */
-export function createRfSparringAI({skillAvailability, seed, combatProfile}) {
+export function createRfSparringAI({skillAvailability, seed, combatProfile, adjustIntent}) {
   const shelfLift = createRfShelfLift();
   const armoredDash = createRfArmoredDash();
   const openingPulse = createOpeningBreakPulse();
@@ -2971,7 +2971,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile}) {
   reset();
 
   let allowOpening=false;
-  function packet(keys) {
+  function finishPacket(keys) {
     const held = [...new Set(keys)].filter(key=>key!=='AWAKEN' || allowOpening);
     const pressed = held.filter(key => !previous.includes(key));
     const released = previous.filter(key => !held.includes(key));
@@ -6448,6 +6448,9 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile}) {
     reset,
     input(self, opponent, events = [], map) {
       tick++;
+      const packet = keys => finishPacket(adjustIntent
+        ? adjustIntent(self,opponent,map,tick,previous,keys,events)
+        : keys);
       const fallStep=priorJump && priorJump.target===opponent.id && priorJump.action===opponent.stateSerial
         ? priorJump.vy-opponent.vy : 0;
       priorJump=opponent.state==='RSI_DASH_JUMP' && !opponent.hitStop && !opponent.worldStop

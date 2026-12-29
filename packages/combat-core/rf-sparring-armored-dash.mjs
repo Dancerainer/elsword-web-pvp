@@ -13,9 +13,14 @@ function protectedTarget(actor) {
     actor.knockdown?.activated || actor.manaBreak?.pendingDown || recovering.test(actor.state);
 }
 
-function floorWall(self, opponent, map) {
+function floorWall(self, opponent, map, gap) {
   const wall = (self.facing > 0 ? map?.bounds?.max : map?.bounds?.min)?.[0];
-  if (!Number.isFinite(wall) || Math.abs(wall - opponent.x) > 185) return null;
+  // A stationary target can be carried farther when the blade starts
+  // at reach. Keep the short wall check for a moving or escaping target.
+  const carry = gap >= 350 && gap <= 445 && opponent.state === 'RSI_WAIT' &&
+    Math.abs(opponent.vx) < 1 && opponent.mp < 14 && opponent.wayOfSword?.state !== -2 &&
+    Math.abs(opponent.y - self.y) < 8 && Math.abs(opponent.z - self.z) < 20;
+  if (!Number.isFinite(wall) || Math.abs(wall - opponent.x) > (carry ? 300 : 185)) return null;
   const floor = map.lines?.find(line => line.lineId === self.lineId);
   const enabled = floor?.nativeFields?.ENABLE ?? floor?.ENABLE;
   if (![0, 'LT_NORMAL', 'LINE_TYPE.LT_NORMAL'].includes(lineType(floor)) ||
@@ -48,7 +53,7 @@ export function createRfArmoredDash() {
       if (paused || self.state !== 'RSI_DASH' || !self.grounded || !opponent.grounded ||
           self.lineId == null || self.lineId !== opponent.lineId || Math.abs(dy) > 48 || dz > 45 ||
           dx < 125 || dx > 465 || opponent.skillId != null || previous.includes('Z')) return null;
-      const wall = floorWall(self, opponent, map);
+      const wall = floorWall(self, opponent, map, dx);
       if (wall === null) return null;
       route = {phase: 'blade', wall, line: self.lineId, facing: self.facing, effect: null, launched: false};
       return [forward, 'Z'];
