@@ -32,7 +32,7 @@ function drill(setup,dir,wall=false) {
       facing:wall?dir:-dir,vx:wall?0:-73*dir,vy:-633});
     let prev=[],events=[],attempts=0,escaped=false,minimum=me.mp,recovered=false;
     const hits=[],casts=[];
-    for(let i=0;i<135;i++) {
+    for(let i=0;i<(wall?135:185);i++) {
       const frozen=foe.worldStop>0;
       const input=giveUp?packet([]):ai.input(me,foe,events,map);
       const held=i%2===phase?[roll.key]:[];
@@ -48,14 +48,16 @@ function drill(setup,dir,wall=false) {
             e.amount>0 && e.origin?.state) hits.push([e.origin.state,i,frozen,me.lineId,foe.lineId]);
       }
       if(hits.length && !foe.state.startsWith('RSI_DAMAGE_'))recovered=true;
-      if(escaped || hits.at(-1)?.[0]==='RSI_COMBO_ZZXX')break;
+      if (!wall && hits.length && /^RSI_DAMAGE_(?:AIR_DOWN_LANDING|STANDUP)/.test(foe.state))recovered=true;
+      if (escaped || (wall?hits.at(-1)?.[0]==='RSI_COMBO_ZZXX':
+          hits.at(-1)?.[0]==='RSI_COMBO_ZZ' && hits.at(-1)[3]===4))break;
     }
     return {hits,casts,attempts,escaped,minimum,recovered};
   };
 }
 
 for(const dir of [1,-1]) {
-  test('Awakened RF keeps a falling second cut on the short deck before Roll, direction '+dir,async()=>{
+  test('Awakened RF catches a falling cut and chases ZZXX to the upper deck before Roll, direction '+dir,async()=>{
     const floor=dir>0?6:5;
     const run=drill(await fixture('elder-wally-castle-center-stage4',floor),dir);
     for(const phase of [0,1]) {
@@ -70,7 +72,14 @@ for(const dir of [1,-1]) {
         // A core can supply the contact on the initial grounded jab.
         const second=r.hits.find(h=>h[0]==='RSI_COMBO_ZZ');
         assert.deepEqual(second?.slice(3),[floor,floor],msg);
-        assert.deepEqual(r.hits.slice(-2).map(h=>h[0]),['RSI_COMBO_ZZX','RSI_COMBO_ZZXX'],msg);
+        const launch=r.hits.findIndex(h=>h[0]==='RSI_COMBO_ZZXX');
+        assert.ok(launch>0,msg);
+        assert.equal(r.hits[launch-1][0],'RSI_COMBO_ZZX',msg);
+        // RF drops one step during the launch. His high jump must catch
+        // the victim before knockdown and carry both fighters upstairs.
+        assert.equal(r.hits[launch+1]?.[0],'RSI_JUMP_COMBO_Z',msg);
+        assert.equal(r.hits.at(-1)[0],'RSI_COMBO_ZZ',msg);
+        assert.deepEqual(r.hits.at(-1).slice(3),[4,4],msg);
       }
     }
   });

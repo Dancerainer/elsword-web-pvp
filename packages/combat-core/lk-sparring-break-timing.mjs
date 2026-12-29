@@ -135,14 +135,22 @@ export function createLkBreakTiming() {
     if (foe.professionId!=='RF' || foe.skillId!==24204 || !self.grounded || !foe.grounded ||
         self.lineId==null || self.lineId!==foe.lineId || gap<=0 || gap>130 ||
         Math.abs(self.y-foe.y)>20 || Math.abs(self.z-foe.z)>35 ||
-        self.mp<Math.max(self.manaBreak.minimumCharge,threshold-6) || self.mp>=threshold ||
+        self.mp<Math.max(self.manaBreak.minimumCharge,threshold-6) ||
         self.hp<self.hpMax*.65 || self.superArmor || self.invincible || self.forceInvincible>0 ||
         self.hitStop>0 || self.worldStop>0 || self.knockdown?.activated ||
         self.manaBreak.charge>0 || self.manaBreak.noDetonation || self.buffControls?.manaBreakBlock) return false;
-    if (foe.state==='RSI_PARRYING_SMALL' && foe.core?.phase==='guard')
-      return foe.animationTime>=.055 && foe.animationTime<=.24 &&
+    // A blocked jab does not stop an outgoing Weapon Crash. With the
+    // full reserve already available, brace as soon as the Core guard
+    // animates. Waiting for damage misses the second X or third Z, and
+    // releasing during guard loses that same hit if Raven delays it.
+    // Leave Iron Body available to cleanse during the counterattack.
+    if (foe.state==='RSI_PARRYING_SMALL' && foe.core?.phase==='guard') {
+      const brace=self.mp>=threshold ? self.cooldowns?.[21218]>.75 && self.facing===-foe.facing && foe.animationTime>0 :
+        foe.animationTime>=.055;
+      return brace && foe.animationTime<=.24 &&
         (self.state==='RSI_COMBO_Z' || self.state==='RSI_COMBO_ZZ' && self.manaBreak.holdIntent?.z>0);
-    return self.state==='RSI_DAMAGE_BIG_BACK' && foe.state==='RSI_A_ROT_WEAPON_BREAK' &&
+    }
+    return self.mp<threshold && self.state==='RSI_DAMAGE_BIG_BACK' && foe.state==='RSI_A_ROT_WEAPON_BREAK' &&
       foe.animationTime>=.56 && foe.animationTime<.65 && foe.core?.phase==='attack';
   }
   reset();

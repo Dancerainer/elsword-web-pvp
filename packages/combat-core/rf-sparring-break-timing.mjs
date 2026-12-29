@@ -1,4 +1,5 @@
 import {joinedFloor,normalFloor} from './sparring-lane-navigation.mjs';
+import {IMPACT_SMASH} from './sparring-break-standup.mjs';
 
 const powerBreak = 28203;
 const ready = (foe,skill) => foe.mp>=40 && !(foe.cooldowns?.[skill]>0) &&
@@ -6,7 +7,7 @@ const ready = (foe,skill) => foe.mp>=40 && !(foe.cooldowns?.[skill]>0) &&
 
 function canRetapImpact(self,foe,map) {
   const gap=(self.x-foe.x)*foe.facing;
-  if (foe.professionId==='LK' && foe.skillId===21203 &&
+  if (foe.professionId==='LK' && foe.skillId===IMPACT_SMASH &&
       self.state==='RSI_DAMAGE_GROGGY' && self.grounded && foe.grounded &&
       self.lineId!=null && foe.lineId!=null && self.lineId!==foe.lineId &&
       gap>=225 && gap<=345 && foe.y-self.y>=205 && foe.y-self.y<=275 &&
@@ -156,6 +157,28 @@ export function retapRfBreak(self,foe,map) {
     ready(foe,powerBreak);
 }
 
+// When the stun ends below the caster, a running drop can connect
+// on the first affordable break. Keep Z down. Start a second, later
+// hold while the caster is still recovering, then give up Z only after
+// seeing a high ascent. Both keys use the normal independent input clocks.
+function underSmash(self,knight,map,previous) {
+  const gauge=self.manaBreak;
+  if (!self.grounded || !knight.grounded || self.lineId==null || knight.lineId==null ||
+      self.lineId===knight.lineId || self.state!=='RSI_DAMAGE_GROGGY' || knight.skillId!==IMPACT_SMASH ||
+      self.hp<self.hpMax*.45 || self.mp<Math.max(gauge.minimumCharge+60,self.mpMax*.60) ||
+      self.hitStop>0 || self.worldStop>0 || self.superArmor || self.invincible || self.forceInvincible>0 ||
+      gauge.charge>0 || gauge.holdIntent?.x>0 || Math.round(60*gauge.holdIntent?.z)!==24 ||
+      !previous.includes('Z') || Math.abs(self.z-knight.z)>25 ||
+      knight.y-self.y<210 || knight.y-self.y>270) return false;
+  const gap=(self.x-knight.x)*knight.facing;
+  if (gap<220 || gap>345) return false;
+  const base=map?.lines?.find(line=>line.lineId===self.lineId);
+  const lip=map?.lines?.find(line=>line.lineId===knight.lineId);
+  if (!normalFloor(base) || !normalFloor(lip)) return false;
+  const edge=knight.facing>0 ? lip.end[0] : lip.start[0];
+  return (self.x-edge)*knight.facing>0 && Math.abs(lip.end[1]-lip.start[1])<10;
+}
+
 // A stunned Raven can fall from the knight's ledge to the bottom
 // deck. A direct drop and a jump via the upper shelf reach him at
 // different times. Hold Z for the fast route and briefly overlap X
@@ -169,8 +192,12 @@ export function createRfImpactHold() {
         gauge.pendingDown || gauge.active || self.knockdown?.activated || self.buffControls?.manaBreakBlock ||
         !self.state.startsWith('RSI_DAMAGE_')) return reset();
     if (plan && (tick!==plan.last+1 || plan.target!==knight.id)) reset();
+    if (!plan && underSmash(self,knight,map,previous)) {
+      plan={last:tick,start:tick,target:knight.id,base:self.lineId,lip:knight.lineId,below:true};
+      return ['Z','X'];
+    }
     if (!plan) {
-      if (self.state!=='RSI_DAMAGE_GROGGY' || knight.skillId!==21203 ||
+      if (self.state!=='RSI_DAMAGE_GROGGY' || knight.skillId!==IMPACT_SMASH ||
           self.grounded || !knight.grounded || self.hp<self.hpMax*.60 ||
           self.mp<Math.max(gauge.minimumCharge+60,self.mpMax*.6) || self.hitStop>0 || self.worldStop>0 ||
           self.superArmor || self.invincible || self.forceInvincible>0 || !previous.includes('Z') ||
@@ -193,7 +220,22 @@ export function createRfImpactHold() {
       return ['Z'];
     }
     plan.last=tick;
-    if (plan.slow) return ['X'];
+    if (plan.slow) return previous.includes('X') ? ['X'] : reset();
+    if (plan.below) {
+      // Keep the original clock through a low jump, a feint or a fast
+      // descent. Decide before X can inherit the existing charge.
+      const held=Math.round(60*gauge.holdIntent?.x);
+      if (!previous.includes('Z') || !previous.includes('X') || self.hp<self.hpMax*.45 ||
+          self.state!=='RSI_DAMAGE_GROGGY' || !self.grounded || self.lineId!==plan.base ||
+          knight.skillId!=null && knight.skillId!==IMPACT_SMASH || knight.state==='RSI_JUMP_DOWN' ||
+          held>28 || tick-plan.start>28) return reset();
+      if (held<27) return ['Z','X'];
+      if (knight.state!=='RSI_JUMP_UP' || knight.grounded || knight.vy<500 ||
+          knight.y-self.y<500 || knight.lastTouchLineId==null || knight.lastTouchLineId===plan.lip ||
+          Math.abs(knight.z-self.z)>30 || gauge.charge>=gauge.minimumCharge*.55) return reset();
+      plan.slow=true;
+      return ['X'];
+    }
     if (tick-plan.start<23) return ['Z'];
     // One tick less fall time can leave RF about to re-tap Z. Start X
     // two packets before Z would come back, enough for the landing jab.
@@ -201,7 +243,7 @@ export function createRfImpactHold() {
     if (plan.shallow && tick-plan.start===23 &&
         !canRetapImpact(self,knight,map)) return reset();
     if (tick-plan.start>38 || self.state!=='RSI_DAMAGE_GROGGY' || self.lineId!==plan.base ||
-        self.hp<self.hpMax*.60 || knight.state==='RSI_JUMP_DOWN' || knight.skillId!=null && knight.skillId!==21203)
+        self.hp<self.hpMax*.60 || knight.state==='RSI_JUMP_DOWN' || knight.skillId!=null && knight.skillId!==IMPACT_SMASH)
       return reset();
     if (knight.state==='RSI_JUMP_UP' && knight.vy>1000 && knight.lastTouchLineId===plan.lip &&
         previous.includes('X') && gauge.charge<20 && knight.y-self.y>245) {

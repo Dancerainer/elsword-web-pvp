@@ -46,3 +46,19 @@ export async function opening(sceneId,seed,professions,side,at,reverse=false,set
 
   return {map,attacker,defender,sim,match,policy,advance,attack,defend,events,initial,round};
 }
+
+// RF's previous roof rush committed to one dash jump before attacking.
+// Keep that challenge independent of how early today's RF intercepts X.
+// Both fighters still start at team spawns with their normal resources.
+export function roofRush(direction,jump,slash) {
+  const forward=direction>0?'RIGHT':'LEFT';
+  let tick=0,last=[];
+  return {input(){
+    const t=tick++;
+    const held=t===2 || t>slash ? [] : t===jump ? [forward,'UP'] :
+      t===slash ? [forward,'Z'] : [forward];
+    const next=packet(held,last);
+    last=held;
+    return next;
+  }};
+}

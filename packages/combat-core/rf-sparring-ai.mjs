@@ -1,4 +1,5 @@
 import {createRfShelfLift} from './rf-sparring-shelf-lift.mjs';
+import {createAirMeet} from './rf-sparring-air-meet.mjs';
 import {createRfWakeCross} from './rf-sparring-wake-cross.mjs';
 import {createStoppedSlash} from './sparring-stopped-slash.mjs';
 import {createRisingShelfCatch} from './rf-sparring-rising-shelf.mjs';
@@ -52,9 +53,10 @@ import {createSwitchbackExit} from './sparring-switchback.mjs';
 import {createBreakRetap} from './sparring-break-retap.mjs';
 import {createWakeupMobility} from './sparring-wakeup-mobility.mjs';
 import {createCrossingJump} from './sparring-crossing-jump.mjs';
+import {createUpperReturn} from './rf-sparring-upper-return.mjs';
 import {createRavenShelfCarry} from './rf-sparring-shelf-carry.mjs';
 import {createFrozenLanding} from './rf-sparring-frozen-step-catch.mjs';
-import {createRavenStopLanding} from './rf-sparring-awakening-landing.mjs';
+import {createRavenStopLanding,uphillStopRush} from './rf-sparring-awakening-landing.mjs';
 import {createFrozenAirRun,createTierIntercept,createHighIntercept,frozenJabKeys,holdForCrossing} from './rf-sparring-frozen-air-run.mjs';
 import {createRisingStepCatch,createInsetAwakening,createFrozenRun,createHighKnightCut,createLowRisingCatch,inOpeningReach,holdFrozenSlash} from './rf-sparring-frozen-run.mjs';
 import {createPaidRollRun} from './sparring-paid-roll-run.mjs';
@@ -2633,6 +2635,7 @@ function createFrozenRearSpike() {
 /** One controller per duel. All times are fight ticks at the existing 60 Hz input rate. */
 export function createRfSparringAI({skillAvailability, seed, combatProfile, adjustIntent}) {
   const shelfLift = createRfShelfLift();
+  const airMeet = createAirMeet();
   const armoredDash = createRfArmoredDash();
   const openingPulse = createOpeningBreakPulse();
   const impactHold = createRfImpactHold();
@@ -2676,6 +2679,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
   const burstRetreat=createRavenBurstRetreat();
   const burstLanding=createRavenBurstLanding();
   const springCounter=createRavenSpringCounter();
+  const upperReturn=createUpperReturn();
   const shelfCarry=createRavenShelfCarry();
   const frozenLanding=createFrozenLanding();
   const stopLanding=createRavenStopLanding();
@@ -2821,6 +2825,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
     burstRetreat.reset();
     burstLanding.reset();
     springCounter.reset();
+    upperReturn.reset();
     shelfCarry.reset();
     frozenLanding.reset();
     stopLanding.reset();
@@ -2840,6 +2845,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
     tick = approachTicks = 0;
     approachDirection = null;
     shelfLift.reset();
+    airMeet.reset();
     pendingBladeX = null;
     burstReturn=null;
     burstJab=null;
@@ -6488,6 +6494,12 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
       // break reserve on a counter to the previous exchange.
       if (swordApproach.confirmed(self,opponent,tick,events)) incomingPressure=0;
       const keys=choose(self,opponent,events,map);
+      if (awaitingAwakeningCatch && opponent.worldStop>0) {
+        const run=uphillStopRush(self,opponent,map,previous);
+        if (run) return packet(run);
+      }
+      const meeting=airMeet.keys(self,opponent,tick,previous,keys,events);
+      if (meeting) return packet(meeting);
       const lift=shelfLift.keys(self,opponent,map,tick,previous,keys,affordable,xCrash);
       if (lift) return packet(lift);
       const turnSlash=shelfTurnSlash.keys(self,opponent,map,tick,previous,events,
@@ -6526,6 +6538,8 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
             return packet(self.state==='RSI_WALK' && self.vx*dir>0 && previous.includes(forward)?[]:[forward]);
         }
       }
+      const reboundKeys=upperReturn.keys(self,opponent,map,tick,events,previous);
+      if (reboundKeys!==null)return packet(reboundKeys);
       const carry=shelfCarry.keys(self,opponent,map,tick,events,previous);
       if (carry!==null)return packet(carry);
       // A dash-jump landing resumes the dash first. Keep the Up edge

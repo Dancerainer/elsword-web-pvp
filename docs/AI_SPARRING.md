@@ -19,7 +19,7 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.498
+## Sparring behavior in 5.499
 
 The directions below assume the fighter faces right. Reverse left and right when facing left.
 
@@ -45,6 +45,16 @@ RF checks where a frozen target will land. Near a short ledge a vertical Z can k
 After a grounded dash ZZ, GM can delay the next jab by up to eight ticks if the opponent already has a payable Mana Break and enough hit stun remains. Releasing the charge ends the extra wait. This choice depends on spacing, the current stagger, health, MP and floor geometry.
 
 The [crossing tests](../tests/sparring/lk-gm-sword-openers.test.mjs) start at the team spawns and give the defender extra MP only after a real attack connects. Separate tests cover [frozen ledges and walls](../tests/sparring/rf-sparring-awaken-ledge.test.mjs), [Drastic Charge](../tests/sparring/sparring-charge-escape.test.mjs) and [Mana Break timing](../tests/sparring/gm-sparring-tempo.test.mjs).
+
+### Interceptions and recovery on the roof
+
+When RF and a sword fighter dash jump toward each other, RF estimates their separation at the first active frames of Z. A confirmed hit can lead to a second rising slash. RF can jab on landing or let the dash slow down while a higher target falls. The [air interception tests](../tests/sparring/rf-sparring-air-meet.test.mjs) cover both approaches. The earlier RF rush is still a fixed input challenge for LK and GM on the roof.
+
+Against a dash frozen on a connected uphill ramp, RF can run in with `66X` and follow with normal attacks. The [ramp test](../tests/sparring/rf-sparring-uphill-stop.test.mjs) starts Roll attempts once the freeze begins. There is still a chance to move during Awakening startup. On a different layout in Wally's Castle Center, ZZXX can send LK toward a higher platform as RF loses footing. If the floors line up, RF drops to the step below, reverses a dash jump and presses Z on the way up. The landing jab requires actual contact.
+
+RF can hold Z through a fast drop after Impact Smash. With enough HP and MP, RF can overlap X and release Z only after LK commits to a high jump above the next platform. The [two routes](../tests/sparring/rf-sparring-impact-hold.test.mjs) exercise the normal charge and payment rules. While Iron Body is on cooldown, a healthy LK with a full reserve can [brace for Weapon Crash](../tests/sparring/lk-sparring-core-break.test.mjs) when the Nasod Core guards a close jab. This can prevent another hit, although delayed attacks may increase the cost.
+
+RF can use a retreating dash jump to reach an [outer shelf](../tests/sparring/rf-sparring-outer-shelf.test.mjs) while an armored GM starts Drastic Charge on the downhill approach. This route requires a connected ramp behind RF and room to land on the elevated platform ahead.
 
 ## Implementation and checks
 

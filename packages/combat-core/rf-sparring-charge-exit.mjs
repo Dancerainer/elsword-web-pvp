@@ -231,6 +231,27 @@ export function createRfShelfTurns() {
   return {keys,reset};
 }
 
+// A rush from the descending ramp can reach the end of this floor
+// before RF can turn around. Carry the existing dash to a side shelf
+// while the blade is still winding up. Leave other exits to the caller.
+function outsideLanding(self,foe,map) {
+  const dir=self.facing;
+  if (foe.professionId!=='GM' || foe.state!=='ESI_A_SGM_DRASTIC_CHARGE_START' ||
+      foe.skillId!==28206 || !foe.superArmor || !foe.grounded || foe.facing!==dir ||
+      self.buffControls?.jumpBlock || self.lineId==null || Math.abs(foe.z-self.z)>25) return false;
+  const gap=(self.x-foe.x)*dir;
+  if (gap<345 || gap>545 || foe.y-self.y<0 || foe.y-self.y>55) return false;
+  const floor=map.lines.find(l=>l.lineId===self.lineId);
+  if (!normalFloor(floor) || Math.abs(floor.end[1]-floor.start[1])>5) return false;
+  const room=(floor[dir>0?'end':'start'][0]-self.x)*dir;
+  if (room<75 || room>185 || joinedFloor(map,floor,dir) ||
+      joinedFloor(map,floor,-dir)?.lineId!==foe.lineId) return false;
+  const at=d=>surfaceBelow(map,self.x+dir*d,self.y+345,self.z,25);
+  const shelf=at(390);
+  return normalFloor(shelf) && Math.abs(shelf.start[1]-shelf.end[1])<5 &&
+    Math.abs(shelf.start[1]-self.y-240)<=12 && at(260)===shelf && at(460)===shelf;
+}
+
 export function createRfChargeExit(){
   let run;
   function reset(){run=null;return null;}
@@ -243,6 +264,10 @@ export function createRfChargeExit(){
     if(!run){
       if(held.length || !self.grounded || self.state!=='RSI_DASH' ||
           self.canNotJumpTime>0 || !previous.includes(key(self.facing)))return null;
+      if (!previous.includes('UP') && outsideLanding(self,foe,map)) {
+        run={dir:self.facing,map,start:tick,last:tick,jumped:true};
+        return [key(self.facing),'UP'];
+      }
       const lane=chargeRunway(self,foe,map);
       if(!lane)return null;
       run={...lane,map,start:tick,last:tick-1};

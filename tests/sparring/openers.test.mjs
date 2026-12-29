@@ -1,4 +1,4 @@
-import {opening} from './rf-sparring-recovery-fixture.mjs';
+import {opening,roofRush} from './rf-sparring-recovery-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSparringAI} from '../../packages/combat-core/sparring.mjs';
@@ -136,7 +136,7 @@ for (const [stage,name] of [[arena,'Wally Castle Center'],[garpai,'Garpai Rock']
 
 const roof='elder-wally-castle-roof-stage4', rock='sander-garpai-rock-pvp';
 // These starts cover a crest, a rising crossing, a descending crossing
-// and a rush underneath a jump. Neither side has scripted inputs.
+// and a rush underneath a jump. The roof uses a fixed RF rush.
 for (const [scene,seed,pair,reversed] of [
   [roof,17307,['LK','GM'],false],
   [roof,18008,['RF','LK'],true],
@@ -145,14 +145,16 @@ for (const [scene,seed,pair,reversed] of [
   [rock,20812,['GM','RF'],true],
 ]) {
   const index=pair[0]==='RF'?1:0;
-  test(pair[index]+' opens toward blue against a live approach on '+scene+' seed '+seed,async()=>{
+  test(pair[index]+' opens toward blue against a rush on '+scene+' seed '+seed,async()=>{
     const {map,attacker,defender,attack,defend,advance,match}=await opening(scene,seed,pair,index,1,reversed);
+    const rush=scene===roof && defender.professionId==='RF' ?
+      roofRush(Math.sign(attacker.x-defender.x),33,attacker.professionId==='GM'?40:48) : null;
     let events=[],opener=null,confirmed=false;
     for(let tick=0;tick<545 && !confirmed;tick++) {
       if(match.state.phase!=='fight'){events=advance();continue;}
       events=advance({
         [attacker.id]:attack.input(attacker,defender,events,map),
-        [defender.id]:defend.input(defender,attacker,events,map),
+        [defender.id]:rush && !opener ? rush.input() : defend.input(defender,attacker,events,map),
       });
       for(const event of events) {
         if(event.type!=='hit' || !(event.amount>0))continue;

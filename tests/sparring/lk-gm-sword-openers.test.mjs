@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {opening,packet,roofRush} from './rf-sparring-recovery-fixture.mjs';
 
 const roof='elder-wally-castle-roof-stage4',center='elder-wally-castle-center-stage4';
 const rising=['RSI_DASH_JUMP_COMBO_X','ESSI_KNIGHT_DASH_JUMP_COMBO_X2',
@@ -15,7 +15,7 @@ const scenarios=[
     ['RSI_DASH_JUMP_COMBO_X','ESSI_KNIGHT_DASH_JUMP_COMBO_X2','RSI_COMBO_Z','RSI_COMBO_ZZ']]
 ];
 
-// Run both controllers from team spawns. Only grant the defender MP after
+// Run from team spawns. Only grant the defender MP after
 // a character hit starts the combo. Passive effects alone confer no stun
 // guarantee and are never credited as one of the required attacks.
 for(const [stage,seed,pair,reverse,from,expected] of scenarios) {
@@ -26,7 +26,8 @@ for(const [stage,seed,pair,reverse,from,expected] of scenarios) {
       sim.restore(initial);
       match.restore(round);
       const a=sim.actor(m.attacker.id),b=sim.actor(m.defender.id);
-      const attack=policy(a),defend=policy(b);
+      const attack=policy(a);
+      const defend=stage===roof ? roofRush(Math.sign(a.x-b.x),reverse?33:31,reverse?48:47) : policy(b);
       const slot=b.professionId==='RF'?6:0;
       const escape=sim.skillAvailability(b.id,slot);
       assert.equal(escape.skillId,b.professionId==='RF'?24217:21217);

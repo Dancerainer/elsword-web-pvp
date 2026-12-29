@@ -1,4 +1,4 @@
-import {normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
+import {normalFloor,surfaceBelow,joinedFloor} from './sparring-lane-navigation.mjs';
 import {hasEndurance} from './rf-sparring-endurance-route.mjs';
 
 const flat=line=>normalFloor(line) && Math.abs(line.end[1]-line.start[1])<=4 &&
@@ -6,6 +6,35 @@ const flat=line=>normalFloor(line) && Math.abs(line.end[1]-line.start[1])<=4 &&
 const hit=(events,self,foe,state)=>events.some(e=>e.type==='hit' && e.actorId===self.id &&
   e.targetId===foe.id && e.amount>0 && !e.guarded && !e.countered && (!state || e.origin?.state===state));
 const direction=side=>side>0?'RIGHT':'LEFT';
+
+// A dash jump from the flat can pass over a knight frozen just up the
+// next ramp. Run into dash X reach while the stop still covers startup.
+// A disconnected step or a depth fork still needs the air route.
+export function uphillStopRush(self,foe,map,previous) {
+  if (!['RSI_DASH','RSI_WALK','RSI_WAIT'].includes(self.state) || !self.grounded || !foe.grounded ||
+      self.skillId!=null || self.worldStop>0 || self.hitStop>0 || self.inputLock>0 ||
+      self.buffControls?.inputBlock || self.buffControls?.attackBlock || self.buffControls?.dashBlock ||
+      self.canNotAttackTime>0 || !(self.awakening?.remaining>0) || previous.includes('X') ||
+      foe.professionId!=='LK' || foe.state!=='RSI_DASH' || foe.skillId!=null ||
+      foe.facing===self.facing || foe.superArmor || foe.invincible || foe.forceInvincible>0 ||
+      foe.wayOfSword?.state===-2 || foe.manaBreak?.pendingDown || foe.knockdown?.activated ||
+      foe.sourceStopQueues?.world?.at(-1)?.sourceId!==self.id ||
+      self.lineId==null || foe.lineId==null || self.lineId===foe.lineId ||
+      Math.abs(foe.z-self.z)>20) return null;
+  const dir=self.facing,gap=(foe.x-self.x)*dir,rise=foe.y-self.y;
+  // Allow four extra samples for two direction edges from rest.
+  const startup=self.state==='RSI_DASH' ? 11 : 15;
+  const travel=Math.max(0,gap-450)/12;
+  if (rise<25 || rise>90 || gap<325 || gap>590 || !(foe.worldStop*60>=startup+travel)) return null;
+  const floor=map?.lines?.find(l=>l.lineId===self.lineId);
+  if (!flat(floor)) return null;
+  const ramp=joinedFloor(map,floor,dir);
+  if (!ramp || ramp.lineId!==foe.lineId || Math.abs(ramp.start[2]-ramp.end[2])>20 ||
+      Math.abs(ramp.end[1]-ramp.start[1])>.4*Math.abs(ramp.end[0]-ramp.start[0])) return null;
+  const forward=direction(dir);
+  if (self.state!=='RSI_DASH') return previous.includes(forward) ? [] : [forward];
+  return gap>450 ? [forward] : ['X'];
+}
 
 // Climb until X can reach the opponent, then touch the upper
 // platform before the staggered knight can land. The follow-up is
