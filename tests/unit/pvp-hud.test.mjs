@@ -150,6 +150,21 @@ test('settlement follows active local team and returns through the provided call
   hud.result({winnerTeam:null,score:[2,2],players:pvp.players});assert.equal(allTags(result,'strong')[0].getAttribute('aria-label'),'Draw');
 });
 
+test('sparring results can be saved on request without changing online settlement',()=>{
+  const saved=[],{hud,pvp,update}=fixture({offline:true,onSaveSparring:value=>saved.push(value)});update();
+  const summary={format:'sparring-result-v1',outcome:'win'};
+  const result={mode:'1v1',winnerTeam:1,players:pvp.players,sparringSummary:summary};
+  hud.result(result);
+  const buttons=()=>allTags(byClass(hud.root,'pvp-result'),'button');
+  assert.deepEqual(buttons().map(button=>button.textContent),['Save sparring result','Return to lobby']);
+  assert.deepEqual(saved,[]);buttons()[0].onclick();assert.deepEqual(saved,[summary]);
+  hud.result({mode:'1v1',winnerTeam:0,players:pvp.players});
+  assert.deepEqual(buttons().map(button=>button.textContent),['Return to lobby']);
+  const online=fixture({onSaveSparring:()=>assert.fail('online match export')});
+  online.update();online.hud.result(result);
+  assert.deepEqual(allTags(byClass(online.hud.root,'pvp-result'),'button').map(button=>button.textContent),['Return to matchmaking']);
+});
+
 test('1v1 shows one enemy and seconds without score sprites or score target, and TAB contains only two players',()=>{
   const {hud,pvp,actors,update}=fixture();pvp.mode='1v1';pvp.players=pvp.players.slice(0,2);pvp.scoreLimit=1;update();
   assert.equal(hud.root.dataset.mode,'1v1');assert.equal(byClass(hud.root,'pvp-score').hidden,true);assert.equal(byClass(hud.root,'pvp-score').children.length,0);

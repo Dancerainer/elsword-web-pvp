@@ -20,3 +20,43 @@
 .lobby-profession-card .portrait-caption{display:grid;gap:3px;justify-items:center;min-width:0}.lobby-profession-card .portrait-name{font-size:12px;white-space:nowrap}.lobby-profession-card .portrait-code{font-size:11px}
 
 @media(max-width:520px){.lobby-profession-card img{width:60px;height:60px}}
+
+/* The local practice panel replaces matchmaking. Keep every mode in view on short displays. */
+.online-lobby[data-offline] .lobby-match-panel{min-width:0}
+.online-lobby[data-offline] .lobby-map-select{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin:18px 0}
+.online-lobby[data-offline] .lobby-map-select label{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;font-weight:600}
+.online-lobby[data-offline] .lobby-map-select select{width:100%;max-width:none;min-width:0;font-weight:400;padding:9px}
+.online-lobby[data-offline] .lobby-sparring-note{grid-column:1/-1;color:#744710;line-height:1.4}
+.online-lobby[data-offline] [data-action=sparring]{
+  width:100%;min-height:56px;border:1px solid #175482;color:white;font-size:20px;font-weight:700;
+  text-shadow:0 1px 1px #16435c;background:linear-gradient(#1b8fc6,#127cb2 47%,#0a679e 50%,#096fab);
+  box-shadow:inset 0 0 0 2px #80d5f4,inset 0 2px 5px #e0f8ff77,0 2px 3px #52677a55;
+}
+.online-lobby[data-offline] [data-action=sparring]:active{box-shadow:inset 0 2px 6px #123b59}
+.online-lobby[data-offline] .lobby-practice-divider{display:flex;align-items:center;gap:10px;margin:24px 0 12px;font-size:13px;color:#415d76}
+.online-lobby[data-offline] .lobby-practice-divider::before,.online-lobby[data-offline] .lobby-practice-divider::after{content:"";flex:1;border-top:1px solid #9fb5c6}
+.online-lobby[data-offline] .lobby-practice-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.online-lobby[data-offline] .lobby-practice-actions button{min-height:44px;padding:8px 4px}
+.online-lobby[data-offline] .lobby-status{margin-top:14px;text-align:center;overflow-wrap:anywhere}
+.online-lobby[data-offline] .lobby-nickname small{width:auto}
+@media(max-height:800px) and (min-width:851px){
+  .online-lobby[data-offline] .lobby-profession-card{min-height:74px;padding:4px}
+  .online-lobby[data-offline] .lobby-profession-card img{width:60px;height:60px}
+  .online-lobby[data-offline] .lobby-profession-grid{gap:5px;margin-bottom:6px}
+  .online-lobby[data-offline] .lobby-nickname,.online-lobby[data-offline] .lobby-costumes{margin:6px 0}
+}
+@media(max-width:850px){
+  .online-lobby[data-offline] .lobby-layout{grid-template-columns:minmax(0,1fr);gap:10px}
+  .online-lobby[data-offline] .lobby-match-panel{grid-row:1}
+  .online-lobby[data-offline] .lobby-map-select{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}
+  .online-lobby[data-offline] .lobby-practice-divider{margin:12px 0 8px}
+  .online-lobby[data-offline] .lobby-heading{flex-wrap:wrap;gap:6px}
+  .online-lobby[data-offline] .lobby-account{overflow-wrap:anywhere}
+}
+@media(max-width:520px){
+  .online-lobby[data-offline] .lobby-map-select{grid-template-columns:minmax(0,1fr)}
+  .online-lobby[data-offline] .lobby-subtitle{display:none}
+  .online-lobby[data-offline] .lobby-profession-card img{max-width:90%;height:auto;aspect-ratio:1}
+  .online-lobby[data-offline] :is(.lobby-costumes,.lobby-nickname) label{display:grid;gap:4px;width:100%}
+  .online-lobby[data-offline] :is(.lobby-costumes select,.lobby-nickname input){min-width:0;width:100%}
+}

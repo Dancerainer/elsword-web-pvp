@@ -1,0 +1,123 @@
+// One release before charge starts shifts the payable window. Derive the
+// timing of repeated standing jabs from clean contacts in this exchange.
+export function createLkBreakTiming() {
+  let lastJab,previousGap,period;
+  function reset() { lastJab=previousGap=period=null; }
+  function observe(self,foe,events,frame) {
+    if (foe.professionId!=='RF' || frame-lastJab>45 ||
+        (foe.state!=='RSI_COMBO_Z' && foe.state!=='RSI_WAIT')) reset();
+    for (const e of events) {
+      if (e.type==='manaBreakTriggered' && e.actorId===self.id) reset();
+      if (e.type!=='hit' || e.targetId!==self.id || e.actorId!==foe.id) continue;
+      // RF's first Z can report the contact through its effect. Confirm
+      // the live attack and its early animation before counting that hit.
+      const jab=e.origin?.state==='RSI_COMBO_Z' ||
+        (e.origin?.kind==='effect' && e.origin.state==null && foe.animationTime<=.16);
+      if (!(e.amount>0) || e.guarded || e.countered || !jab || e.origin?.skillId!=null ||
+          foe.professionId!=='RF' || foe.state!=='RSI_COMBO_Z' || foe.skillId!=null) { reset(); continue; }
+      const gap=lastJab==null ? 0 : frame-lastJab;
+      // Losing even one tick per interval can move the next payable
+      // contact ahead of the new gauge. Do not extrapolate a changing beat.
+      period=gap>=32 && gap<=40 && gap===previousGap ? gap : null;
+      previousGap=gap;
+      lastJab=frame;
+    }
+  }
+
+  // A wall limits the push from the next hits. Start on touchdown to
+  // cover the earlier falling X. On an open lane the extra travel and
+  // core hit can change the timing, so keep the normal threshold there.
+  function holdOnLanding(self,foe,frame,map) {
+    if (lastJab==null || frame-lastJab!==3 || !self.grounded || self.lineId==null) return false;
+    const floor=map?.lines?.find(l=>l.lineId===self.lineId);
+    if (!floor || Math.abs(floor.end[1]-floor.start[1])>8 || Math.abs(floor.end[2]-floor.start[2])>25) return false;
+    const right=foe.facing>0;
+    const room=((right?floor.end:floor.start)[0]-self.x)*foe.facing;
+    if ((right?floor.nextLine:floor.beforeLine)!==-2 || room<0 || room>85) return false;
+    const gauge=self.manaBreak, threshold=self.mpMax*.60;
+    const gap=(self.x-foe.x)*foe.facing;
+    return self.professionId==='LK' &&
+      self.hp>self.hpMax*.55 && self.mp>=Math.max(gauge.minimumCharge,threshold-6) && self.mp<threshold &&
+      self.state==='RSI_DAMAGE_SMALL_BACK' && foe.state==='RSI_COMBO_Z' && foe.professionId==='RF' &&
+      foe.grounded && self.lineId===foe.lineId &&
+      gap>0 && gap<=135 && Math.abs(self.z-foe.z)<=25 && Math.abs(self.y-foe.y)<20 &&
+      !self.invincible && !self.superArmor && !self.knockdown?.activated && !self.hitStop && !self.worldStop &&
+      !gauge.charge && !gauge.active && !gauge.pendingDown && !gauge.holdIntent?.x && !gauge.holdIntent?.z;
+  }
+
+  function release(self,foe,frame) {
+    const gauge=self.manaBreak;
+    if (self.professionId!=='LK' || foe.professionId!=='RF' ||
+        self.hp<self.hpMax*.65 || self.mp<gauge.minimumCharge+35 ||
+        gauge.charge!==0 || gauge.holdIntent?.x>0 || gauge.active ||
+        gauge.noDetonation || gauge.pendingDown || self.buffControls?.manaBreakBlock ||
+        self.worldStop>0 || self.hitStop>0 || self.superArmor || self.invincible ||
+        self.forceInvincible>0 || self.knockdown?.activated || Math.abs(self.z-foe.z)>30) return false;
+    const held=Math.round((gauge.holdIntent?.z??0)*60);
+    const gap=(self.x-foe.x)*foe.facing, rise=foe.y-self.y;
+    if (foe.skillId===24203 && !foe.grounded && foe.vy<0 && foe.core?.phase==='idle' &&
+        foe.awakening?.remaining>0 && foe.lastTouchLineId!=null &&
+        foe.lastTouchLineId===(self.grounded ? self.lineId : self.lastTouchLineId)) {
+      // Descending Drill can cross behind LK or pull both fighters down
+      // together. The crossing leaves less time for the new hold.
+      if (self.grounded) return held===18 && self.state==='RSI_DAMAGE_BIG_BACK' &&
+        gap>=-55 && gap<0 && rise>=200 && rise<=245 && foe.mp<30;
+      return held===26 && self.state==='RSI_DAMAGE_AIR_SMALL' && self.vy<0 &&
+        rise<=-75 && rise>=-135 && gap>=100 && gap<=170 && foe.mp<80;
+    }
+    if (foe.skillId!=null || !foe.grounded || foe.lineId==null || gap<=0) return false;
+    if (!self.grounded) {
+      // A steep fall into a jab on the same ramp leaves time for ZZXX.
+      return self.state==='RSI_DAMAGE_AIR_DOWN' && self.vy< -800 && held===13 &&
+        self.lastTouchLineId===foe.lineId && rise<=-150 && rise>=-210 && gap<=115 &&
+        foe.state==='RSI_COMBO_Z' && foe.animationTime<=.04 && !foe.awakening?.remaining;
+    }
+    if (self.lineId!==foe.lineId || Math.abs(rise)>20 || held!==29 ||
+        self.state!=='RSI_DAMAGE_SMALL_BACK' || !(foe.awakening?.remaining>0) ||
+        foe.core?.phase!=='idle') return false;
+    if (foe.state==='RSI_COMBO_ZZX') return self.facing===foe.facing &&
+      gap>=100 && gap<=140 && foe.animationTime<=.10;
+    if (foe.state!=='RSI_WAIT' || gap>95 || !period || self.animationTime<.4) return false;
+    // Two further jabs would still be below threshold. Rearm only if
+    // the third is close to the 30 intent + 47 charging ticks required.
+    const untilThird=3*period-(frame-lastJab)-1;
+    return untilThird>=78 && untilThird<=81;
+  }
+
+  // A descending Drill can carry both fighters down to the same floor.
+  // The landing released Z. If Raven is still driving in behind LK,
+  // start again as he restarts the heavy hits. Waiting for the first
+  // damage event leaves the gauge just short on the following jab.
+  function braceAfterLanding(self,foe) {
+    const sign=foe.facing,gap=(self.x-foe.x)*sign;
+    return foe.professionId==='RF' && foe.skillId===24203 && foe.awakening?.remaining>2 &&
+      self.state==='RSI_WALK' && self.facing===sign && self.vx*sign>0 &&
+      foe.animationTime>=1.22 && foe.animationTime<=1.26 && foe.vx*sign>0 &&
+      self.grounded && foe.grounded && self.lineId!=null && self.lineId===foe.lineId &&
+      gap>0 && gap<=100 && Math.abs(self.y-foe.y)<=20 && Math.abs(self.z-foe.z)<=35 &&
+      self.hp>=self.hpMax*.65 && self.mp>=self.mpMax*.6 &&
+      !self.invincible && !self.superArmor && !self.knockdown?.activated &&
+      !self.manaBreak?.charge && !self.manaBreak?.holdIntent?.z;
+  }
+
+  // Weapon Crash or the launched Core can supply the last six MP
+  // needed to start a healthy hold. Waiting for the damage event
+  // misses the preceding sword hit by a few charge ticks.
+  function anticipateCrash(self,foe) {
+    const threshold=self.mpMax*.6, gap=(self.x-foe.x)*foe.facing;
+    if (foe.professionId!=='RF' || foe.skillId!==24204 || !self.grounded || !foe.grounded ||
+        self.lineId==null || self.lineId!==foe.lineId || gap<=0 || gap>130 ||
+        Math.abs(self.y-foe.y)>20 || Math.abs(self.z-foe.z)>35 ||
+        self.mp<Math.max(self.manaBreak.minimumCharge,threshold-6) || self.mp>=threshold ||
+        self.hp<self.hpMax*.65 || self.superArmor || self.invincible || self.forceInvincible>0 ||
+        self.hitStop>0 || self.worldStop>0 || self.knockdown?.activated ||
+        self.manaBreak.charge>0 || self.manaBreak.noDetonation || self.buffControls?.manaBreakBlock) return false;
+    if (foe.state==='RSI_PARRYING_SMALL' && foe.core?.phase==='guard')
+      return foe.animationTime>=.055 && foe.animationTime<=.24 &&
+        (self.state==='RSI_COMBO_Z' || self.state==='RSI_COMBO_ZZ' && self.manaBreak.holdIntent?.z>0);
+    return self.state==='RSI_DAMAGE_BIG_BACK' && foe.state==='RSI_A_ROT_WEAPON_BREAK' &&
+      foe.animationTime>=.56 && foe.animationTime<.65 && foe.core?.phase==='attack';
+  }
+  reset();
+  return {observe,release,holdOnLanding,braceAfterLanding,anticipateCrash,reset};
+}

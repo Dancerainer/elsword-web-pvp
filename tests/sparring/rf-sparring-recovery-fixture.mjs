@@ -1,0 +1,47 @@
+import {assets} from './combat-assets.mjs';
+import {createSimulation} from '../../packages/combat-core/index.mjs';
+import {createSparringAI,createSparringLoadout} from '../../packages/combat-core/sparring.mjs';
+import {chooseTeamSpawns,PvpMatch} from '../../packages/pvp/index.mjs';
+
+export const packet=(held,previous)=>({held,pressed:held.filter(k=>!previous.includes(k)),
+  released:previous.filter(k=>!held.includes(k))});
+
+// Advance both controllers from their own team spawns. Save the moment
+// before the decision for input challenges and negative controls.
+export async function opening(sceneId,seed,professions,side,at,reverse=false) {
+  const scene=assets.forScene(sceneId);
+  const {map,profiles,presets,commonBuffs,versions}=scene;
+  const {native,samplers}=await scene.createRuntime();
+  const players=professions.map((professionId,team)=>({
+    id:team?'practice-model-1':'player',team:reverse?1-team:team,professionId,loadout:createSparringLoadout(professionId)
+  }));
+  const spawn=chooseTeamSpawns(map,players);
+  const sim=createSimulation({actors:players.map((p,i)=>({...p,...spawn[i]})),seed,map,profiles,presets,
+    commonBuffs,versions,...samplers,profile:profiles[professions[0]],preset:{...presets[professions[0]],onlineMatch:true},
+    nativeGeometry:native.geometry,nativeCommands:native.commands,nativeSkills:native.skills,
+    nativeSkillValues:native.skillValues,nativeManaBreak:native.manaBreak,
+    nativeNasod:native.nasod,nativeCritical:native.critical});
+  const match=new PvpMatch({players,mode:'1v1',map,versions,seed});
+  match.start(sim);
+  const policy=a=>createSparringAI(a.professionId,{seed,skillAvailability:i=>sim.skillAvailability(a.id,i),
+    combatProfile:b=>sim.profileFor(b)});
+  function advance(inputs) {
+    if(inputs)sim.step(match.timeScale/60,inputs,{snapshot:false});
+    const events=sim.drainEvents();
+    for(const e of events)if(e.type==='hit' && e.amount>0)
+      match.recordHit({attackerId:e.actorId,targetId:e.targetId,damage:e.amount});
+    match.advance(1/60,sim);
+    return events.concat(match.drainEvents());
+  }
+  const attacker=sim.actor(players[side].id),defender=sim.actor(players[1-side].id);
+  const attack=policy(attacker),defend=policy(defender);
+  let events=[];
+  for(let tick=1;tick<at;tick++){
+    if(match.state.phase!=='fight'){events=advance();continue;}
+    events=advance({[attacker.id]:attack.input(attacker,defender,events,map),
+      [defender.id]:defend.input(defender,attacker,events,map)});
+  }
+  const initial=sim.snapshot(),round=match.snapshot();
+
+  return {map,attacker,defender,sim,match,policy,advance,attack,defend,events,initial,round};
+}

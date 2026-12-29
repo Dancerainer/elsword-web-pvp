@@ -2,14 +2,14 @@ import {assetUrl} from './asset-urls.mjs';
 const characterForProfession={LK:'elsword',IS:'elsword',RS:'elsword',RF:'raven',BM:'raven',VC:'raven',GM:'elesis',BH:'elesis',CA:'elesis',LP:'add',MM:'add',DE:'add'};
 /** Presentation admission uses actual preparation, its server acknowledgement,
  * and an applied room state. It never starts a room or waits for optional RTC. */
-export function createMatchEntry({host,onReturn}) {
+export function createMatchEntry({host,onReturn,offline=false}) {
   const document=host.ownerDocument,root=document.createElement('section');
   root.id='match-loading';root.className='match-loading-screen';root.hidden=true;
   root.setAttribute('aria-label','Match loading');
   const content=document.createElement('div'),title=document.createElement('strong'),message=document.createElement('p'),hint=document.createElement('p'),back=document.createElement('button');
   message.setAttribute('role','status');message.setAttribute('aria-live','polite');
   hint.className='match-loading-hint';hint.textContent='The match starts when all players are ready';
-  back.type='button';back.textContent='Return to matchmaking';back.hidden=true;back.onclick=()=>onReturn?.();
+  back.type='button';back.textContent=offline?'Return to lobby':'Return to matchmaking';back.hidden=true;back.onclick=()=>onReturn?.();
   const poster=document.createElement('div');poster.className='match-loading-poster';
   const top=document.createElement('div'),bottom=document.createElement('div');top.className='match-loading-team match-loading-red';bottom.className='match-loading-team match-loading-blue';
   content.className='match-loading-content';content.append(title,message,hint,back);poster.append(top,content,bottom);root.append(poster);host.append(root);
@@ -37,7 +37,13 @@ export function createMatchEntry({host,onReturn}) {
   function reset(){match=null;localReady=false;entered=false;ended=false;root.hidden=true;back.hidden=true;root.setAttribute('aria-busy','false');root.dataset.phase='idle';}
   return {
     root,
-    begin(value,{playerId=null}={}){match=value;localId=playerId;localReady=false;entered=false;ended=false;root.hidden=false;back.hidden=true;hint.hidden=false;root.dataset.phase='loading';root.setAttribute('aria-busy','true');title.textContent='Loading…';message.textContent='Loading battle map…';poster.style.backgroundImage='url("'+assetUrl('/assets/ui/loading/elsword.png')+'")';players(value);},
+    begin(value,{playerId=null}={}){
+      match=value;localId=playerId;localReady=false;entered=false;ended=false;root.hidden=false;back.hidden=true;
+      const sparring=value.mode==='sparring';
+      hint.hidden=offline||sparring;title.textContent=sparring?'AI Sparring · 1v1':'Loading…';
+      root.dataset.phase='loading';root.setAttribute('aria-busy','true');message.textContent='Loading battle map…';
+      poster.style.backgroundImage='url("'+assetUrl('/assets/ui/loading/elsword.png')+'")';players(value);
+    },
     players,
     progress(value,playerId,percent){if(!current(value)||ended)return false;const player=value.players?.find(p=>(p.id??p.username)===playerId);if(!player||!Number.isFinite(percent))return false;player.loadingProgress=Math.max(player.loadingProgress??0,Math.min(100,Math.max(0,Math.floor(percent))));players(value);return true;},
     stage(value,text){if(!current(value)||entered||ended)return false;message.textContent=text;return true;},

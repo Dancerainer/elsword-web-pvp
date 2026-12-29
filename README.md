@@ -34,6 +34,8 @@ Server settings accept both `WEB_PVP_` and the legacy `RF_` prefix. When both ar
 
 On a computer with the full local assets, choose **Offline practice** on the local login page or desktop update screen. The desktop shortcut also works with the network disconnected. Choose a class and costume, save a nickname, edit skill slots and keys, select a map and enter practice. Matchmaking controls are disabled. The offline host listens on loopback, creates no login account and keeps your practice preferences separate from online accounts. Use **Leave offline practice** to return.
 
+For [AI sparring](docs/AI_SPARRING.md), choose Lord Knight, Reckless Fist or Grand Master. Set your skills, pick a practice map and an opponent, then select **AI Sparring · 1v1**. You can save a local JSON summary from the results screen.
+
 ## Source-only sample arena
 
 For a two-player first-hit sample without external game inputs, run `node apps/arena/server.mjs`. [Import the castle roof and RF](docs/LOCAL_ARENA.md) describes that sample's optional asset import.

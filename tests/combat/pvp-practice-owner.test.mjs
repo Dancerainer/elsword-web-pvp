@@ -4,13 +4,15 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {createSimulation} from '../../packages/combat-core/index.mjs';
 import {loadServerCombatAssets} from '../../packages/combat-assets/server-assets.mjs';
+import * as sparringRuntime from '../../packages/combat-core/sparring.mjs';
 import {createPvpPractice} from '../../apps/web/pvp-practice.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
-const assets=await loadServerCombatAssets({root,assetRoot:path.join(root,'artifacts')});
-async function fixture(networkOwnerId=null){
+const assetRoot=path.resolve(process.env.WEB_PVP_ASSET_ROOT || process.env.RF_ASSET_ROOT || path.join(root,'artifacts'));
+const assets=await loadServerCombatAssets({root,assetRoot});
+async function fixture(networkOwnerId=null,options={}){
   const {native,samplers}=await assets.createRuntime();
-  const practice=createPvpPractice({localId:'tester',nickname:'Local Tester',loadout:Array(8).fill(null),map:assets.map,
+  const practice=createPvpPractice({localId:'tester',nickname:'Local Tester',loadout:Array(8).fill(null),map:assets.map,sparringRuntime,...options,
     createSimulation:({players,seed})=>createSimulation({profile:assets.profile,map:assets.map,actors:players,seed,
       preset:{...assets.preset,onlineMatch:true,passives:[],guildPassives:[],attributes:{...assets.preset.attributes,damageReduction:0}},
       networkOwnerId,...samplers,nativeGeometry:native.geometry,nativeCommands:native.commands,
@@ -20,6 +22,59 @@ async function fixture(networkOwnerId=null){
 }
 function fight(p){for(let i=0;i<300&&p.state.phase==='intro';i++)p.step(1/60,{});assert.equal(p.state.phase,'fight');}
 const hitData=structuredClone(assets.profile.states.RSI_DASH_COMBO_X.raw.DAMAGE_DATA);
+
+test('RF sparring uses two real fighters, respects the intro and produces repeatable contact from the map starts',async()=>{
+  const options={mode:'1v1',localId:'practice-model-1'};
+  const runs=[];
+  for(let run=0;run<2;run++){
+    const p=await fixture(null,options);
+    const [player,partner]=p.players;
+    assert.deepEqual(p.players.map(actor=>[actor.team,actor.professionId]),[[0,'RF'],[1,'RF']]);
+    assert.notEqual(player.id,partner.id);
+    assert.equal(p.state.mode,'1v1');
+    assert.equal(p.state.scoreLimit,1);
+    assert.deepEqual(player.loadout,Array(8).fill(null));
+    assert.ok(partner.loadout.some(slot=>slot?.skillId));
+    const sim=p.simulation,bot=sim.actor(partner.id),human=sim.actor(player.id);
+    const start=bot.x;
+    fight(p);
+    assert.equal(bot.x,start);
+    const contacts=[];
+    for(let i=0;i<1200&&contacts.length<3;i++){
+      const {events}=p.step(1/60,{});
+      for(const hit of events.filter(e=>e.type==='hit'&&e.actorId===bot.id&&e.targetId===human.id)){
+        contacts.push([i,bot.state,hit.amount]);
+      }
+    }
+    assert.equal(contacts.length,3);
+    assert.ok(human.hp<human.hpMax);
+    runs.push(contacts);
+    p.stop();
+    const frozen=bot.x;
+    assert.equal(p.step(1/60,{}).result,null);
+    assert.equal(bot.x,frozen);
+  }
+  assert.deepEqual(runs[0],runs[1]);
+});
+
+test('sparring rejects unsupported professions and settles a single KO once',async()=>{
+  assert.throws(()=>createPvpPractice({localId:'tester',mode:'1v1',professionId:'VC'}),/supports LK, RF and GM/);
+  assert.throws(()=>createPvpPractice({localId:'tester',mode:'1v1',professionId:'LK',opponentProfession:'RS'}),/supports LK, RF and GM/);
+  const p=await fixture(null,{mode:'1v1'});
+  fight(p);
+  const enemy=p.simulation.actor(p.players[1].id);
+  enemy.hp=1;
+  p.simulation.injectHit({attackerId:'tester',targetId:enemy.id,damageData:hitData});
+  let result;
+  for(let i=0;i<600&&!result;i++)result=p.step(1/60,{}).result;
+  assert.deepEqual(result?.score,[1,0]);
+  assert.equal(result.winnerTeam,0);
+  assert.equal(result.sparringSummary.outcome,'win');
+  assert.equal(result.sparringSummary.partner.hp,0);
+  assert.equal(result.sparringSummary.partner.skills.length,8);
+  assert.equal(JSON.stringify(result.sparringSummary).includes('tester'),false);
+  assert.equal(p.step(1/60,{}).result,null);
+});
 
 test('2v2 practice has one named player and three identifiable models at the authored starts',async()=>{
   const p=await fixture();assert.equal(p.players.length,4);assert.equal(p.players.filter(a=>a.model).length,3);

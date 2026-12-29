@@ -17,7 +17,7 @@ import {createBootEffectProfile} from './boot-effect-profile.mjs';
 import { createNativeSamplers, mergeEffectIndexes } from '../../packages/combat-assets/index.mjs';
 import {mergeVisualEffectIndexes,collectEffectPoseFiles} from '../../packages/combat-assets/effect-indexes.mjs';
 import {PROFESSION_PROFILES,PROFESSION_PRESETS,getProfessionProfile,getProfessionPreset} from '../../packages/professions/profiles.mjs';
-import {PROFESSIONS,normalizeProfessionId,isRavenProfession} from '../../packages/professions/catalog.mjs';
+import {PROFESSIONS,SPARRING_PROFESSIONS,normalizeProfessionId,isRavenProfession} from '../../packages/professions/catalog.mjs';
 import {createProfessionSamplers} from '../../packages/combat-assets/profession-samplers.mjs';
 import {createProfessionEffects} from './profession-effects.mjs';
 import {createWebOnlineSimulation} from './online-profile-storage.mjs';
@@ -87,6 +87,7 @@ import {createInputPredictionHistory,createLocalOwnershipSync} from './input-pre
 import {createPlayerNameplates} from './player-nameplates.mjs';
 import {createGuildPanel} from './guild-panel.mjs';
 import {createPvpPractice} from './pvp-practice.mjs';
+import {prepareSparringStart} from './sparring-start.mjs';
 import {PVP_RULE_VERSION} from '../../packages/pvp/index.mjs';
 import {createOwnedPresentation} from './owned-presentation.mjs';
 import {createRemoteActorClock} from './remote-actor-clock.mjs';
@@ -131,7 +132,7 @@ const effectPresentationPolicies=Object.fromEntries(Object.entries(PROFESSION_PR
 const actorClawEnabled=actor=>supportsRavenClawTrail(simulation.profileFor(actor))&&
   (effectPresentationPolicies[actor.professionId].actor(actor).level==='high'||actor.professionId==='RF'&&actor.skillId===24010);
 document.querySelector('#app').innerHTML = `<main class="workbench">
-  <header class="workbench-header"><strong>web pvp · ${profession.id}</strong><span class="workbench-mode">${profession.name} / Match Lobby</span><span class="version-note">Skills and controls</span><button id="logout">Log out</button></header>
+  <header class="workbench-header"><strong>web pvp · ${profession.id}</strong><span class="workbench-mode">${profession.name} / Match Lobby</span><span class="version-note">Skills and controls</span><button id="logout">${bootSession.offlinePractice?'Leave offline practice':'Log out'}</button></header>
   <section class="viewport"><canvas id="arena" tabindex="0" aria-label="${profession.id} battle scene"></canvas>
     <div class="hud-root"><div class="native-hud"><img class="hud-frame" src="/assets/ui/gage_bg.png"><img class="hud-face" src="${professionId==='RF'?'/assets/ui/r_fist_state.png':PROFESSIONS[professionId].assetBase+'ui/portrait-state.png'}"><div class="hud-hp"><img src="/assets/ui/hp.png"></div><div class="hud-mp"><img src="/assets/ui/mp.png"></div><div class="hud-mana-break" role="progressbar" aria-label="Mana break charge" aria-valuemin="0" aria-valuemax="300" aria-valuenow="0" hidden><img src="/assets/ui/mp_active.png" alt=""></div><span class="hud-level-label" hidden>Lv</span><span class="hud-level" hidden></span><div class="hud-name">${profession.name}</div><div class="hud-number hud-hp-number"></div><div class="hud-number hud-mp-number"></div><div class="wake-readout"><span id="wake-orbs">○ ○ ○</span> <span class="wake-gauge"><span></span></span></div><span id="wake-time" aria-label="Awakening time remaining"></span></div>
     <div class="opponent-hud" aria-label="Opponent status"><img class="opponent-frame" src="/assets/ui/party_gage_bg.png" alt=""><img class="opponent-face" src="${profession.portraitUrl}" alt="${profession.name}"><div class="opponent-bar"><img src="/assets/ui/party_hp.png" alt=""></div><div class="opponent-mp"><img src="/assets/ui/party_mp.png" alt=""></div><div class="opponent-name">${profession.id} mirror target</div><span id="target-hp"></span><span id="target-mp"></span></div>
@@ -219,8 +220,8 @@ let mode=lobbyHandoff?'loading':'lobby',configurationLocked=false,currentSession
 const sessionRequestHeaders=()=>{const token=currentSession?.pageInitToken??pageInitToken;return token?{'X-RF-Page-Init':token}:{};};
 let onlineTransportError=null;
 let keyBindings=structuredClone(DEFAULT_KEY_BINDINGS),localPlayerId=null,onlineMatch=null,preparingMatch=null,onlineStarting=false,pendingLoadingState=null;
-const matchEntry=createMatchEntry({host:$('.workbench'),onReturn:returnToLobby});
-const bootLoading=lobbyHandoff?(launchIntent?.match??{id:'free-training-loading',players:[{id:bootSession.username,
+const matchEntry=createMatchEntry({host:$('.workbench'),offline:bootSession.offlinePractice,onReturn:returnToLobby});
+const bootLoading=lobbyHandoff?(launchIntent?.match??{id:'free-training-loading',mode:launchIntent?.kind,players:[{id:bootSession.username,
   username:bootSession.username,nickname:bootSession.nickname??bootSession.username,professionId,team:1,loadingProgress:0}]}):null;
 if(bootLoading){matchEntry.begin(bootLoading,{playerId:bootSession.username});$('.loading-overlay').hidden=true;}
 function bootStage(text,percent){
@@ -237,7 +238,7 @@ function reportLoading(match,percent){
 }
 let onlineFactory,practiceSimulation,practiceSnapshot,authoritativePvp=null,lastServerSequence=-1;
 let pvpPractice=null,practiceGeneration=0;
-const isPvpMode=()=>mode==='online'||mode==='practice2v2';
+const isPvpMode=()=>mode==='online'||mode==='practice2v2'||mode==='sparring';
 const spectatorCamera=createSpectatorCamera();
 const cameraHandoff=createCameraHandoff();
 const spectatorHint=document.createElement('div');spectatorHint.className='spectator-hud';spectatorHint.hidden=true;
@@ -519,7 +520,7 @@ function tick(manual=false,cutoff=Infinity,observationNow=performance.now()) {
   }
   if(ownsLocalUnit()&&phase==='slow')ownershipSync.beforeTerminalStep(simulation,localPlayerId);
   if(usesCombatPlayback()&&phase==='fight')Object.assign(inputs,ownershipSync.remoteInputs(simulation,localPlayerId));
-  if(mode==='practice2v2'){
+  if(mode==='practice2v2'||mode==='sparring'){
     const value=pvpPractice.step(1/60,input);authoritativePvp=value.pvp;presentEvents(value.events);
     if(value.result){paused=true;resultStartedAt=performance.now();resultPresentation.present(value.result);}
   }else if(mode!=='online'||phase==='fight'||phase==='slow')simulation.step((mode==='online'&&phase==='slow'?(authoritativePvp.timeScale??.2):1)/60,inputs,{snapshot:false}); frame++;
@@ -735,14 +736,14 @@ function updateModeControls(){
   $('#skills').disabled=configurationLocked||slotPreparation||professionSwitch.busy;
   $('#skills').hidden=isPvpMode();
   if($('#keys')){$('#keys').disabled=configurationLocked||slotPreparation||professionSwitch.busy;$('#keys').hidden=isPvpMode();}
-  if($('#lobby')){$('#lobby').disabled=mode==='online'||(configurationLocked&&mode!=='practice2v2');$('#lobby').hidden=mode==='online';}
+  if($('#lobby')){$('#lobby').disabled=mode==='online'||(configurationLocked&&mode!=='practice2v2'&&mode!=='sparring');$('#lobby').hidden=mode==='online';}
   const motionButton=document.querySelector('#motion-inspect,.motion-inspect-toggle');if(motionButton)motionButton.hidden=!(practice&&gm);
   perfOutput.hidden=!(practice&&gm);$('.status').hidden=!(practice&&gm);
   if(mode!=='online'||battleRetired)networkRouteView.update({visible:false});
   motionInspector?.element?.toggleAttribute('hidden',!practice||!gm);
   const matchMode=onlineMatch?.mode??authoritativePvp?.mode??'2v2';
-  $('.version-note').textContent=mode==='online'?matchMode+' · Configuration locked':mode==='practice2v2'?'1 player + 3 practice opponents':mode==='practice'?'Practice':'Skills and controls';
-  $('.workbench-mode').textContent=profession.name+' / '+(mode==='online'?matchMode+' online match':mode==='practice2v2'?'2v2 practice':mode==='practice'?'Practice':'Match Lobby');
+  $('.version-note').textContent=mode==='online'?matchMode+' · Configuration locked':mode==='sparring'?(onlineMatch?.players[1]?.nickname??'Sparring partner'):mode==='practice2v2'?'1 player + 3 practice opponents':mode==='practice'?'Practice':'Skills and controls';
+  $('.workbench-mode').textContent=profession.name+' / '+(mode==='online'?matchMode+' online match':mode==='sparring'?'AI Sparring · 1v1':mode==='practice2v2'?'2v2 practice':mode==='practice'?'Practice':'Match Lobby');
   $('.help-strip').textContent=coreKeyLabel('LEFT',keyBindings)+' / '+coreKeyLabel('RIGHT',keyBindings)+' move (double-tap to dash) · '+coreKeyLabel('UP',keyBindings)+' jump · '+coreKeyLabel('DOWN',keyBindings)+' drop · '+coreKeyLabel('Z',keyBindings)+' / '+coreKeyLabel('X',keyBindings)+' attack · '+coreKeyLabel('AWAKEN',keyBindings)+' awaken · '+preset.skillKeys.map(key=>coreKeyLabel(key,keyBindings)).join(' ')+' skills';
   keyDialog?.setLocked(configurationLocked||slotPreparation||professionSwitch.busy);
   lobby?.setLocked(configurationLocked||slotPreparation);
@@ -784,7 +785,7 @@ function returnToLobby(){
 let returnFlight=null,battleRetired=false;
 async function returnToLightLobby(){
   if(returnFlight)return returnFlight;
-  const wasPaused=paused,wasLocked=configurationLocked;active=false;paused=true;configurationLocked=true;mode='lobby';
+  const wasPaused=paused,wasLocked=configurationLocked,previousMode=mode;active=false;paused=true;configurationLocked=true;mode='lobby';
   $('.workbench').classList.remove('entry-loading');
   closeDiagnostics();$('.skill-picker').hidden=true;pickerTooltip.hide();
   matchEntry.clear();pvpHud?.clear?.();lobby.setLocked(true);lobby.show(true);
@@ -832,7 +833,7 @@ async function returnToLightLobby(){
   })().catch(error=>{
     console.error('Return to lobby failed',error);
     returnFlight=null;
-    if(!battleRetired){active=true;paused=wasPaused;configurationLocked=wasLocked;mode=launchIntent?.kind==='practice2v2'?'practice2v2':'practice';updateModeControls();}
+    if(!battleRetired){active=true;paused=wasPaused;configurationLocked=wasLocked;mode=previousMode;updateModeControls();}
     const panel=document.createElement('section');panel.className='lobby-entry-error';panel.setAttribute('role','alert');
     panel.textContent='Failed to return to lobby: '+error.message;document.querySelector('#app').append(panel);
     returnFlight=null;return false;
@@ -1074,28 +1075,40 @@ async function startFreePractice(sceneId=DEFAULT_SCENE_ID){
   }catch(error){mode='lobby';matchEntry.clear();lobby.show(true);lobby.error('Failed to load practice map: '+error.message);throw error;}
   finally{if(generation===practiceGeneration){mapLoading=false;configurationLocked=false;updateModeControls();}}
 }
-async function startPvpPractice(sceneId=selectedPracticeMap){
+async function startPvpPractice(sceneId=selectedPracticeMap,localMode='practice2v2',opponentProfession=professionId){
   if(!active||returnFlight||configurationLocked||slotPreparation||professionSwitch.busy)return;
+  const sparring=localMode==='sparring';
+  if(sparring&&currentSession.offlinePractice!==true)throw Error('AI sparring requires offline practice.');
+  if(sparring&&(!SPARRING_PROFESSIONS.includes(professionId)||!SPARRING_PROFESSIONS.includes(opponentProfession)))throw Error('AI sparring supports LK, RF and GM.');
   const generation=++practiceGeneration;
   closeDiagnostics();practiceSnapshot=structuredClone(baselineSnapshot);
-  mode='practice2v2';configurationLocked=true;paused=true;lobby.show(false);updateModeControls();
+  mode=localMode;configurationLocked=true;paused=true;lobby.show(false);updateModeControls();
   inputBuffer.clear();keyTranslator.releaseAll();effectsView.clear();damageNumbers.clear();
   try{
-    if(!await loadBattleMap(sceneId)||generation!==practiceGeneration||mode!=='practice2v2')return;
+    if(!await loadBattleMap(sceneId)||generation!==practiceGeneration||mode!==localMode)return;
     selectedPracticeMap=sceneId;rebuildPracticeSimulation();
-    const exercise=createPvpPractice({localId:currentSession.username,nickname:currentSession.nickname??currentSession.username,
+    let start,sparringRuntime;
+    if(sparring){
+      sparringRuntime=await import('../../packages/combat-core/sparring.mjs');
+      if(generation!==practiceGeneration||mode!==localMode)return;
+      let storage;try{storage=sessionStorage;}catch{}
+      start=prepareSparringStart({map:sceneId,player:professionId,opponent:opponentProfession,build:currentSession.buildVersion},storage,
+        ()=>crypto.getRandomValues(new Uint32Array(1))[0]);
+    }
+    const exercise=createPvpPractice({sparringRuntime,mode:sparring?'1v1':'2v2',opponentProfession,seed:start?.seed,playerTeam:start?.playerTeam,localId:currentSession.username,nickname:currentSession.nickname??currentSession.username,
       professionId,specialResourcePools:isElesisProfession(professionId)?createElesisResourcePools():isElswordProfession(professionId)?createLordKnightResourcePools():isAddProfession(professionId)?createAddResourcePools():[],
       loadout:practiceSnapshot.actors[0].loadout,map:mapManifest,
-      createSimulation:options=>onlineFactory.create(options)});
+      createSimulation:options=>onlineFactory.create({...options,sparringPolicy:sparringRuntime?.SPARRING_POLICY_VERSION})});
     pvpPractice=exercise;simulation=exercise.simulation;localPlayerId=currentSession.username;
-    onlineMatch={id:'practice-'+generation,mode:'2v2',seed:exercise.seed,players:exercise.players.map(player=>({...player,costumeId:player.id===currentSession.username?selectedCostume(costumePreferences,professionId):'default'}))};
+    onlineMatch={id:(sparring?'sparring-':'practice-')+generation,mode:exercise.state.mode,seed:exercise.seed,players:exercise.players.map(player=>({...player,costumeId:player.id===currentSession.username?selectedCostume(costumePreferences,professionId):'default'}))};
     authoritativePvp=exercise.state;const context={match:onlineMatch,simulation};
     for(const view of views.values())view.root.setEnabled(false);
     const prepared=await onlineFactory.prepareViews(simulation.state.actors,context);
-    if(!prepared||generation!==practiceGeneration||mode!=='practice2v2'){context.releaseUnusedViews?.();return;}
+    if(!prepared||generation!==practiceGeneration||mode!==localMode){context.releaseUnusedViews?.();return;}
+    start?.admit();
     weaponTrails.setLocalActor(localPlayerId);loadout=simulation.actor(localPlayerId).loadout;
     rebuildSlots();resetDisplayClock({resetPresentation:true});pvpHud.show(true);paused=false;updateModeControls();canvas.focus();say('');
-  }catch(error){if(generation===practiceGeneration){returnToLobby();lobby.error('Failed to load 2v2 practice: '+error.message);}throw error;}
+  }catch(error){if(generation===practiceGeneration){returnToLobby();lobby.error('Failed to load '+(sparring?'AI sparring':'2v2 practice')+': '+error.message);}throw error;}
 }
 async function acceptServerState(value){
   if(!onlineMatch||value.matchId!==onlineMatch.id||!value.snapshot)return;
@@ -1186,10 +1199,10 @@ async function initializeOnline(session){
       nativeSkillValues:nativeRuntime.skillValues,nativeNasod:nativeRuntime.nasod,nativeCritical:nativeRuntime.critical,
       nativeManaBreak:nativeRuntime.manaBreak,versions:snapshot.versions},snapshot);
   };
-  onlineFactory.create=({players,seed})=>createWebOnlineSimulation({profile,profiles:PROFESSION_PROFILES,presets:PROFESSION_PRESETS,commonBuffs,map:mapManifest,preset:{...preset,onlineMatch:true},actors:players.map(actor=>({...actor,professionId:actor.professionId??professionId})),seed,...simulationSamplers,
+  onlineFactory.create=({players,seed,sparringPolicy})=>createWebOnlineSimulation({profile,profiles:PROFESSION_PROFILES,presets:PROFESSION_PRESETS,commonBuffs,map:mapManifest,preset:{...preset,onlineMatch:true},actors:players.map(actor=>({...actor,professionId:actor.professionId??professionId})),seed,...simulationSamplers,
     nativeGeometry:nativeRuntime.geometry,nativeCommands:nativeRuntime.commands,nativeSkills:nativeRuntime.skills,
     nativeSkillValues:nativeRuntime.skillValues,nativeNasod:nativeRuntime.nasod,nativeCritical:nativeRuntime.critical,
-    nativeManaBreak:nativeRuntime.manaBreak,versions:{...practiceSnapshot.versions,programVersion:'rf-local-pvp-ui-v2',matchRules:PVP_RULE_VERSION}});
+    nativeManaBreak:nativeRuntime.manaBreak,versions:{...practiceSnapshot.versions,programVersion:sparringPolicy??'rf-local-pvp-ui-v2',...(sparringPolicy?{browserBuildVersion:session.buildVersion??null}:{}),matchRules:PVP_RULE_VERSION}});
   onlineFactory.lastEventId=0;
   onlineFactory.prepareViews=async (actors,context)=>{
     const pending=new Map(),current=()=>onlineMatch===context.match&&simulation===context.simulation&&isPvpMode()&&authoritativePvp?.phase!=='result';
@@ -1241,7 +1254,12 @@ async function initializeOnline(session){
     async onSave(config){if(configurationLocked)throw Error('Configuration is locked during matchmaking');
       await online.api('/api/key-preferences','PUT',config);inputBuffer.clear();keyTranslator.setBindings(config);keyBindings=config;rebuildSlots();updateModeControls();}
   });
-  pvpHud=createPvpHud({host:$('.viewport'),localId:session.username,onReturn:dismissResultAndReturn,assets:ui,pvpAssets,hudAssets:uiManifest});
+  pvpHud=createPvpHud({host:$('.viewport'),localId:session.username,offline:session.offlinePractice,onReturn:dismissResultAndReturn,
+    onSaveSparring:session.offlinePractice===true?summary=>{
+      const link=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(summary,null,2)+'\n'],{type:'application/json'}));
+      link.href=url;link.download='sparring-'+summary.player.profession+'-vs-'+summary.partner.profession+'-'+Date.now()+'.json';
+      document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }:undefined,assets:ui,pvpAssets,hudAssets:uiManifest});
   online=createOnlineClient({iceServers:session.rtcIceServers??[],iceRefreshAfterMs:session.rtcIceRefreshAfterMs??null,peerMode:session.peerMode??'hybrid',eventTransport:session.onlineEventTransport??'sse',pageInitToken:session.pageInitToken??null,onError:handleOnlineError,onEvent(type,value){
     if(returnFlight||battleRetired)return;
     if(type==='reconnect-ended'){
@@ -1268,7 +1286,7 @@ async function initializeOnline(session){
       // available so the player can queue again without a forced new login.
       stopSounds();returnToLobby();lobby?.error('The room was interrupted. You can queue again from the lobby.');return;
     }
-    if(type==='status'){configurationLocked=mapLoading||mode==='practice2v2'||Boolean(value.queued||value.matchId||value.match);updateModeControls();lobby?.status(value);interfaceAudio?.setQueue(value);observeProfession(value.professionId);}
+    if(type==='status'){configurationLocked=mapLoading||mode==='practice2v2'||mode==='sparring'||Boolean(value.queued||value.matchId||value.match);updateModeControls();lobby?.status(value);interfaceAudio?.setQueue(value);observeProfession(value.professionId);}
     if(type==='match'){
       preparingMatch=null;
       if(onlineMatch?.id===value.id){
@@ -1354,6 +1372,7 @@ async function initializeOnline(session){
     onGuild(){if(mode==='lobby'&&!configurationLocked&&!slotPreparation&&!professionSwitch.busy)guildPanel.open();},
     onPractice:sceneId=>startFreePractice(sceneId),
     onPractice2v2:sceneId=>startPvpPractice(sceneId),
+    onSparring:session.offlinePractice===true?(sceneId,opponentProfession)=>startPvpPractice(sceneId,'sparring',opponentProfession):undefined,
     onQueue:queueWithConfirmedConfiguration,async onCancel(){if(onlineTransportError)throw onlineTransportError;const result=await online.cancel();interfaceAudio?.cancelAccepted(result);return result;},
     async onModeChange(matchMode,enabled){if(onlineTransportError)throw onlineTransportError;return await online.api('/api/online/modes','POST',{mode:matchMode,enabled});},
     async onCapacitySave(maxRoomsByMode){if(onlineTransportError)throw onlineTransportError;return await online.setRoomCapacity(maxRoomsByMode);},
@@ -1363,7 +1382,7 @@ async function initializeOnline(session){
   const prefs=await online.api('/api/key-preferences');keyBindings=prefs.preferences??prefs.keyBindings??prefs;
   keyTranslator.setBindings(keyBindings);keyDialog.setValue(keyBindings);rebuildSlots();
   const keysButton=document.createElement('button');keysButton.id='keys';keysButton.textContent='Key bindings';keysButton.onclick=()=>keyDialog.open();$('.tools').insertBefore(keysButton,$('.status'));
-  const lobbyButton=document.createElement('button');lobbyButton.id='lobby';lobbyButton.textContent='Return to matchmaking';lobbyButton.onclick=()=>{if(presentedResultReceipt){dismissResultAndReturn();return;}if(mode==='online'){say('Return after the results are in. Logging out during a match counts as a disconnect.');return;}if(lobbyHandoff||onlineTransportError||mode==='practice2v2'){returnToLobby();return;}closeDiagnostics();mode='lobby';paused=true;lobby.show(true);professionSwitch.flush();updateModeControls();};$('.tools').insertBefore(lobbyButton,$('.status'));
+  const lobbyButton=document.createElement('button');lobbyButton.id='lobby';lobbyButton.textContent=session.offlinePractice?'Return to lobby':'Return to matchmaking';lobbyButton.onclick=()=>{if(presentedResultReceipt){dismissResultAndReturn();return;}if(mode==='online'){say('Return after the results are in. Logging out during a match counts as a disconnect.');return;}if(lobbyHandoff||onlineTransportError||mode==='practice2v2'||mode==='sparring'){returnToLobby();return;}closeDiagnostics();mode='lobby';paused=true;lobby.show(true);professionSwitch.flush();updateModeControls();};$('.tools').insertBefore(lobbyButton,$('.status'));
   const originalSkills=$('#skills').onclick;$('#skills').onclick=()=>{if(configurationLocked)return;originalSkills();};
   $('#picker-close').addEventListener('click',()=>{if(mode==='lobby')lobby.show(true);});
   listenBattleWindow('keydown',event=>{if(event.code==='Escape'&&mode==='lobby')queueMicrotask(()=>{if($('.skill-picker').hidden&&!keyDialog.isOpen)lobby.show(true);});});
@@ -1428,6 +1447,11 @@ try {
   // lacking the optional LK manifest may omit that profession's resources.
   const launchPlayers=launchIntent?.match?.players??bootSession.online?.match?.players??[];
   const requiredProfessions=new Set([professionId,...launchPlayers.map(p=>normalizeProfessionId(p.professionId,{fallback:true}))]);
+  if(launchIntent?.kind==='sparring'){
+    if(bootSession.offlinePractice!==true||!SPARRING_PROFESSIONS.includes(professionId)||!SPARRING_PROFESSIONS.includes(launchIntent.opponentProfession))
+      throw Error('AI sparring requires offline practice with LK, RF or GM.');
+    requiredProfessions.add(launchIntent.opponentProfession);
+  }
   const preparedProfessions=await professionAssetCache.loadAll([...requiredProfessions].filter(id=>assetVersions.files[id.toLowerCase()+'/manifest.json']));
   bootStage('Assembling character and effect models…',52);
   for(const [id,assets]of preparedProfessions)professionAssets.set(id,assets);
@@ -1488,7 +1512,7 @@ try {
   // burst pools only for the selected profession; actual matches prepare their
   // frozen roster before ready. Do not allocate twelve hypothetical rosters.
   await scene.whenReadyAsync();professionPrewarmReady=true;
-  bootStage('Preparing free practice…',88);
+  bootStage(launchIntent?.kind==='sparring'?'Preparing AI sparring…':launchIntent?.kind==='practice2v2'?'Preparing 2v2 practice…':'Preparing free practice…',88);
   const preferences=professionPreferences.get(professionId);skillPreferences=preferences.client;
   loadout=preferences.loadout;branchChoices=preferences.branchChoices;
   simulation=createPracticeSimulation(professionId,loadout);
@@ -1527,10 +1551,10 @@ try {
     active=false;paused=true;inputBuffer.clear();keyTranslator.releaseAll();stopSounds();online?.close();
     console.error('Battle frame stopped',error);
     const panel=document.createElement('div');panel.id='battle-runtime-error';panel.className='battle-runtime-error';panel.setAttribute('role','alert');panel.dataset.proof=JSON.stringify(proof);
-    const message=document.createElement('p');message.textContent='Combat paused after a runtime error. Reload or sign in again.';
+    const message=document.createElement('p');message.textContent=bootSession.offlinePractice?'Combat paused after a runtime error. Reload to try again.':'Combat paused after a runtime error. Reload or sign in again.';
     const detail=document.createElement('small');detail.textContent=proof.stage+': '+proof.message;
     const reload=document.createElement('button');reload.textContent='Reload';reload.onclick=()=>location.reload();
-    const logout=document.createElement('button');logout.textContent='Log out';logout.onclick=()=>$('#logout').click();
+    const logout=document.createElement('button');logout.textContent=$('#logout').textContent;logout.onclick=()=>$('#logout').click();
     panel.append(message,detail,reload,logout);$('.viewport').append(panel);
   }});
   engine.runRenderLoop(frameSupervisor.wrap(stage=>{const now=performance.now();
@@ -1603,7 +1627,7 @@ try {
   const endedReconnect=pendingEndedReconnect??lobbyHandoff?.reconnectEnded;
   if(endedReconnect&&(!(onlineMatch?.id??launchIntent?.match?.id)||(onlineMatch?.id??launchIntent?.match?.id)===endedReconnect)){returnToLobby();}
   else if(launchIntent?.kind==='practice'){await startFreePractice(launchIntent.sceneId??DEFAULT_SCENE_ID);bootStage('Ready',100);matchEntry.clear();}
-  else if(launchIntent?.kind==='practice2v2'){await startPvpPractice(launchIntent.sceneId??DEFAULT_SCENE_ID);bootStage('Ready',100);matchEntry.clear();updateModeControls();}
+  else if(launchIntent?.kind==='practice2v2'||launchIntent?.kind==='sparring'){await startPvpPractice(launchIntent.sceneId??DEFAULT_SCENE_ID,launchIntent.kind,launchIntent.opponentProfession);bootStage('Ready',100);matchEntry.clear();updateModeControls();}
 } catch(error) {
   bootResources?.close();
   console.error(error);

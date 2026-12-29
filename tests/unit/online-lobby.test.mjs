@@ -30,6 +30,10 @@ class FakeClock{
 }
 function fixture(options={}){
   const document={defaultView:options.browser,createElement(tag){return new Element(tag,document);}},host=new Element('div',document);
+  const handlers=new Map();
+  document.addEventListener=(name,handler)=>handlers.set(name,handler);
+  document.removeEventListener=(name,handler)=>{if(handlers.get(name)===handler)handlers.delete(name);};
+  const keydown=event=>handlers.get('keydown')?.(event);
   const calls=[],clock=options.clock??new FakeClock();
   const lobby=createOnlineLobby({host,username:'private-account',role:'gm',nickname:'Original Nickname',
     clock:options.browser?undefined:clock,
@@ -38,9 +42,132 @@ function fixture(options={}){
     onPractice:()=>calls.push('practice'),onPractice2v2:()=>{calls.push('practice2v2');lobby.show(false);},...options});
   const find=action=>lobby.root.querySelector('[data-action="'+action+'"]');
   const join=mode=>{const chosen=find({'1v1':'queue1v1','2v2':'queue','3v3':'queue3v3'}[mode]).onclick();return chosen===false?false:find('match-start').onclick();};
-  return {join,lobby,calls,clock,queueTime:lobby.root.querySelector('.lobby-queue-time'),input:lobby.root.querySelector('input'),button:action=>lobby.root.querySelector(`[data-action="${action}"]`)};
+  return {keydown,join,lobby,calls,clock,queueTime:lobby.root.querySelector('.lobby-queue-time'),input:lobby.root.querySelector('input'),button:find};
 }
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}
+
+test('offline practice replaces matchmaking and keeps local setup separate from all three practice modes',()=>{
+  const f=fixture({offline:true,role:'player',maps:[{id:'wally',enabled:false}],onSparring:()=>assert.fail()});
+  const root=f.lobby.root,left=root.querySelector('.lobby-character-panel'),right=root.querySelector('.lobby-match-panel');
+  assert.equal(root.dataset.offline,'true');
+  assert.equal(right.children[0].textContent,'Offline practice');
+  assert.equal(right.querySelector('.lobby-map-select').hidden,false);
+  assert.equal(left.querySelector('.lobby-map-select'),null);
+  for(const action of ['sparring-opponent','sparring','practice','practice2v2']){
+    const control=right.querySelector(`[data-action="${action}"]`);
+    assert.ok(control&&!control.hidden&&!control.disabled);
+  }
+  for(const action of ['skills','keys','guild','nickname'])assert.ok(left.querySelector(`[data-action="${action}"]`));
+  assert.match(root.querySelector('.lobby-account').textContent,/Local profile/);
+  assert.match(left.querySelector('.profession-selection-note').textContent,/saved on this device/);
+  for(const selector of ['.lobby-history','.lobby-mode-options','.lobby-match-description','.lobby-queue-time']){
+    assert.equal(root.querySelector(selector).hidden,true);
+  }
+  assert.ok(f.button('match-start').hidden&&f.button('match-start').disabled);
+  assert.equal(f.button('match-start').onclick(),false);
+  assert.equal(f.join('1v1'),false);
+  f.keydown({code:'F8',preventDefault:()=>assert.fail('Offline practice consumed F8')});
+  assert.deepEqual(f.calls,[]);
+  f.lobby.dispose();
+});
+
+test('online matchmaking retains its map layout and F8 shortcut',async()=>{
+  const f=fixture({role:'player',maps:[{id:'wally',modes:['1v1','2v2','3v3']}]});
+  const root=f.lobby.root,right=root.querySelector('.lobby-match-panel');
+  assert.equal(root.dataset.offline,undefined);
+  assert.ok(root.querySelector('.lobby-character-panel').querySelector('.lobby-map-select'));
+  assert.equal(right.children[0].textContent,'Match settings');
+  assert.equal(right.querySelector('.lobby-mode-options').hidden,false);
+  assert.ok(!f.button('match-start').hidden&&!f.button('match-start').disabled);
+  let consumed=false;
+  f.keydown({code:'F8',preventDefault:()=>{consumed=true;}});
+  await Promise.resolve();
+  assert.equal(consumed,true);
+  assert.deepEqual(f.calls,['queue']);
+  f.lobby.dispose();
+});
+
+test('AI sparring requires an offline lobby and a local start handler',async()=>{
+  for(const options of [{offline:false,onSparring:()=>assert.fail('online sparring')},{offline:true}]){
+    const f=fixture(options);
+    assert.equal(f.button('sparring'),null);
+    assert.equal(f.button('sparring-opponent'),null);
+    assert.equal(f.lobby.canSpar('RF'),false);
+    await f.button('practice').onclick();
+    await f.button('practice2v2').onclick();
+    assert.deepEqual(f.calls,['practice','practice2v2']);
+    f.lobby.dispose();
+  }
+});
+
+test('offline sparring saves the nickname and passes the selected map and opponent independently',async()=>{
+  const fights=[];
+  const f=fixture({offline:true,role:'player',professionId:'VC',professions:{LK:true,RF:true,GM:true,VC:true},
+    maps:[{id:'eltreedown',enabled:true},{id:'wally',enabled:true}],
+    onProfessionChange:async professionId=>({professionId}),
+    onSparring:(sceneId,opponent)=>{fights.push([sceneId,opponent]);f.lobby.show(false);}});
+  const start=f.button('sparring'),opponent=f.button('sparring-opponent');
+  const note=f.lobby.root.querySelector('.lobby-sparring-note');
+  assert.equal(f.button('match-start').disabled,true);
+  assert.equal(start.disabled,true);
+  assert.equal(note.hidden,false);
+  assert.match(start.title,/Reckless Fist/);
+  assert.equal(await start.onclick(),false);
+  await f.button('choose-profession-LK').onclick();
+  assert.equal(note.hidden,true);
+  assert.deepEqual(opponent.children.map(option=>option.value),['LK','RF','GM']);
+  opponent.value='GM';opponent.onchange();
+  assert.equal(f.lobby.professionId,'LK');
+  assert.equal(f.lobby.canSpar(),true);
+  assert.equal(f.lobby.canSpar('VC'),false);
+  f.lobby.setLocked(true);
+  assert.ok(start.disabled&&opponent.disabled);
+  assert.equal(await start.onclick(),false);
+  f.lobby.setLocked(false);
+  assert.ok(f.lobby.setPracticeMap('wally'));
+  f.input.value='Sparring player';
+  await start.onclick();
+  assert.deepEqual(f.calls,[['save','Sparring player']]);
+  assert.deepEqual(fights,[['wally','GM']]);
+  assert.ok(start.disabled&&opponent.disabled);
+  f.lobby.dispose();
+});
+
+test('offline sparring excludes unavailable opponents and rejects a stale request during nickname save',async()=>{
+  const save=deferred();
+  const f=fixture({offline:true,professionId:'RF',professions:{LK:true,RF:true,GM:false},
+    onNicknameSave:()=>save.promise,onSparring:()=>f.calls.push('sparring')});
+  const opponent=f.button('sparring-opponent'),start=f.button('sparring');
+  assert.equal(opponent.children.find(option=>option.value==='GM').disabled,true);
+  opponent.value='GM';opponent.onchange();
+  assert.equal(opponent.value,'RF');
+  opponent.value='LK';opponent.onchange();
+  f.input.value='New nickname';
+  const pending=start.onclick();
+  assert.ok(start.disabled&&opponent.disabled);
+  f.lobby.status({queued:false,professions:{LK:false,RF:true,GM:false}});
+  save.resolve({nickname:'New nickname'});
+  assert.equal(await pending,false);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(opponent.value,'RF');
+  assert.equal(start.disabled,false);
+  f.lobby.dispose();
+});
+
+test('only the original offline matchup can launch after an asynchronous save',async()=>{
+  for(const change of [f=>f.lobby.status({professionId:'LK'}),f=>f.lobby.setPracticeMap('wally'),f=>f.lobby.dispose()]){
+    const save=deferred();
+    const f=fixture({offline:true,maps:[{id:'eltreedown'},{id:'wally'}],defaultSceneId:'eltreedown',
+      onNicknameSave:()=>save.promise,onSparring:()=>f.calls.push('sparring')});
+    f.input.value='New nickname';
+    const pending=f.button('sparring').onclick();
+    change(f);
+    save.resolve({nickname:'New nickname'});
+    assert.equal(await pending,false);
+    assert.deepEqual(f.calls,[]);
+    f.lobby.dispose();
+  }
+});
 
 test('idle server queue default does not overwrite last choice when the actual lobby is recreated',()=>{
   const values=new Map(),browser={localStorage:{getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)}};

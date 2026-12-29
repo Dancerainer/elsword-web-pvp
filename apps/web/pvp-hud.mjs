@@ -33,7 +33,7 @@ export function pvpMemberGauges(local,player){
     return connected&&Number.isFinite(value)&&Number.isFinite(maximum)&&maximum>0?{fraction:clamp(value/maximum),text:Math.max(0,Math.round(value))+' / '+maximum}:{fraction:0,text:connected?'—':''};};
   return {hp:read('hp'),mp:showMp?read('mp'):{fraction:0,text:''},showMp,connected};
 }
-export function createPvpHud({host,document=host.ownerDocument,localId,onReturn=()=>{},assets=null,pvpAssets=null,hudAssets=null,timers=globalThis,scoreLimit=4}){
+export function createPvpHud({host,document=host.ownerDocument,localId,onReturn=()=>{},offline=false,onSaveSparring,assets=null,pvpAssets=null,hudAssets=null,timers=globalThis,scoreLimit=4}){
   const root=el(document,'section',null,'pvp-hud'),scoreboard=el(document,'section',null,'pvp-scoreboard'),score=el(document,'div',null,'pvp-score'),time=el(document,'div',null,'pvp-time'),goal=el(document,'div',null,'pvp-goal');
   scoreboard.setAttribute('aria-label','Match score and time remaining');
   const banner=el(document,'div',null,'pvp-banner'),respawn=el(document,'div',null,'pvp-respawn');
@@ -154,8 +154,12 @@ export function createPvpHud({host,document=host.ownerDocument,localId,onReturn=
     },
     result(value){cancelBanner();banner.replaceChildren();result.hidden=false;const player=value.players?.find(player=>player.id===activeLocalId),team=player?.team;
       const winner=value.winnerTeam??value.winner,text=winner==null?'Draw':winner===team?'Victory':'Defeat',title=el(document,'strong');title.append(image(winner==null?'DRAWING':winner===team?'WIN':'LOSE')??el(document,'span',text));title.setAttribute('aria-label',text);
-      const exit=el(document,'button','Return to matchmaking');exit.onclick=()=>{result.hidden=true;onReturn();};
-      const scores=(value.mode??activeMode)==='1v1'?[]:[el(document,'p',(value.score??[]).join(' : '))];result.replaceChildren(title,...scores,rowsTable(value.players??[]),exit);},
+      const exit=el(document,'button',offline?'Return to lobby':'Return to matchmaking');exit.onclick=()=>{result.hidden=true;onReturn();};
+      const scores=(value.mode??activeMode)==='1v1'?[]:[el(document,'p',(value.score??[]).join(' : '))];result.replaceChildren(title,...scores,rowsTable(value.players??[]));
+      if(offline&&value.sparringSummary&&onSaveSparring){
+        const save=el(document,'button','Save sparring result');save.onclick=()=>onSaveSparring(value.sparringSummary);result.append(save);
+      }
+      result.append(exit);},
     clear(){cancelBanner();resultAnnounced=false;result.hidden=true;root.hidden=true;lastPhase=null;lastScoreKey=null;expanded=false;roster={players:[],local:null,allies:[],opponents:[]};memberNodes.clear();boardRows.clear();boardView=null;allies.replaceChildren();opponents.replaceChildren();board.replaceChildren();result.replaceChildren();score.replaceChildren();clockFrame.replaceChildren();time.textContent='';goal.textContent='';banner.replaceChildren();respawn.textContent='';},
     dispose(){this.clear();root.remove();},
   };

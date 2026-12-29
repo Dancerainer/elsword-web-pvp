@@ -59,7 +59,7 @@ export async function startLobbyShell({document=globalThis.document,window=globa
  createBattleAudioControls({document,host:tools,before:status,player:{get volume(){return audio.proof().volume;},get enabled(){return soundEnabled;},
   setVolume:value=>audio.setVolume(value),setEnabled(value){soundEnabled=!!value;audio.setEnabled(value);}}});
  const configuration=createLobbyConfiguration({username:session.username,fetch:(url,options={})=>request(url,{...options,headers:{...options.headers,'X-RF-Page-Init':pageInitToken}}),storage,loadData:data});
- const matchEntry=createMatchEntry({host:workbench,onReturn:()=>window.location.reload()});
+ const matchEntry=createMatchEntry({host:workbench,offline:session.offlinePractice,onReturn:()=>window.location.reload()});
  function closePanels(){configPanel?.close();keyDialog?.close();guildPanel?.close();}
  function closeLocal(){
   if(released)return false;released=true;
@@ -81,6 +81,8 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   status.textContent='Preparing match room…';
  }
  function handoff(intent){
+  if(intent.kind==='sparring'&&(session.offlinePractice!==true||!intent.opponentProfession||
+     !lobby?.canSpar(intent.opponentProfession)))return Promise.resolve(false);
   if(released)return Promise.resolve(false);if(transitionPromise)return transitionPromise;
   transitioning=true;closePanels();lobby?.setLocked(true);lobby?.show(false);audio.setLobby(false);
   workbench.classList.add('entry-loading');
@@ -162,6 +164,12 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   onSkills:()=>configPanel.open(),onKeys:()=>keyDialog.open(),onGuild:()=>{if(canEdit()&&!configPanel.busy)guildPanel.open();},
   async onPractice(sceneId){await confirmConfiguration();return handoff({kind:'practice',sceneId});},
   async onPractice2v2(sceneId){await confirmConfiguration();return handoff({kind:'practice2v2',sceneId});},
+  onSparring:session.offlinePractice===true?async(sceneId,opponentProfession)=>{
+   const player=await confirmConfiguration();
+   if(player!==lobby.professionId||!lobby.canSpar(opponentProfession))
+    throw Error('A selected sparring class is unavailable.');
+   return handoff({kind:'sparring',sceneId,opponentProfession});
+  }:undefined,
   async onQueue(mode){await confirmConfiguration();const value=await online.join(mode);
    queued=Boolean(value?.queued||value?.matchId||value?.match);keyDialog?.setLocked(queued);return value;},
   async onCancel(){if(failure)throw failure;const value=await online.cancel();
@@ -169,7 +177,10 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   onModeChange:(mode,enabled)=>online.api('/api/online/modes','POST',{mode,enabled}),
   onCapacitySave:limits=>online.setRoomCapacity(limits),onMapChange:(mapId,enabled)=>online.api('/api/online/maps','POST',{mapId,enabled}),
   onAccountCreate:(username,password)=>online.api('/api/admin/accounts','POST',{username,password})});
- if(session.offlinePractice)workbench.querySelector('#logout').textContent='Leave offline practice';
+ if(session.offlinePractice){
+  workbench.querySelector('#logout').textContent='Leave offline practice';
+  workbench.querySelector('.workbench-mode').textContent='Practice lobby';
+ }
  workbench.querySelector('#logout').onclick=async()=>{if(session.offlinePractice){closeLocal();window.location.assign('/exit');return;}if(transitioning)return;await online.api('/api/logout','POST');closeLocal();window.location.assign('/');};
  window.webpvpLobby={proof:()=>({mode:transitioning||preparingMatch?'loading':'lobby',professionId,modelLoads:0,nativeRuntimeLoads:0,
   background:{sceneId:mapBackground?.sceneId??mapStatus.defaultSceneId??DEFAULT_SCENE_ID,kind:mapBackground?'retired-map-image':'default-image'},battleRetirement,

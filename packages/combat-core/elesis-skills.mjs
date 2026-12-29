@@ -12,6 +12,8 @@ import {CA_SHADE_SCRATCH_FOLLOWUP,CA_EJECTION_ATTACK_END} from './ca-cancel-data
 import {advanceElesisDashAccumulator,caDashWaveLifetime} from './profession-source-v53.mjs';
 export {tickElesisShadowLinks,validateElesisShadowLink} from './elesis-shadow-edge.mjs';
 const f=Math.fround;
+export const DRASTIC_CHARGE_MIN_LOOP_SECONDS = .5;
+export const DRASTIC_CHARGE_MP_PER_SECOND = 10;
 export const isElesis=(sim,a)=>[120,121,125].includes(sim.profileFor(a).target.unitClass);
 const saved=a=>(a.sourceElesisSkills??={charge:0,loopTime:0,loops:0,hit:false,dodges:0,rushes:0,mpPaid:0,stigmaCooldown:0,chivalryTime:0,dashAccumulator:0});
 const raw=(sim,a)=>sim.profileFor(a).states[a.state].raw;
@@ -149,7 +151,7 @@ export function elesisFrame(sim,a,keys,dt){
   if(n==='ESI_SI_SA_SSK_EXTINCTION_CHARGE'||n==='ESI_SI_SA_SSK_EXTINCTION_DEGREE'){
     s.charge+=dt;s.angle=Math.max(-45,Math.min(0,s.angle+(keys.held.has('UP')?100:keys.held.has('DOWN')?-100:0)*dt));
   }
-  if(n==='ESI_A_SGM_DRASTIC_CHARGE_LOOP')a.mp=Math.max(0,f(a.mp-10*dt));
+  if(n==='ESI_A_SGM_DRASTIC_CHARGE_LOOP')a.mp=Math.max(0,f(a.mp-DRASTIC_CHARGE_MP_PER_SECOND*dt));
   if(/DRASTIC_CHARGE_LOOP|JUGGERNAUT_BUSTER_LOOP|BURNING_PHANTOM_LOOP|BRANDISH_BREAKER_LOOP/.test(n))s.loopTime+=dt;
   if(n.includes('JUGGERNAUT_BUSTER')&&!n.endsWith('_END'))a.vx=(keys.held.has('RIGHT')?1:keys.held.has('LEFT')?-1:0)*sim.profileFor(a).physics.RUN_SPEED*a.stats.moveSpeedMultiplier*(n.endsWith('_START')?.5:.7);
   if(s.stigmaEffects?.length&&!a.buffs.some(b=>b.templateId===433))stop(sim,a,s.stigmaEffects);
@@ -281,7 +283,7 @@ export function elesisSkillEvent(sim,a,keys){
   }
   if(n==='SI_SA_SDK_EJECTION_BUSTER_CHARGE'){if(end||!held(a,keys))enter(sim,a,'SI_SA_SDK_EJECTION_BUSTER_ATTACK');return true;}
   if(n==='ESI_A_SGM_DRASTIC_CHARGE_LOOP'){
-    if(s.loopTime>=2||a.mp<=0||s.loopTime>=.5&&!held(a,keys))enter(sim,a,'ESI_A_SGM_DRASTIC_CHARGE_END');else if(end)enter(sim,a,n);return true;
+    if(s.loopTime>=2||a.mp<=0||s.loopTime>=DRASTIC_CHARGE_MIN_LOOP_SECONDS&&!held(a,keys))enter(sim,a,'ESI_A_SGM_DRASTIC_CHARGE_END');else if(end)enter(sim,a,n);return true;
   }
   if(n==='ESI_SA_SGM_JUGGERNAUT_BUSTER_LOOP'){
     if(s.loopTime>1)enter(sim,a,'ESI_SA_SGM_JUGGERNAUT_BUSTER_LOOP_LAST');else if(end)enter(sim,a,n);return true;

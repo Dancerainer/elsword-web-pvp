@@ -25,6 +25,8 @@ export const SKILL_FREE_STATES=Object.freeze(['RSI_WAIT','ESSI_SWORD_WAIT','RSI_
   'RSI_JUMP_READY','RSI_JUMP_UP','RSI_JUMP_DOWN','RSI_JUMP_LANDING','RSI_DASH_JUMP',
   'RSI_DASH_JUMP_LANDING','RSI_DASH_JUMP_POWER_LANDING','ANSI_AIR_DASH','ANSI_LEVITATION_WAIT']);
 const free=new Set(SKILL_FREE_STATES);
+const ordinaryAwakeningStates=new Set(['RSI_WAIT','ESSI_SWORD_WAIT','RSI_WALK','RSI_JUMP_LANDING','RSI_DASH','RSI_DASH_END']);
+export const isOrdinaryAwakeningState=state=>ordinaryAwakeningStates.has(state);
 function elesisPassiveCost(actor,skill,cost){
  if(!isElesisProfession(actor.professionId))return cost;
  if(skill.skillId===28217&&actor.buffs?.some(b=>b.templateId===326))return 0;
@@ -41,6 +43,23 @@ export function skillInputBlockReason(actor){
   // Fixed-V5 CommonSpecialAttackEventProcess21125, live effect identity.
   if(hasEffectiveBlackHole(actor))return 'black-hole-held';
   return null;
+}
+
+// Sparring sends ordinary keyboard inputs. Skill-specific cancel callbacks
+// have their own awakening windows and are handled by the input executor.
+export function ordinaryAwakeningKeys(actor,previous){
+  if(!actor.grounded||!isOrdinaryAwakeningState(actor.state)||
+      previous.includes('AWAKEN')||skillInputBlockReason(actor)!==null)return null;
+  // The source host applies a pending state before it dispatches this input.
+  const pending=actor.sourceStateRequestByte!==actor.sourceAppliedStateByte?actor.sourcePendingState:null;
+  const inputState=pending?.state??actor.state;
+  if(!isOrdinaryAwakeningState(inputState))return null;
+  if(inputState==='RSI_WALK'){
+    // Releasing the movement key takes the earlier walk-to-idle branch.
+    const direction=actor.facing>0?'RIGHT':'LEFT';
+    return previous.includes(direction)?[direction,'AWAKEN']:null;
+  }
+  return ['AWAKEN'];
 }
 
 /** Shadow's already-paid same-key return precedes ordinary cast checks. */

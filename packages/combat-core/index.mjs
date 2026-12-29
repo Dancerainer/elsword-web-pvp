@@ -58,7 +58,7 @@ import {orderedPlatformAttack,releasePlatformAttack} from './platform-attack-inp
 import {XXX_CANDIDATE,beginXxxCandidate,resolveXxxCandidate,endXxxCandidate} from './xxx-candidate.mjs';
 import {originalSkillEvent,originalSkillFrame,originalSkillFuture,originalSkillEnd,originalSkillStart} from './active-skills.mjs';
 import {skillTraitDamageData,scaleSkillAttackShapes,skillTraitBuffFactor,applySkillTraitMeshLifetime,appliedSkillTraitPolicy,appliedSkillTraitPower} from './skill-traits.mjs';
-import {SKILL_SLOT_KEYS,SKILL_FREE_STATES,evaluateSkillAvailability,skillInputBlockReason} from './skill-availability.mjs';
+import {SKILL_SLOT_KEYS,SKILL_FREE_STATES,evaluateSkillAvailability,isOrdinaryAwakeningState,skillInputBlockReason} from './skill-availability.mjs';
 import {arcNativeInput} from './skill-candidates.mjs';
 import {arcLineBasis,advanceArcMesh,nearestLockOnPoint,initializeArcStartMesh,advanceArcStartMesh,advanceArcController} from './archenemy-mesh.mjs';
 import {isAddPrismTemplate,advanceAddPrismAnimation} from './add-prism-animation-v45.mjs';
@@ -1777,7 +1777,7 @@ export class Simulation {
       if([S.dashEnd,S.dashLand,S.powerLand].includes(a.state))this.enter(a,S.jumpReady,'jump-input');
       else this.jump(a,a.state===S.dash);return;
     }
-    if([S.wait,S.swordWait,S.walk,S.land,S.dash,S.dashEnd].includes(a.state)&&pressed.has('AWAKEN')&&this.tryAwakening(a))return;
+    if(isOrdinaryAwakeningState(a.state)&&pressed.has('AWAKEN')&&this.tryAwakening(a))return;
     // Raven6435..6470 requests DashEnd without changing Future.bIsRight.
     // DashEnd has no directional FrameMoveFuture; its fresh same-facing
     // oneRight/oneLeft branch (6550..6558) must see that retained facing.

@@ -1,5 +1,6 @@
 /** Product profession IDs are separate from target2016 native class IDs. */
 export const DEFAULT_PROFESSION_ID = 'RF';
+export const SPARRING_PROFESSIONS = Object.freeze(['LK','RF','GM']);
 export const PROFESSION_IDS = Object.freeze(['RF','LK','VC','RS','BM','IS','GM','BH','CA','LP','MM','DE']);
 export const PROFESSION_DISPLAY_ORDER = Object.freeze(['LK','RF','GM','LP','RS','VC','BH','MM','IS','BM','CA','DE']);
 export const PROFESSIONS = Object.freeze({
