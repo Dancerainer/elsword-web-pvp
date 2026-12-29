@@ -1,3 +1,4 @@
+import {createRisingChase} from './lk-sparring-rising-chase.mjs';
 import {joinedFloor,normalFloor} from './sparring-lane-navigation.mjs';
 import {canPayForShadowStep,openScreenTarget} from './sparring-screen-pickup.mjs';
 import {prefersBlueOpener} from './sword-sparring-flow.mjs';
@@ -34,8 +35,9 @@ function crossesCrest(self,foe,map) {
 // These are optional grounded approaches. A launch, escape or break hands
 // control back to the class controller as soon as it becomes visible.
 export function createOpeners({skillAvailability}={}) {
+  const chase=createRisingChase();
   let route, next;
-  function reset() { route=null; next=0; }
+  function reset() { route=null; next=0; chase.reset(); }
   reset();
   function follow(self,foe,frame,previous) {
     if (route.name==='air') {
@@ -43,6 +45,8 @@ export function createOpeners({skillAvailability}={}) {
           self.buffControls?.inputBlock || self.buffControls?.attackBlock || self.hp<=0 || foe.hp<=0 ||
           foe.manaBreak?.active || foe.superArmor || foe.invincible || foe.forceInvincible>0 ||
           foe.skillId!=null || self.grounded) return null;
+      if (route.takeoff && frame===route.start+1 && self.state==='RSI_DASH_JUMP' &&
+          self.facing===route.side && (foe.x-self.x)*route.side>0) return [forward(route.side),'X'];
       if (self.state==='RSI_DASH_JUMP_COMBO_X') return tapX(previous);
       if (self.state==='ESSI_KNIGHT_DASH_JUMP_COMBO_X2') return previous.includes('Z') ? [] : ['Z'];
       return null;
@@ -81,12 +85,34 @@ export function createOpeners({skillAvailability}={}) {
     }
   }
 
-  function keys(self,foe,map,frame,previous,held) {
+  function keys(self,foe,map,frame,previous,held,events=[]) {
+    const carry=chase.keys(self,foe,map,frame,previous,events);
+    if(carry!==null){route=null;return carry;}
     if (self.professionId!=='LK' && self.professionId!=='GM') return null;
     if (route) {
       const nextKeys=follow(self,foe,frame,previous);
       if (nextKeys!==null) return nextKeys;
       route=null;
+    }
+    // GM can meet a dash at the lip of a higher deck with the rising
+    // edge of dash jump X. This needs a slow approach near her apex.
+    if (self.professionId==='GM' && frame>=next && self.state==='RSI_DASH_JUMP' &&
+        self.skillId==null && !self.hitStop && !self.worldStop && !self.inputLock &&
+        !self.canNotAttackTime && !self.downForce && !self.buffControls?.attackBlock &&
+        !self.buffControls?.inputBlock && !previous.includes('X') && prefersBlueOpener(self) &&
+        held.length===0 && self.vy>=-175 && self.vy<=220 &&
+        foe.grounded && (foe.state==='RSI_DASH' || foe.state==='RSI_DASH_COMBO_Z') &&
+        foe.vx*self.facing< -650 && self.vx*self.facing>400 && self.vx*self.facing<650 &&
+        foe.y-self.y>=70 && foe.y-self.y<=108 && Math.abs(self.z-foe.z)<20 &&
+        (foe.x-self.x)*self.facing>50 && (foe.x-self.x)*self.facing<160 &&
+        self.lastTouchLineId!==foe.lineId && openScreenTarget(foe)) {
+      const floor=map?.lines?.find(l=>l.lineId===foe.lineId);
+      if(normalFloor(floor) && Math.abs(floor.start[1]-floor.end[1])<8 &&
+          Math.abs((self.facing>0?floor.start:floor.end)[0]-foe.x)<180) {
+        next=frame+120;
+        route={name:'air',target:foe.id,start:frame};
+        return [forward(self.facing),'X'];
+      }
     }
     // Both blades can catch an approaching runner, but starting in the
     // middle of a crossing often lets a faster Z land first. Pick either
@@ -99,6 +125,18 @@ export function createOpeners({skillAvailability}={}) {
         self.skillId==null && self.hp>0 && !foe.skillId && self.canNotAttackTime<=0 &&
         Math.abs(self.z-foe.z)<25 && prefersBlueOpener(self) && openScreenTarget(foe)) {
       const incoming=foe.vx*dir;
+      // A runner nearing a wall often turns for the dash jab. Use the
+      // jump cut while there is room to carry the second blade over him.
+      if (lord && self.state==='RSI_DASH' && self.grounded && Math.abs(self.vx)<150 &&
+          foe.state==='RSI_WALK' && foe.grounded && incoming>600 && foe.facing===dir &&
+          gap>=215 && gap<=270 && held.includes('Z') && !previous.includes('UP') &&
+          !self.buffControls?.jumpBlock && !canPayForShadowStep(foe,0.4) &&
+          runway(self,foe,map)>=80 && runway(self,foe,map)<=190 &&
+          Math.abs((dir>0?map.bounds?.max:map.bounds?.min)?.[0]-foe.x)<=190) {
+        next=frame+120;
+        route={name:'air',target:foe.id,start:frame,takeoff:true,side:dir};
+        return [forward(dir),'UP'];
+      }
       if (lord && self.state==='RSI_DASH' && foe.state==='RSI_DASH' &&
           self.grounded && foe.grounded && held.includes('Z') && self.vx*dir>650 &&
           incoming< -650 && gap>=510 && gap<=610 && Math.abs(height)<15 &&
@@ -115,10 +153,12 @@ export function createOpeners({skillAvailability}={}) {
         const crossing=foe.state==='RSI_DASH_JUMP' && incoming< -950 && (
           self.vy>1300 && self.vy<1900 && parallel<220 && Math.abs(height)<40 &&
             seconds>=.29 && seconds<=.35 ||
-          self.vy>1050 && self.vy<1550 && parallel<450 && height>=-15 && height<90 &&
+          self.vy>1050 && self.vy<1550 && parallel<450 && height<90 &&
+            (height>=-15 || (lord && height>=-45 && height+(self.vy-foe.vy)*.1>=-12)) &&
             gap>=370 && gap<=440 ||
           lord && self.vy< -1200 && self.vy> -1650 && parallel<120 && Math.abs(height)<30 &&
-            gap>=835 && gap<=870);
+            (gap>=835 && gap<=870 || gap>=700 && gap<=760 && self.vy< -1500 &&
+              !canPayForShadowStep(foe,.5)));
         const intercept=incoming< -500 && (
           lord && foe.state==='RSI_DASH' && self.vy>1500 && self.vy<2150 &&
             height>85 && height<200 && gap>=330 && gap<=435 ||

@@ -131,9 +131,48 @@ function earlyRisingSlash(self,foe,map,previous) {
 // contact, finish the descent over the opponent's floor and let
 // the landing jab advance into the last part of the gap.
 export function createRavenLandingJab(reactionLeft) {
-  let catchState,rising;
-  function reset() {rising=catchState=null;return null;}
+  let catchState,rising,lip;
+  function reset() {lip=rising=catchState=null;return null;}
   function keys(self,foe,map,tick,previous,events,stop) {
+    // A spike can push the knight off a short ledge. A vertical jump Z
+    // keeps the target on our level without buying a second screen stop.
+    if (lip || self.state==='RSI_WAIT' && foe.state==='RSI_DASH_JUMP_COMBO_ZZ') {
+      const dir=self.facing,gap=(foe.x-self.x)*dir;
+      const frozen=foe.worldStop>0 && foe.sourceStopQueues?.world?.at(-1)?.sourceId===self.id;
+      if (!map?.lines || !(self.awakening?.remaining>0) || self.hp<=0 || foe.hp<=0 ||
+          self.skillId!=null || foe.skillId!=null || self.worldStop || self.inputLock ||
+          self.hitStop || self.buffControls?.inputBlock || self.buffControls?.attackBlock ||
+          foe.professionId!=='LK' || foe.superArmor || foe.invincible || foe.forceInvincible ||
+          foe.manaBreak?.pendingDown || foe.knockdown?.activated || foe.wayOfSword?.state===-2 ||
+          Math.abs(self.z-foe.z)>20) return reset();
+      if (!lip) {
+        const height=foe.y-self.y;
+        if (!frozen || foe.worldStop<12/60 || !self.grounded || foe.grounded || foe.facing!==-dir ||
+            self.canNotAttackTime || self.canNotJumpTime || self.buffControls?.jumpBlock ||
+            previous.includes('UP') || Math.abs(self.vx)>60 || foe.vy>=0 ||
+            gap<40 || gap>125 || height<135 || height>195) return null;
+        const floor=surfaceBelow(map,self.x,self.y+25,self.z,20);
+        const room=((dir>0?floor?.end:floor?.start)?.[0]-foe.x)*dir;
+        if (!normalFloor(floor) || floor.lineId!==self.lineId || foe.lastTouchLineId!==self.lineId ||
+            room<40 || room>115 || Math.abs(floor.start[1]-floor.end[1])>6 ||
+            surfaceBelow(map,foe.x,foe.y+20,foe.z,20)!==floor) return null;
+        lip={dir,floor:self.lineId,start:tick,target:foe.id,contact:false};
+        return ['UP'];
+      }
+      if (lip.target!==foe.id || tick-lip.start>46 || dir!==lip.dir || gap<15 || gap>195)
+        return reset();
+      if (tick===lip.start+1) return frozen && self.state==='RSI_JUMP_UP' && !self.canNotAttackTime ?
+        ['DOWN','Z']:reset();
+      if (events.some(e=>e.type==='hit' && e.actorId===self.id && e.targetId===foe.id &&
+          e.amount>0 && !e.guarded && !e.countered && e.origin?.state==='RSI_JUMP_COMBO_Z'))
+        lip.contact=true;
+      if (!frozen && !(lip.contact && foe.state.startsWith('RSI_DAMAGE_'))) return reset();
+      if (!self.grounded) return self.state==='RSI_JUMP_COMBO_Z'?['DOWN']:reset();
+      if (!lip.contact || self.lineId!==lip.floor || self.canNotAttackTime ||
+          !['RSI_JUMP_COMBO_Z','RSI_JUMP_LANDING','RSI_WAIT','RSI_COMBO_Z'].includes(self.state))
+        return reset();
+      return previous.includes('Z')?[]:['Z'];
+    }
     if (!catchState && (self.state==='RSI_JUMP_UP' || self.state==='RSI_JUMP_COMBO_Z')) {
       const early=earlyRisingSlash(self,foe,map,previous);
       if (early && (early[0]==='Z' || rising?.target===foe.id && rising.tick===tick-1)) {

@@ -19,7 +19,7 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.497
+## Sparring behavior in 5.498
 
 The directions below assume the fighter faces right. Reverse left and right when facing left.
 
@@ -35,6 +35,16 @@ RF can summon Arc Enemy against a nearly vertical jump when Awakening is unavail
 LK and GM check the opponent's movement after the third jab near a drop. They can use a downward X to follow an opponent onto the next deck or switch to a jab if the opponent stops short. On defense, a fighter trapped below an armored opponent can drop to a longer lane or use wake-up protection to pass underneath. The AI checks the available run and landing before committing.
 
 RF can start holding Mana Break before LK's third dash slash after seeing the first two hits. LK can anticipate an uphill Raven spike while Vitality is active. These reads depend on the incoming attack, health, MP and floor. A delayed next hit can still increase the final payment.
+
+### Air catches and resource pressure
+
+LK and GM can intercept a crossing jump with a heavy attack when the blades will meet at the same height. If LK's second air cut launches the opponent too high for a standing jab, he can dash jump after the falling target and use a downward Z over a connected slope. GM can strike on the rise against a dash at the lip of the next platform.
+
+RF checks where a frozen target will land. Near a short ledge a vertical Z can keep a falling slash on the same deck. At a closed wall a higher fall can be caught with a timed downward X. After a confirmed landing jab, RF can keep building MP with ZZXX. On defense, LK can jump over an armored Drastic Charge on a short shelf. With room to cross and a safe landing, RF can jump over the same rush toward an inside platform.
+
+After a grounded dash ZZ, GM can delay the next jab by up to eight ticks if the opponent already has a payable Mana Break and enough hit stun remains. Releasing the charge ends the extra wait. This choice depends on spacing, the current stagger, health, MP and floor geometry.
+
+The [crossing tests](../tests/sparring/lk-gm-sword-openers.test.mjs) start at the team spawns and give the defender extra MP only after a real attack connects. Separate tests cover [frozen ledges and walls](../tests/sparring/rf-sparring-awaken-ledge.test.mjs), [Drastic Charge](../tests/sparring/sparring-charge-escape.test.mjs) and [Mana Break timing](../tests/sparring/gm-sparring-tempo.test.mjs).
 
 ## Implementation and checks
 

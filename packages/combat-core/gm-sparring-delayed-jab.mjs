@@ -51,12 +51,12 @@ function cleanLane(self,foe,map) {
     Math.max(self.x,foe.x) <= Math.max(floor.start[0],floor.end[0])-110;
 }
 
-// Against a healthy LK with enough MP to break, vary the pickup after
-// Power Break instead of interrupting ZZZ. Wait at most one free tick
-// and only when both actors have stopped on the same closed floor.
+// Power Break in a closed corner can spare one tick. After a confirmed
+// dash ZZ on open ground, vary the jab only while the defender could
+// already break. Stop waiting as soon as the defender releases the bar.
 function staggeredPickup(self,foe,map,combatProfile,pin) {
   if (!pin || pin.foe!==foe.id || pin.target!==foe.stateSerial || pin.source+1!==self.stateSerial ||
-      !idle.has(self.state) || !(self.stateTime<tick) || foe.state!=='RSI_DAMAGE_BIG_FRONT' ||
+      !idle.has(self.state) || !(self.stateTime<(pin.dash?8:1)*tick-1e-8) || foe.state!=='RSI_DAMAGE_BIG_FRONT' ||
       !self.grounded || !foe.grounded || self.lineId!==pin.line || foe.lineId!==pin.line ||
       self.facing!==-foe.facing || self.vx!==0 || foe.vx!==0 || self.vy!==0 || foe.vy!==0 ||
       self.skillId!=null || foe.skillId!=null || self.canNotAttackTime>0 || self.buffControls?.inputBlock ||
@@ -65,16 +65,21 @@ function staggeredPickup(self,foe,map,combatProfile,pin) {
       foe.downForce || foe.knockdown?.activated || foe.hp<=foe.hpMax*.55 || foe.mp<foe.mpMax*.6 ||
       (foe.x-self.x)*self.facing<=0 || Math.hypot(foe.x-self.x,foe.z-self.z)>95) return false;
   const floor=map?.lines?.find(l=>l.lineId===pin.line);
-  if (!normalFloor(floor) || Math.abs(floor.start[1]-floor.end[1])>8 ||
-      (self.facing>0?floor.nextLine:floor.beforeLine)!==-1) return false;
+  if (!normalFloor(floor) || Math.abs(floor.start[1]-floor.end[1])>8) return false;
   const edge=self.facing>0?floor.end:floor.start;
-  if (Math.hypot(edge[0]-foe.x,edge[2]-foe.z)>90) return false;
+  if (pin.dash) {
+    const meter=foe.manaBreak;
+    if (!meter || meter.pendingDown || meter.active || !(meter.charge>=meter.minimumCharge) ||
+        foe.mp<meter.charge+32 || self.buffControls?.attackBlock ||
+        Math.abs(floor.start[2]-floor.end[2])>25 || (edge[0]-foe.x)*self.facing<240) return false;
+  } else if ((self.facing>0?floor.nextLine:floor.beforeLine)!==-1 ||
+             Math.hypot(edge[0]-foe.x,edge[2]-foe.z)>90) return false;
   const hurt=combatProfile(foe)?.states?.[foe.state],strike=combatProfile(self)?.states?.[jab];
   if (!hurt || !strike || strike.raw.TRANSITION!==0) return false;
   const left=futureFrames(clipEnd(hurt)-foe.animationTime,actionAnimationSpeed(foe,hurt));
   const startup=futureFrames(strike.raw.ATTACK_TIME0?.['1']-(strike.raw.ANIM_START_TIME??0),
     actionAnimationSpeed(self,strike,jab))+1;
-  return left>=startup+1+7;
+  return left>=startup+1+(pin.dash?14:7);
 }
 
 export function createGmDelayedJab(combatProfile) {
@@ -99,9 +104,10 @@ export function createGmDelayedJab(combatProfile) {
       const confirmed = events.find(event=>event.type==='hit' && event.actorId===self.id && event.targetId===foe.id &&
         event.amount>0 && !event.guarded && !event.countered);
       if (!confirmed) return;
-      pin = !paidBreakSeen && foe.professionId==='LK' && grounded && pressure?.grounded>=3 &&
-        confirmed.origin?.skillId===28203 && self.skillId===28203 && foe.lineId!=null
-        ? {foe:foe.id,line:foe.lineId,source:self.stateSerial,target:foe.stateSerial} : null;
+      const dash=confirmed.origin?.state==='ESI_DASH_COMBO_SSK_ZZ' && foe.hp>confirmed.amount*3;
+      const power=!paidBreakSeen && foe.professionId==='LK' && confirmed.origin?.skillId===28203 && self.skillId===28203;
+      pin = (dash || power) && grounded && pressure?.grounded>=3 && foe.lineId!=null
+        ? {foe:foe.id,line:foe.lineId,source:self.stateSerial,target:foe.stateSerial,dash} : null;
       pressure ??= {foe:foe.id,first:frame,last:frame,count:0,grounded:0,used:false};
       if (foe.professionId==='LK') {
         pressure.pinned = pressure.push && pressure.push.line===foe.lineId && Math.abs(foe.x-pressure.push.x)<1;
@@ -162,7 +168,7 @@ export function createGmDelayedJab(combatProfile) {
     },
     keys(self,foe,map,events,previous,breakExchange) {
       const knight = foe.professionId==='LK';
-      if (knight && !breakExchange && staggeredPickup(self,foe,map,combatProfile,pin)) return [];
+      if (!breakExchange && staggeredPickup(self,foe,map,combatProfile,pin)) return [];
       // Iron Body can start on the recovery sample. Leave an extra
       // release and press before that sample for the corner jab.
       const margin = knight ? 7 : 4;
