@@ -1,7 +1,7 @@
 import {assets} from './combat-assets.mjs';
 import {createSimulation} from '../../packages/combat-core/index.mjs';
 import {createSparringLoadout} from '../../packages/combat-core/sparring.mjs';
-async function fixture(sceneId,lineId) {
+export async function fixture(sceneId,lineId) {
   const {profiles,presets,map,commonBuffs,versions,createRuntime}=assets.forScene(sceneId);
   const {native,samplers}=await createRuntime();
   const [,y,z]=map.lines.find(line=>line.lineId===lineId).start;

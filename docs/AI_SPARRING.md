@@ -19,7 +19,7 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.496
+## Sparring behavior in 5.497
 
 The directions below assume the fighter faces right. Reverse left and right when facing left.
 
@@ -28,9 +28,19 @@ The directions below assume the fighter faces right. Reverse left and right when
 * **Armor.** The AI compares remaining armor time and health before trading. Against expiring armor it can cover the last frames with a special or extend its own protection with an armored attack. If only the opponent has lasting armor, the AI looks for a retreat.
 * **Way of the Sword.** LK and GM favor X attacks on eligible approaches to build Vitality or Gale. They can follow confirmed heavy hits with a low-cost cancel, protect a confirmed screen-stop pickup, and use X to conserve an active blue gauge. They consider Mana Break earlier while blue is active. When blue expires they allow a red cycle. In the current simulation an incoming hit can drain LK's active Vitality, while GM's active Gale does not lose points from that hit.
 
+### Short freezes, ledges and Mana Break
+
+RF can summon Arc Enemy against a nearly vertical jump when Awakening is unavailable, the approach is clear and the cast leaves enough MP for a break and a follow-up. If the opponent is still frozen after the summon, RF can use a close downward spike or a dash jump slash followed by a standing jab. LK can also chase an airborne target when Armageddon Blade misses. The timing depends on the remaining freeze, height and landing lane.
+
+LK and GM check the opponent's movement after the third jab near a drop. They can use a downward X to follow an opponent onto the next deck or switch to a jab if the opponent stops short. On defense, a fighter trapped below an armored opponent can drop to a longer lane or use wake-up protection to pass underneath. The AI checks the available run and landing before committing.
+
+RF can start holding Mana Break before LK's third dash slash after seeing the first two hits. LK can anticipate an uphill Raven spike while Vitality is active. These reads depend on the incoming attack, health, MP and floor. A delayed next hit can still increase the final payment.
+
 ## Implementation and checks
 
 The [opening tests](../tests/sparring/openers.test.mjs) include fights in which both controllers choose every input from their team spawns. The [platform](../tests/sparring/high-jump-route.test.mjs), [pressure](../tests/sparring/pressure.test.mjs) and [sword gauge](../tests/sparring/sword-flow.test.mjs) tests isolate movement and follow-ups against specific defenses. Two GM regressions use [recorded 5.495.1 setup inputs](../tests/sparring/gm-sparring-setup.mjs) to reach an armored landing and a frozen core crossing. The current controllers take over for the decisions under test. Those checks only cover the specified situations.
+
+The [short freeze](../tests/sparring/sparring-short-stop.test.mjs) and [ledge](../tests/sparring/sword-sparring-step.test.mjs) tests let the opponent repeatedly try an escape on alternate frames. Controls stop the attack to verify that the escape is usable. The [Mana Break](../tests/sparring/mana-break-conversion.test.mjs) and [platform escape](../tests/sparring/platform-escape.test.mjs) tests check payments and movement against live attacks. Manual skill starts test the follow-up separately from the decision to cast.
 
 The offline lobby loads the [controller entry point](../packages/combat-core/sparring.mjs) on demand. The [local match](../apps/web/pvp-practice.mjs) feeds both fighters' inputs to the same combat simulation. The AI reads the previous step's events, skill availability and map geometry. It can pursue, disengage, try to catch an airborne target, extend a combo and spend MP on Mana Break. These are simulated opponents. Their decisions do not establish original-client behavior.
 

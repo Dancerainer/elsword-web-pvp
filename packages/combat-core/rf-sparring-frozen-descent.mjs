@@ -1198,7 +1198,15 @@ export function createFrozenSpike() {
       plan.strike=true;
       return ['DOWN',blade];
     }
-    if (!plan && !(stoppedTicks>=22) &&
+    // Arc Enemy can leave a single stationary jump with 21 frames of
+    // freeze. Start immediately on a clear lane instead of walking first.
+    const shortStop=!plan && stoppedTicks===21 && self.state==='RSI_WAIT' &&
+      self.sourceArcEnemy?.data?.length>0 && !self.sourceArcEnemy.effects?.some(e=>e.alive && e.dirSpeed>0) &&
+      self.lineId!=null && self.lineId===foe.lastTouchLineId && self.facing*(foe.x-self.x)>35 &&
+      Math.abs(foe.x-self.x)<=410 &&
+      Math.abs(foe.vx)<10 && foe.y-self.y>=100 && !foe.superArmor && !foe.invincible &&
+      foe.wayOfSword?.state!==-2 && Math.abs(foe.z-self.z)<20 && !self.buffControls?.attackBlock;
+    if (!plan && !shortStop && !(stoppedTicks>=22) &&
         !(stoppedTicks===21 && self.state==='RSI_WALK' && previous.includes(self.facing>0?'RIGHT':'LEFT'))) return null;
     const frozen=foe.worldStop>0 && foe.sourceStopQueues?.world?.at(-1)?.sourceId===self.id &&
       ['RSI_JUMP_UP','RSI_JUMP_DOWN','RSI_DASH_JUMP'].includes(foe.state);
@@ -1708,7 +1716,7 @@ export function createFrozenSpike() {
               below(480)===floor && below(-235)===floor && retreatArc(map,self,-self.facing)?.reach>=660)
             catchFloor={line:floor.lineId,rise:0,takeoff:235,level:true};
         } else if (land===floor && height>=45 && height<=265 && below(-235)===floor && below(55)===floor &&
-            (foe.state==='RSI_DASH_JUMP' && foe.vy>0 || foe.state==='RSI_JUMP_DOWN' && foe.vy<0 ||
+            (foe.state==='RSI_DASH_JUMP' && foe.vy>0 || foe.state==='RSI_JUMP_DOWN' && foe.vy<0 && height<=205 ||
              foe.professionId==='LK' && foe.state==='RSI_DASH_JUMP' && foe.vy<0 &&
              foe.vx*self.facing<0 && height<115 && below(205)===floor && below(-120)===floor))
           catchFloor={line:floor.lineId,rise:0,takeoff:235};
@@ -1961,7 +1969,9 @@ export function createFrozenSpike() {
           return ['UP'];
         }
       }
-      const dash=gap>217;
+      // At the apex, a dash slash from just outside jab distance can
+      // pass under the frozen feet. Finish the vertical spike instead.
+      const dash=gap>(shortStop && height>335 ? 265 : 217);
       // A target dropping through a one-way platform can still be
       // lifted back onto it. Include the landing clearance ignored
       // by surfaceBelow and the initial rise from the blade.
@@ -2000,7 +2010,7 @@ export function createFrozenSpike() {
           Math.abs(floor.end[2]-floor.start[2])>25 ||
           surfaceBelow(map,foe.x,top,foe.z)!==floor ||
           surfaceBelow(map,pickup,top,foe.z)!==floor) return null;
-      const takeoff=lowDash?315:height<200?230:height<310?255:280;
+      const takeoff=shortStop?350:lowDash?315:height<200?230:height<310?255:280;
       // A covered start can lead to an open takeoff. Check the floor at
       // the jump and along the remaining flight instead of clearing the roof at rest.
       const runOut=dash && gap>takeoff && [takeoff,takeoff/2].every(d=>
@@ -2019,14 +2029,15 @@ export function createFrozenSpike() {
       // frozen target is inside that carry distance, or RF jumps past it.
       if (!dash && gap<85 && self.state==='RSI_WALK' && stoppedTicks>=26) return [];
       if (dash) {
-        // Leave short skill stops to the existing approach. A dash
-        // needs two taps, a run and a higher takeoff for the blade.
+        // Reserve both direction taps, the run and the rise before the
+        // active slash. Arc Enemy needs a longer takeoff than Awakening.
         const run=Math.max(0,Math.ceil((gap-takeoff)/13));
-        const rise=height<150?35:height<200?70:height<230?100:height<310?135:height<350?165:190;
-        if (stoppedTicks<34 || gap>472 || self.sourceArcEnemy?.data?.length ||
+        const rise=shortStop ? (height<=145 ? 0 : gap>340 ? 155 : 120) :
+          height<150?35:height<200?70:height<230?100:height<310?135:height<350?165:190;
+        if (!shortStop && (stoppedTicks<34 || self.sourceArcEnemy?.data?.length) || gap>472 ||
             previous.includes(side>0?'RIGHT':'LEFT') ||
-            stoppedTicks<4+run+Math.ceil(rise/36)+9) return null;
-        plan={last:tick,start:tick,until:tick+90,target:foe.id,floor:self.lineId,side,dash,rise,takeoff,y:self.y};
+            stoppedTicks<4+run+Math.ceil(rise/36)+(shortStop?6:9)) return null;
+        plan={last:tick,start:tick,until:tick+90,target:foe.id,floor:self.lineId,side,dash,rise,takeoff,shortStop,y:self.y};
         return [side>0?'RIGHT':'LEFT'];
       }
       // Spear summoning leaves about 22 samples of stop. Bank nine
@@ -2122,7 +2133,7 @@ export function createFrozenSpike() {
       if (self.state==='RSI_DASH' && frozen) return gap<=plan.takeoff?[forward,'UP']:[forward];
       if (self.state==='RSI_DASH_JUMP' && frozen) {
         if (plan.downhill ? self.y+45<foe.y : self.y-plan.y<plan.rise) return [forward];
-        if (stoppedTicks<9) return reset();
+        if (stoppedTicks<(plan.shortStop?6:9)) return reset();
         return plan.catchFloor!=null || plan.transfer!=null ? ['Z'] : [forward,'Z'];
       }
       if (plan.catchFloor!=null) {
@@ -2182,6 +2193,10 @@ export function createFrozenSpike() {
       // The blade lifts higher targets. Walk under the fall until Z
       // can reach at the end of its startup.
       const projected=foe.y-self.y+foe.vy*6/60-23;
+      if (plan.shortStop && !foe.grounded && foe.vy<0 && foe.y-self.y+foe.vy*5/60<=215 && gap<315) {
+        reset();
+        return ['Z'];
+      }
       if (gap>=260 || !foe.grounded && (foe.vy>=0 || projected>205)) return gap>125?[forward]:[];
       reset();
       return ['Z'];

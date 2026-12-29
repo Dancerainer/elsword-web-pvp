@@ -1,3 +1,5 @@
+import {normalFloor} from './sparring-lane-navigation.mjs';
+
 // One release before charge starts shifts the payable window. Derive the
 // timing of repeated standing jabs from clean contacts in this exchange.
 export function createLkBreakTiming() {
@@ -24,10 +26,35 @@ export function createLkBreakTiming() {
     }
   }
 
+  // Uphill, Raven can land earlier and start the next ZZXX sooner. A
+  // close spike can fund the last few MP of a Vitality break. Start the
+  // input delay just before impact only where the ramp shortens the fall.
+  function braceForSpike(self,foe,map) {
+    const m=self.manaBreak;
+    if (self.wayOfSword?.state!==2 || self.state!=='RSI_DAMAGE_AIR_UP' ||
+        foe.professionId!=='RF' || foe.state!=='RSI_JUMP_COMBO_X' ||
+        self.mp<m.minimumCharge-10 || self.mp>=m.minimumCharge ||
+        self.grounded || foe.grounded || self.hitStop>0 || self.worldStop>0 ||
+        self.invincible || self.superArmor || self.forceInvincible>0 ||
+        self.knockdown?.activated || m.charge || m.active || m.pendingDown ||
+        m.holdIntent?.x || m.holdIntent?.z) return false;
+    const gap=(self.x-foe.x)*foe.facing, rise=self.y-foe.y;
+    if (foe.animationTime<.10 || foe.animationTime>=.16 || self.vy<=0 || self.vy>=foe.vy ||
+        Math.abs(self.z-foe.z)>30 || gap<=0 || gap>=140 || rise<=135 || rise>=220 ||
+        self.lastTouchLineId==null) return false;
+    const floor=map?.lines?.find(l=>l.lineId===self.lastTouchLineId);
+    if (!floor || !normalFloor(floor)) return false;
+    const [start,end]=foe.facing>0?[floor.start,floor.end]:[floor.end,floor.start];
+    const along=(self.x-start[0])*foe.facing, width=(end[0]-start[0])*foe.facing;
+    return along>=65 && width-along>=120 && end[1]-start[1]>=width*.2 &&
+      Math.abs(end[2]-start[2])<30;
+  }
+
   // A wall limits the push from the next hits. Start on touchdown to
   // cover the earlier falling X. On an open lane the extra travel and
   // core hit can change the timing, so keep the normal threshold there.
   function holdOnLanding(self,foe,frame,map) {
+    if (braceForSpike(self,foe,map)) return true;
     if (lastJab==null || frame-lastJab!==3 || !self.grounded || self.lineId==null) return false;
     const floor=map?.lines?.find(l=>l.lineId===self.lineId);
     if (!floor || Math.abs(floor.end[1]-floor.start[1])>8 || Math.abs(floor.end[2]-floor.start[2])>25) return false;

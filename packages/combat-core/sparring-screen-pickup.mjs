@@ -2139,12 +2139,18 @@ export function createSuspendedCatch(cast) {
         shortSpike ? [2,2] : receding || lowVertical || lowRise && !lowCeiling ? [3,13] :
         inwardWind ? [3,inwardWind] : lowTip || shortRoof ? [3,11] :
         tightFall ? [2,10] : lowCeiling ? [3,9] : spikeTiming(gm,h);
-      if (left<(dash?28:cut+wind+7)) return null;
+      // Armageddon Blade can miss a jump above its own hitbox. Spend
+      // the remaining stop on the first rising blade, then brake for Z.
+      const shortRun=!gm && left>=19 && left<28 && dash && gap<=335 && h>=235 && h<=360 &&
+        !self.awakening?.remaining && self.state==='RSI_WAIT' && self.facing===dir &&
+        Math.abs(foe.vx)<10 && !self.buffControls?.dashBlock && !self.buffControls?.attackBlock &&
+        foe.state!=='RSI_DASH_JUMP' && !previous.length && !foe.superArmor;
+      if (!shortRun && left<(dash?28:cut+wind+7)) return null;
       const dashRise=rise && verticalRise && foe.state==='RSI_DASH_JUMP';
       // A long dash over a crest needs an earlier jump and a later
       // slash. The higher contact keeps GM in the air for the jab.
       const highCrest=downhill && longJump;
-      plan={lowVertical,lowLip,highCrest,downhill,rise,verticalRise,dashRise,walk,shelfDash,frontalRise,shortLanding,allowDive:closeSpike || highDive,last:frame-1,begin:frame,dir,floor:self.lineId,target:foe.id,dash,cut,wind,h,y:self.y};
+      plan={shortRun,lowVertical,lowLip,highCrest,downhill,rise,verticalRise,dashRise,walk,shelfDash,frontalRise,shortLanding,allowDive:closeSpike || highDive,last:frame-1,begin:frame,dir,floor:self.lineId,target:foe.id,dash,cut,wind,h,y:self.y};
     }
     if (plan.dropTo!=null && !self.grounded && self.lastTouchLineId===plan.dropTo) plan.floor=plan.dropTo;
     if (frame!==plan.last+1 || plan.target!==foe.id || (frame-plan.begin>80 && plan.leave==null) ||
@@ -2223,7 +2229,7 @@ export function createSuspendedCatch(cast) {
         if (age===1) return [];
         if (self.state==='RSI_DASH') {
           if (plan.dropEdge!=null && (plan.dropEdge-self.x)*dir>175) return [forward];
-          const takeoff=gm ? 220 : plan.highCrest?235:(plan.h>285?243:204);
+          const takeoff=plan.shortRun?245:gm ? 220 : plan.highCrest?235:(plan.h>285?243:204);
           return plan.shelfDash || plan.dropTo!=null || gap<=takeoff ? [forward,'UP'] : [forward];
         }
         if (self.state!=='RSI_DASH_JUMP') return reset();
@@ -2235,7 +2241,7 @@ export function createSuspendedCatch(cast) {
           plan.sent=true;
           return plan.frontalRise?[forward,'Z']:[forward,'DOWN','Z'];
         }
-        const height=plan.highCrest?210:plan.dropEdge!=null?60:plan.dropTo!=null?120:Math.max(30,plan.h-140);
+        const height=plan.shortRun?155:plan.highCrest?210:plan.dropEdge!=null?60:plan.dropTo!=null?120:Math.max(30,plan.h-140);
         if (self.y-plan.y<height && left>6) return [forward];
         plan.sent=true;
         return [forward,'Z'];

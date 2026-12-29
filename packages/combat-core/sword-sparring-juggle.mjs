@@ -964,6 +964,38 @@ function gmDoubleDrop(self,foe,map,sign,frame) {
   return {doubleDrop:true,top:top.lineId,base:base.lineId,sign,start:frame,last:frame-1,target:foe.id};
 }
 
+// A third jab near the lip can send the opponent over it before dash Z.
+// Walk through the last part of the slide and drop with X. Only take
+// this route when both the lip and the landing run are unobstructed.
+function startWalkDrop(self,foe,map,sign,frame,lord,missed) {
+  const slipping=lord && !foe.grounded && (missed || foe.professionId==='LK' && self.y-foe.y>38 && self.y-foe.y<55);
+  if (!self.grounded || self.lineId==null || (!slipping && (!foe.grounded || self.lineId!==foe.lineId)) ||
+      self.facing!==sign || foe.facing!==-sign || !canContinueLaunch(foe) ||
+      foe.knockdown?.activated || self.buffControls?.jumpBlock || self.buffControls?.attackBlock ||
+      self.inputLock>0 || self.worldStop>0 || foe.worldStop>0 || !map?.lines ||
+      (!slipping && Math.abs(self.y-foe.y)>6) || Math.abs(self.z-foe.z)>20 ||
+      Math.abs(foe.x-self.x)>100) return null;
+  if (missed) {
+    if (foe.professionId!=='RF' || foe.vy<350 || foe.vy>600 || self.y-foe.y>45 ||
+        self.y-foe.y<12 || foe.vx*sign>300) return null;
+  } else {
+    if (foe.vx*sign<690 || foe.vx*sign>790) return null;
+    if (lord ? foe.state!=='RSI_DAMAGE_SMALL_FRONT' || !['RF','LK'].includes(foe.professionId) :
+        foe.state!=='RSI_DAMAGE_BIG_FRONT' || foe.professionId!=='LK') return null;
+  }
+  const floor=map.lines.find(l=>l.lineId===self.lineId);
+  const level=l=>enabledFloor(l) && Math.abs(l.start[1]-l.end[1])<5 &&
+    Math.max(Math.abs(l.start[2]-self.z),Math.abs(l.end[2]-self.z))<20;
+  if (!level(floor) || (sign>0?floor.nextLine:floor.beforeLine)!==-1) return null;
+  const lip=(sign>0?floor.end:floor.start)[0],room=(lip-foe.x)*sign;
+  if (slipping ? Math.abs(room)>20 : room<15 || room>(lord?110:260)) return null;
+  const at=d=>surfaceBelow(map,lip+d*sign,self.y+280,self.z,20);
+  const below=at(15);
+  if (!level(below) || Math.abs(self.y-below.start[1]-240)>6 ||
+      at(-80)!==floor || at(145)!==below || at(360)!==below) return null;
+  return {walkDrop:true,missed,sign,lip,start:frame,last:frame-1,target:foe.id,floor:self.lineId};
+}
+
 export function createSwordSparringJuggle(profession) {
   const lord=profession==='LK';
   let count,lastHit,lastSerial,route,afterReset,heldThird,impactAt,lowCutAt;
@@ -997,6 +1029,43 @@ export function createSwordSparringJuggle(profession) {
       lastHit=frame;
     }
     const dx=opponent.x-self.x,sign=Math.sign(dx)||self.facing,forward=sign>0?'RIGHT':'LEFT';
+    // Raven can slip over the edge between the effect and the blade.
+    // A rising light reaction here still belongs to the preceding jab.
+    const missed=lord && !hit && self.state==='RSI_COMBO_ZZZ' && self.animationTime>=.22 &&
+      self.animationTime<.25 && opponent.state==='RSI_DAMAGE_AIR_SMALL' && previous.includes(forward);
+    if (!route && (thirdJab.has(hit) || missed)) route=startWalkDrop(self,opponent,map,sign,frame,lord,missed);
+    if (route?.walkDrop) {
+      if (frame!==route.last+1 || frame-route.start>45 || sign!==route.sign || route.target!==opponent.id ||
+          !canContinueLaunch(opponent) || !opponent.state.startsWith('RSI_DAMAGE_') ||
+          self.buffControls?.attackBlock || self.buffControls?.jumpBlock || self.inputLock>0 ||
+          self.worldStop>0 || opponent.worldStop>0 || Math.abs(dx)>255) {
+        reset(); return null;
+      }
+      route.last=frame;
+      if (route.missed) {
+        const age=frame-route.start;
+        if (age===0) return [];
+        if (age===1) return [forward];
+        reset(); return ['Z'];
+      }
+      if (self.grounded && self.lineId===route.floor) {
+        // LK cancels the third jab with a turn. GM needs its full slide.
+        if (lord && self.state==='RSI_COMBO_ZZZ')
+          return self.hitStop>0 ? [] : [sign>0?'LEFT':'RIGHT'];
+        // If the opponent stopped before the lip, hand the next jab back.
+        if (!lord && self.state==='RSI_WALK' && opponent.grounded) {
+          if (Math.abs(dx)>115 || opponent.vx*sign>150) return [forward];
+          reset(); return previous.includes('Z') ? [] : ['Z'];
+        }
+        if (thirdJab.has(self.state) || freeGround.has(self.state) || self.state==='RSI_DASH')
+          return (route.lip-self.x)*sign<=85?[forward,'DOWN']:[forward];
+      } else if (!self.grounded) {
+        if (self.state==='RSI_JUMP_DOWN' && !previous.includes('X')) return [forward,'DOWN','X'];
+        if (self.state==='RSI_JUMP_COMBO_X') return [forward,'DOWN'];
+        if (self.state==='RSI_DASH_JUMP') return [forward];
+      }
+      reset(); return null;
+    }
     // A heavy stagger at the lip can leave just enough knockdown
     // for one jab. Lift across the edge and spike onto the deck below
     // while Armor Break still covers the pickup.

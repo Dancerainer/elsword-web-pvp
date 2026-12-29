@@ -5584,13 +5584,32 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
       const bolt=attackKey([chargedBolt],self.manaBreak.minimumCharge);
       if (bolt && !previous.includes(bolt)) return [bolt];
     }
+    // The spear summon leaves a short freeze. Use it on an exposed jump
+    // only if a dash slash can reach before thaw and land on this floor.
+    if (canAct && self.state==='RSI_WAIT' && self.grounded && !previous.length &&
+        !self.awakening?.orbs && !self.awakening?.remaining && !self.sourceArcEnemy?.data?.length &&
+        !self.buffControls?.dashBlock && !self.buffControls?.attackBlock && !self.buffControls?.jumpBlock &&
+        !self.canNotAttackTime && !self.canNotJumpTime && !self.hitStop && !self.worldStop && !self.inputLock &&
+        self.lineId!=null && self.lineId===opponent.lastTouchLineId && self.facing===direction &&
+        opponent.skillId==null && openScreenTarget(opponent) && !opponent.grounded &&
+        (opponent.state==='RSI_JUMP_UP' || opponent.state==='RSI_JUMP_DOWN') &&
+        Math.abs(opponent.vx)<10 && Math.abs(dz)<20 && distance>=270 && distance<=390 &&
+        height>=95 && height<=355 && !opponent.downForce && !opponent.core?.canParry) {
+      const deck=map?.lines?.find(l=>l.lineId===self.lineId);
+      const key=affordable(self,[archenemy],self.manaBreak.minimumCharge+45);
+      if (key && normalFloor(deck) && Math.abs(deck.end[1]-deck.start[1])<=8 &&
+          Math.abs(deck.end[2]-deck.start[2])<=25 &&
+          [self.x,(self.x+opponent.x)/2,opponent.x,opponent.x+direction*245].every(x=>
+            surfaceBelow(map,x,self.y+475,self.z,25)===deck)) return [key];
+    }
     // Preload the spears on approach or while the opponent is getting up.
     // Their summon has no direct hit. Keep enough MP to actually win the
     // approach after summoning and never replace spears still in orbit.
     if (canAct && self.grounded && self.hitStop <= 0 && self.worldStop <= 0 &&
         (opponentDown || !inHitstun && !opponent.hitStop) &&
         !reserveApproach && !self.sourceArcEnemy?.data?.length && Math.abs(height) < 330 &&
-        ((distance > 630 && distance < 1100) || (opponentDown && distance > 220 && distance < 620))) {
+        ((distance > 630 && distance < 1100 && (opponent.grounded || opponent.vx*direction< -450)) ||
+          (opponentDown && distance > 220 && distance < 620))) {
       const key = attackKey([archenemy], Math.max(80, self.manaBreak.minimumCharge));
       // A dash jumper closing from behind can land on our lane before
       // the spears are ready. Keep moving if the knight can spend on

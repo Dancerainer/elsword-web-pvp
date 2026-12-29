@@ -1,5 +1,6 @@
+import {springRoute} from './gm-sparring-spring-escape.mjs';
 import {protection,retreatArc} from './sparring-armor-standoff.mjs';
-import {normalFloor} from './sparring-lane-navigation.mjs';
+import {clearDropDeck,normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
 
 const walkable = new Set(['RSI_WAIT','ESSI_SWORD_WAIT','RSI_WALK','RSI_DASH','RSI_DASH_END','RSI_JUMP_LANDING']);
 const air = new Set(['RSI_JUMP_UP','RSI_JUMP_DOWN','RSI_DASH_JUMP']);
@@ -78,9 +79,63 @@ function keysFor(step,dir) {
   return keys;
 }
 
+// The far lip must lead to another clear landing. Do not turn an armor
+// escape into an uncontrolled fall when a short platform ends in a hazard.
+function underpass(self,foe,map,dir,gap) {
+  const rise=foe.y-self.y;
+  if (!foe.superArmor || self.superArmor || foe.skillId!=null || !foe.grounded ||
+      self.buffControls?.jumpBlock || self.canNotJumpTime>0 || gap<210 || gap>560 ||
+      rise<185 || rise>520 || !map?.lines) return null;
+  const floor=map.lines.find(l=>l.lineId===self.lineId);
+  if (!onDeck(floor,self) || retreatArc(map,self,-dir)?.reach>=115) return null;
+  const room=runway(self,map,dir);
+  // Use stand-up protection to pass underneath before they drop.
+  if (self.invincible && room>=640 && gap<395) {
+    if (room>=1100 || clearDropDeck(map,floor,dir,520)) return {line:floor,dir};
+    const upper=map.lines.find(l=>l.lineId===foe.lineId);
+    const lip=(dir>0?floor.end:floor.start)[0];
+    const deck=map.lines.find(l=>onDeck(l,self) && l.start[1]-foe.y>=215 && l.start[1]-foe.y<=265 &&
+        ((dir>0?l.start:l.end)[0]-lip)*dir<=0 && ((dir>0?l.end:l.start)[0]-lip)*dir>=1750);
+    if (upper && deck && springRoute(map,upper,floor,deck,lip,dir,self)) return {line:floor,dir};
+  }
+  // On a narrow shelf, drop to a longer lane and dash during the fall.
+  if (room>430 || rise<350) return null;
+  const lower=clearDropDeck(map,floor,dir,640);
+  if (onDeck(lower,self) && self.y-lower.start[1]<=300 &&
+      surfaceBelow(map,self.x,self.y,self.z,25)===lower)
+    return {line:lower,dir,dropping:true};
+  return null;
+}
+
+function passBelow(plan,self,foe,frame,previous) {
+  const {line,dir}=plan, age=frame-plan.start, key=direction(dir);
+  if (age>50 || unavailable(self) || unavailable(foe) || self.hitStop || self.skillId!=null ||
+      self.buffControls?.dashBlock || self.buffControls?.jumpBlock || self.superArmor ||
+      !foe.superArmor || foe.skillId!=null || (foe.x-self.x)*dir< -415) return null;
+  if (plan.dropping && !self.grounded && air.has(self.state)) return age===2?[]:[key];
+  plan.dropping=false;
+  if (plan.over && !self.grounded && self.state==='RSI_DASH_JUMP') return [key];
+  const room=((dir>0?line.end:line.start)[0]-self.x)*dir;
+  if (room<185 || (self.lineId??self.lastTouchLineId)!==line.lineId) return null;
+  if (self.grounded && walkable.has(self.state)) {
+    if (self.state!=='RSI_DASH') return previous.includes(key)?[]:[key];
+    return room>310 && !previous.includes('UP') && !self.downForce && self.canNotJumpTime<=0 ? [key,'UP']:[key];
+  }
+  if (self.state!=='RSI_DASH_JUMP') return null;
+  // Start low hops only after clearing the floor. Cancel the dive on
+  // the very next frame to keep dash speed through touchdown.
+  if (self.downForce && previous.includes('DOWN')) return [key,'UP'];
+  if (self.vy<=0 || self.y<line.start[1]+65 || previous.includes('DOWN')) return [key];
+  // Decide at the dive frame. If their body still blocks the way,
+  // finish the jump over their head instead of diving into them.
+  const gap=(foe.x-self.x)*dir;
+  plan.over=!foe.grounded && foe.vy<=0 && gap>=0 && gap<100 && foe.y-self.y<165;
+  return plan.over?[key]:[key,'DOWN'];
+}
+
 export function createPressure({skillAvailability}) {
-  let cut, retry, wait, last, lastHit, turn;
-  function reset() { cut=null;retry=wait=turn=0;last=lastHit=-Infinity; }
+  let cut, escape, retry, wait, last, lastHit, turn;
+  function reset() { cut=escape=null;retry=wait=turn=0;last=lastHit=-Infinity; }
   reset();
   function follow(self,foe,frame,previous,held) {
     const age=frame-cut.start;
@@ -124,12 +179,24 @@ export function createPressure({skillAvailability}) {
       !self.buffControls?.dashBlock && !self.buffControls?.attackBlock && dz<42;
     // Shadow Step is a live escape. Read the exit before chasing its old direction.
     wait=free && !foe.state.startsWith('RSI_SHADOW_STEP') && still(self) && !held.length && Math.abs(self.vx)<3 ? wait+1 : 0;
+    if (escape) {
+      const move=opener===null && held.every(movement) && passBelow(escape,self,foe,frame,previous);
+      if (move) return move;
+      escape=null;
+    }
     if (!free || frame-lastHit<=24) return opener;
     const trade=contest(self,foe,side,gap,previous,held,skillAvailability);
     if (trade) return trade;
     if (opener!==null) return opener;
     const key=direction(side),risk=guarded(foe);
     const mobile=held.every(movement);
+    if ((wait>=5 || wait && self.invincible) && !previous.includes('DOWN') && !previous.includes('UP')) {
+      escape=underpass(self,foe,map,side,gap);
+      if (escape) {
+        escape.start=frame;
+        return escape.dropping?['DOWN']:[key];
+      }
+    }
     if (mobile && !risk && frame>=retry && !self.buffControls?.jumpBlock && self.canNotJumpTime<=0 &&
         !previous.includes('UP') && !previous.includes('Z') && !self.canNotAttackTime &&
         foe.grounded && walkable.has(foe.state) && !foe.skillId && !foe.inputLock &&

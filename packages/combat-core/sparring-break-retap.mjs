@@ -20,6 +20,25 @@ function sameLane(self,foe,map) {
   return false;
 }
 
+// LK can cross through Raven on the third dash slash and immediately
+// resume with ZZZ or XX. Waiting for that slash to fund the usual hold
+// can leave the gauge a few ticks short at the end of either string.
+function anticipateCrossingSlash(self,foe,hits,frame) {
+  if (self.professionId!=='RF' || foe.professionId!=='LK' ||
+      foe.state!=='ESSI_KNIGHT_DASH_COMBO_Z3' || foe.animationTime>.24) return false;
+  // The first slash can also register its passive effect on the same tick.
+  const second=hits[0], first=hits.find(h=>h.attack==='RSI_DASH_COMBO_Z');
+  if (second?.attack!=='RSI_DASH_COMBO_ZZ' || !first ||
+      !inside(second.frame-first.frame,14,21) || !inside(frame-second.frame,8,14)) return false;
+  const gap=(self.x-foe.x)*foe.facing;
+  return self.state==='RSI_DAMAGE_BIG_BACK' && self.grounded && foe.grounded &&
+    self.lineId!=null && self.lineId===foe.lineId && Math.abs(self.z-foe.z)<30 &&
+    gap>0 && gap<140 && self.hp>=self.hpMax*.55 &&
+    self.mp>=Math.max(self.manaBreak.minimumCharge,self.mpMax*.60-7) &&
+    self.knockdown?.now<self.knockdown?.max*.55 && !self.knockdown?.activated &&
+    !self.invincible && !self.superArmor && !(self.forceInvincible>0 || self.worldStop>0);
+}
+
 // A full restart needs the input delay and another 47 active gauge ticks.
 // These cues leave a gap after the next hit. Move the first payable
 // contact towards 100 MP without discarding an existing charge.
@@ -913,7 +932,8 @@ export function createBreakRetap() {
   }
   reset();
   function anticipate(self,foe,map,frame) {
-    return !self.manaBreak.holdIntent?.z && ravenJabWindow(self,foe,hits,frame,map);
+    return !self.manaBreak.holdIntent?.z &&
+      (anticipateCrossingSlash(self,foe,hits,frame) || ravenJabWindow(self,foe,hits,frame,map));
   }
   return {observe,release,anticipate,markRelease,reset,justReleased:frame=>frame===lastRelease+1};
 }
