@@ -12,17 +12,19 @@ function level(line,z) {
 function springCatch(self,foe,map,previous,held,gap,forward) {
   if(self.professionId!=='LK' || !self.grounded || self.hitStop>0 || self.canNotAttackTime>0 ||
       !(self.awakening?.orbs>0) || self.awakening.remaining>0 || self.buffControls?.jumpBlock ||
-      foe.state!=='RSI_JUMP_UP' || foe.vy<2800 || foe.vx*self.facing>=0 || foe.hitStop>0 ||
+      foe.state!=='RSI_JUMP_UP' || foe.vy<2750 || foe.downForce || foe.vx*self.facing>=0 || foe.hitStop>0 ||
       foe.worldStop>0 || foe.core?.canParry || foe.wayOfSword?.state===-2 ||
       held.includes('X') || held.includes('Z'))return null;
   const x=foe.x+foe.vx*4/60, reach=(x-self.x)*self.facing;
-  if(gap>305 || reach<120 || reach>200)return null;
+  if(gap>305 || reach<100 || reach>200)return null;
   const upper=surfaceBelow(map,x,self.y+265,self.z,25);
   if(!level(upper,self.z) || Math.abs(upper.start[1]-self.y-240)>5 ||
       ![self.x,x+self.facing*95].every(px=>surfaceBelow(map,px,self.y+265,self.z,25)===upper))
     return null;
-  const above=foe.y+(foe.vy-100)*4/60-upper.start[1];
-  if(above>=5 && above<=100)return ordinaryAwakeningKeys(self,previous);
+  // The simulation applies gravity before position on each tick.
+  const above=foe.y+foe.vy*4/60-4000*(1+2+3+4)/3600-upper.start[1];
+  if(above>=5 && (above<=100 || (above<=190 && reach<=140)))
+    return ordinaryAwakeningKeys(self,previous);
   if(above>=-50 && above<5 && !self.buffControls?.moveBlock)return [forward];
   return held.includes('AWAKEN')?[forward]:null;
 }

@@ -59,7 +59,8 @@ function challenge(job,side,phase,extra=0,{manual=false,giveUp=false}={}) {
       if(e.type==='hit' && e.actorId===me.id && e.targetId===foe.id && e.amount>0 &&
           !e.guarded && !e.countered && e.origin?.skillId==null && e.origin?.state)
         hits.push({state:e.origin.state,owned,actor:me.lineId,target:foe.lineId});
-      assert.ok(e.type!=='skillStarted' || e.actorId!==me.id);
+      assert.ok(e.type!=='skillStarted' || e.actorId!==me.id,
+        JSON.stringify({job,side,phase,extra,t,skill:e.skillId}));
     }
     if(escaped || hits.at(-1)?.state==='RSI_COMBO_ZZ') break;
   }
@@ -90,9 +91,7 @@ for(const side of [1,-1]) {
       const early=challenge('LK',side,phase,0,{manual:true});
       assert.ok(early.escaped && early.stopHeight<2840,JSON.stringify(early));
       for(let delay=0;delay<=5;delay++) {
-        // The final two cases deliberately spend the orb late to isolate
-        // the high X recovery. The first four run the full controller.
-        const r=challenge('LK',side,phase,delay,{manual:delay>=4});
+        const r=challenge('LK',side,phase,delay);
         confirm(r,delay>=4?'X':'Z',side===1?0:6);
         assert.equal(r.cast,delay===0?1:0);
         assert.ok(r.stopHeight>2840);
