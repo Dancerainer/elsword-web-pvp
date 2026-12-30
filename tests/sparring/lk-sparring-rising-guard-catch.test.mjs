@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {opening,packet,tappedJumpSlash} from './rf-sparring-recovery-fixture.mjs';
 import {createLkRisingGuardCatch} from '../../packages/combat-core/lk-sparring-rising-guard-catch.mjs';
 
 test('LK keeps the orb, catches the rising Raven above his guard and follows him down the lip',async()=>{
@@ -9,7 +9,7 @@ test('LK keeps the orb, catches the rising Raven above his guard and follows him
   let events=[],entry,prior=[],first;
   for (let frame=0;frame<2600 && !first;frame++) {
     if (match.state.phase!=='fight') {events=advance();continue;}
-    const x=attack.input(rf,lk,events,map),y=defend.input(lk,rf,events,map);
+    const x=tappedJumpSlash(rf,lk,prior,attack.input(rf,lk,events,map)),y=defend.input(lk,rf,events,map);
     if (!entry && lk.state==='RSI_DASH' && lk.superArmor && lk.awakening.orbs>0 &&
         rf.state==='RSI_JUMP_COMBO_Z' && rf.vy>0 && rf.y<lk.y && rf.core.level>0 &&
         Math.abs(rf.x-lk.x)<100 && rf.facing===-lk.facing) {

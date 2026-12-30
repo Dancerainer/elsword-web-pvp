@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {opening,packet,tappedJumpSlash} from './rf-sparring-recovery-fixture.mjs';
 import {retapRfBreak} from '../../packages/combat-core/rf-sparring-break-timing.mjs';
 
 test('RF restarts an empty hold on an uphill jab without delaying the break',async()=>{
@@ -10,13 +10,17 @@ test('RF restarts an empty hold on an uphill jab without delaying the break',asy
   while (match.state.phase!=='fight') events=advance();
   // Keep the original uninterrupted hold during the earlier ZZXX. A
   // cheaper break changes LK's next skill choice before this uphill test.
-  let last=[];
+  // Reproduce the old tap on the airborne clash as well. Keeping Z
+  // down there would already allow a break on the launcher.
+  let last=[],prior=[];
   for (let i=0;i<1538;i++) {
     const attack=m.attack.input(rf,lk,events,map);
     const defend=m.defend.input(lk,rf,events,map);
     const held=i===1143 ? ['Z'] : defend.held;
-    events=advance({[rf.id]:attack,[lk.id]:packet(held,last)});
+    const raven=tappedJumpSlash(rf,lk,prior,attack);
+    events=advance({[rf.id]:raven,[lk.id]:packet(held,last)});
     last=held;
+    prior=raven.held;
   }
 
   assert.equal(rf.manaBreak.charge,0);

@@ -2,7 +2,7 @@ import {normalFloor,joinedFloor} from './sparring-lane-navigation.mjs';
 
 const forward=dir=>dir>0?'RIGHT':'LEFT';
 const strikeFor=route=>route==='lip'?'RSI_JUMP_COMBO_Z':
-  route==='crest'?'RSI_DASH_JUMP_COMBO_Z':'RSI_DASH_COMBO_X';
+  route==='downhill'?'RSI_DASH_COMBO_X':'RSI_DASH_JUMP_COMBO_Z';
 
 function frozen(self,foe) {
   return self.awakening?.remaining>0 && !self.worldStop && !self.hitStop && !self.inputLock &&
@@ -21,6 +21,23 @@ function approach(self,foe,map) {
   const ramp=map?.lines?.find(l=>l.lineId===self.lineId);
   if (!normalFloor(ramp) || Math.abs(ramp.start[2]-ramp.end[2])>20) return null;
   const grade=dir*(ramp.end[1]-ramp.start[1])/(ramp.end[0]-ramp.start[0]);
+  // A walk and a standing jump overshoot an approaching GM above
+  // the slope. Budget both direction edges, the run and a rising Z.
+  if (Math.abs(grade)<.01 && self.state==='RSI_WAIT' && !self.canNotJumpTime &&
+      !self.buffControls?.jumpBlock && foe.professionId==='GM' && !foe.grounded &&
+      foe.state==='RSI_DASH_JUMP' && foe.vx*dir<0 && foe.vy<=0 &&
+      !(foe.sourceElesisBreakCharge>=2000) && !foe.buffs?.some(b=>b.templateId===238) &&
+      gap>=425 && gap<=480 && rise>=160 && rise<=195 &&
+      foe.worldStop*60>=18+Math.ceil((gap-330)/12)) {
+    const slope=joinedFloor(map,ramp,dir);
+    if (slope && slope.lineId===foe.lastTouchLineId && Math.abs(slope.end[2]-slope.start[2])<=20) {
+      const edge=dir>0?ramp.end:ramp.start,tip=dir>0?slope.end:slope.start;
+      const downhill=(edge[1]-tip[1])/Math.abs(edge[0]-tip[0]);
+      // Leave enough deck for takeoff and slope for the landing jab.
+      if (downhill>=.1 && downhill<=.4 && (edge[0]-self.x)*dir>=gap-270 &&
+          (tip[0]-foe.x)*dir>=230) return 'descent';
+    }
+  }
   // A descending knight just beyond a flat lip is already in reach
   // on the first rising slash. At greater height the landing jab can
   // hit too soon for the second slash to continue the stagger.
@@ -70,6 +87,11 @@ export function createRampCatch() {
           foe.invincible || foe.forceInvincible>0 || foe.superArmor || foe.manaBreak?.pendingDown ||
           foe.knockdown?.activated || gap<0 || gap>485 || Math.abs(foe.z-self.z)>25) return reset();
       p.tick=tick;
+      if (p.route==='descent') {
+        // Give control back at contact, including a paid Iron Body escape.
+        if (p.hit || self.state!=='RSI_DASH_JUMP_COMBO_Z' || !frozen(self,foe)) return reset();
+        return ['DOWN',forward(p.dir)];
+      }
       const air=p.route!=='downhill',strike=strikeFor(p.route);
       if (self.state===strike && (p.hit || frozen(self,foe) || self.hitStop)) return air?['DOWN']:[];
       if (p.route==='lip') {
@@ -102,7 +124,15 @@ export function createRampCatch() {
       plan.swing=tick;
       return ['DOWN','Z'];
     }
+    const descent=plan.route==='descent';
     if (plan.jump!=null) {
+      if (descent) {
+        if (self.state!=='RSI_DASH_JUMP' || tick-plan.jump>8 || gap<165 || foe.worldStop*60<7)
+          return reset();
+        if (foe.y-self.y>18) return [f];
+        plan.swing=tick;
+        return [f,'Z'];
+      }
       // Approach the crest with momentum, then brake the instant the
       // first slash is accepted. Leave the grounded confirm to the combo.
       if (self.state!=='RSI_DASH_JUMP' || tick-plan.jump>7 || gap<230) return reset();
@@ -111,7 +141,7 @@ export function createRampCatch() {
       return ['Z'];
     }
     if (!self.grounded || self.buffControls?.dashBlock || tick-plan.start>24 ||
-        !['RSI_WAIT','RSI_WALK','RSI_DASH'].includes(self.state) || gap<325) return reset();
+        !['RSI_WAIT','RSI_WALK','RSI_DASH'].includes(self.state) || gap<(descent?310:325)) return reset();
     if (self.state!=='RSI_DASH') return previous.includes(f)?[]:[f];
     if (plan.route==='downhill') {
       if (foe.worldStop*60<10 || !foe.grounded) return reset();
@@ -120,7 +150,7 @@ export function createRampCatch() {
       return ['X'];
     }
     if (self.canNotJumpTime || self.buffControls?.jumpBlock || foe.worldStop*60<14) return reset();
-    if (gap>420) return [f];
+    if (gap>(descent?330:420)) return [f];
     plan.jump=tick;
     return [f,'UP'];
   }

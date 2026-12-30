@@ -18,7 +18,8 @@ for (const profession of ['GM','LK']) {
       await opening('besma-besma-lake-pvpmap',87877,[profession,'LK'],0,1,true);
     while (match.state.phase!=='fight') advance();
     const initial=sim.snapshot();
-    for (const [id,x,other,x2] of [[55,3764,41,3489],[43,4011,55,3650],[40,2971,43,3823]]) {
+    for (const [id,x,other,x2] of [[55,3764,41,3489],[43,4011,55,3650],
+        [40,2971,43,3823],[38,2438,40,2947]]) {
       for (const offset of [-12,0,12]) {
         sim.restore(initial);
         const p=sim.actor(attacker.id),q=sim.actor(defender.id),ai=policy(p);
@@ -45,6 +46,26 @@ for (const profession of ['GM','LK']) {
 
     sim.restore(initial);
     const p=sim.actor(attacker.id),q=sim.actor(defender.id);
+    place(sim,map,p,44,2053,1);
+    place(sim,map,q,39,2707,-1);
+    const rival={...q,superArmor:true};
+    for (const interrupt of [false,true]) {
+      const feint=createBendFeint();
+      let takeoff;
+      for (let frame=0;frame<24;frame++) {
+        const input=feint.keys(p,rival,map,frame,[]);
+        if (!input) continue;
+        assert.deepEqual(input,['UP']);
+        takeoff=frame;
+        break;
+      }
+      assert.ok(takeoff>5);
+      const rise={...p,grounded:false,state:'RSI_JUMP_UP'};
+      assert.deepEqual(feint.keys(rise,rival,map,takeoff+1,interrupt?['Z']:[]),
+        interrupt?null:['DOWN']);
+      assert.equal(feint.keys({...rise,worldStop:.25},rival,map,takeoff+2,[]),null);
+    }
+
     place(sim,map,p,40,2971,1);
     place(sim,map,q,43,3823,-1);
     const armored={...q,superArmor:true};

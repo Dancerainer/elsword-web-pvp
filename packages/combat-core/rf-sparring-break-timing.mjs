@@ -5,6 +5,34 @@ const powerBreak = 28203;
 const ready = (foe,skill) => foe.mp>=40 && !(foe.cooldowns?.[skill]>0) &&
   foe.loadout?.some(slot=>slot?.skillId===skill)===true;
 
+// Two opposing jump slashes can collide before RF has time to land.
+// Keep the original attack key down through the approach. If RF loses
+// the clash the hold already has a few frames toward the next launcher.
+export function keepRfClashHold(self,foe) {
+  if (foe.professionId!=='LK' || self.state!=='RSI_JUMP_COMBO_Z' || foe.state!=='RSI_JUMP_COMBO_Z' ||
+      self.grounded || foe.grounded || self.vy<=0 || foe.vy>=0 || self.facing===foe.facing ||
+      self.animationTime>.12 || foe.animationTime>.12 || self.hitStop || self.worldStop ||
+      self.superArmor || self.invincible || self.buffControls?.manaBreakBlock ||
+      self.mp<self.manaBreak.minimumCharge || Math.abs(foe.z-self.z)>35) return false;
+  const gap=(foe.x-self.x)*self.facing;
+  return gap>0 && gap<=165 && Math.abs(foe.y-self.y)<=200 &&
+    (self.vx-foe.vx)*self.facing>0;
+}
+
+// When Gale is active, a rising pursuit over the same floor can feed
+// a spike and a fast second string. Don't wait for the spike to refill
+// the last few MP of the usual reserve.
+export function anticipateGmLoop(self,foe) {
+  const gap=(self.x-foe.x)*foe.facing;
+  return foe.professionId==='GM' && foe.wayOfSword?.state===2 && foe.state==='RSI_JUMP_UP' &&
+    self.lastTouchLineId!=null && self.lastTouchLineId===foe.lastTouchLineId &&
+    foe.vy>self.vy && self.y>foe.y && self.y-foe.y<=300 && gap>0 && gap<=220 &&
+    self.state==='RSI_DAMAGE_AIR_UP' && self.vy>0 && !self.hitStop && !self.worldStop &&
+    !self.knockdown?.activated && !self.superArmor && !self.invincible &&
+    self.hp<=self.hpMax*.55 && self.mp>=self.manaBreak.minimumCharge+30 &&
+    Math.abs(self.z-foe.z)<=35;
+}
+
 function canRetapImpact(self,foe,map) {
   const gap=(self.x-foe.x)*foe.facing;
   if (foe.professionId==='LK' && foe.skillId===IMPACT_SMASH &&

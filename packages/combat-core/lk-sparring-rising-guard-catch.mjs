@@ -41,3 +41,32 @@ export function createLkRisingGuardCatch() {
   }
   return {keys,reset};
 }
+
+// A returning high jump passes through the floor under LK. Start Z
+// before Raven reaches deck height and keep Iron Body for the next
+// exchange while the jab still covers the climb.
+export function lkCutClimb(self,foe,map,previous,held,armorKey) {
+  if (foe.professionId!=='RF' || foe.grounded || !['RSI_JUMP_UP','RSI_JUMP_COMBO_Z'].includes(foe.state) ||
+      foe.invincible || foe.forceInvincible>0 || foe.superArmor || foe.skillId!=null ||
+      foe.awakening?.remaining>0 || foe.worldStop || foe.hitStop || foe.hp<=0 ||
+      self.hp<=0 || !self.grounded || self.lineId==null || self.skillId!=null ||
+      self.worldStop || self.hitStop || self.inputLock || self.buffControls?.attackBlock ||
+      self.buffControls?.inputBlock || self.manaBreak?.pendingDown ||
+      self.facing!==-foe.facing || Math.abs(self.z-foe.z)>20) return null;
+  const gap=(foe.x-self.x)*self.facing,below=self.y-foe.y;
+  if (gap<55 || gap>115 || foe.vy<=0 || foe.vx*foe.facing<300) return null;
+  const covering=self.state==='RSI_COMBO_Z' && self.animationTime<.22 && below> -20 &&
+    below<=115 && held.includes(armorKey);
+  if (!covering && (foe.state!=='RSI_JUMP_UP' || self.state!=='RSI_WAIT' ||
+      self.canNotAttackTime>0 || previous.includes('Z') || below<45 || below>110 ||
+      held.some(k=>k!==armorKey && k!=='LEFT' && k!=='RIGHT') ||
+      foe.vy<800 || foe.vy>1120 || foe.vx*foe.facing>750)) return null;
+  const floor=map?.lines?.find(l=>l.lineId===self.lineId);
+  if (!normalFloor(floor) || Math.abs(floor.start[1]-floor.end[1])>6 ||
+      Math.abs(floor.start[2]-floor.end[2])>15 ||
+      foe.x<floor.start[0]+20 || foe.x>floor.end[0]-20) return null;
+  if (covering) return [];
+  const lower=surfaceBelow(map,foe.x,foe.y+5,foe.z,25);
+  if (!normalFloor(lower) || lower.lineId!==foe.lastTouchLineId || lower===floor) return null;
+  return ['Z'];
+}

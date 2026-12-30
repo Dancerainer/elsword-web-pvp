@@ -19,7 +19,7 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.506
+## Sparring behavior in 5.507
 
 The directions below assume the fighter faces right. Reverse left and right when facing left.
 
@@ -27,6 +27,15 @@ The directions below assume the fighter faces right. Reverse left and right when
 * **Closing distance.** On a clear lane the AI can use a short jump slash (`8Z2` or `82Z`) or a longer approach (`8664Z2` or `66846Z2`). A landing attack depends on actual contact. RF checks for a wall before carrying an opponent with `66ZX`. LK can use a dash push, a longer X string or Mortal Blow when the opponent is in reach and enough MP remains for a Mana Break.
 * **Armor.** The AI compares remaining armor time and health before trading. Against expiring armor it can cover the last frames with a special or extend its own protection with an armored attack. If only the opponent has lasting armor, the AI looks for a retreat.
 * **Way of the Sword.** LK and GM favor X attacks on eligible approaches to build Vitality or Gale. They can follow confirmed heavy hits with a low-cost cancel, protect a confirmed screen-stop pickup, and use X to conserve an active blue gauge. They consider Mana Break earlier while blue is active. When blue expires they allow a red cycle. In the current simulation an incoming hit can drain LK's active Vitality, while GM's active Gale does not lose points from that hit.
+
+### Reading the opponent at a platform edge
+
+* **RF against an airborne GM.** With enough screen stop left, RF can dash off level ground, jump toward a falling GM above the slope and press Z as they meet. The [descent test](../tests/sparring/rf-sparring-frozen-descent.test.mjs) checks the landing string and what happens if GM triggers Strong Iron Body. The counter can break the string after the first hit.
+* **LK defending a platform.** A [standing Z](../tests/sparring/lk-sparring-high-jump-intercept.test.mjs) can meet RF rising through the floor as wake-up protection ends. Against a [falling Mega Drill Break](../tests/sparring/lk-sparring-falling-drill.test.mjs), LK can jump in place to keep the same floor, then attack as armor expires.
+* **GM at the lip.** A [dash jump X or dash X](../tests/sparring/gm-sparring-lip-intercept.test.mjs) can start building Gale before RF crosses the edge. The launcher anticipates a turn. RF can make it miss by continuing away.
+* **LK finishing a frozen RF.** At full knockdown near a drop, a jump slash can end the string. LK checks reach, protection, remaining Awakening time and the [tested noncritical damage](../tests/sparring/lk-sparring-frozen-air-finish.test.mjs) of the fixed builds before committing to a finishing skill.
+
+RF can hold the Z already used in a jump clash or start charging as GM jumps after a launch during Gale. The [timing checks](../tests/sparring/rf-sparring-early-hold.test.mjs) vary the attacker's rhythm and compare the previous hold. LK and GM also measure travel along a [curved ramp](../tests/sparring/sword-sparring-bend-feint.test.mjs) when making a short retreat. On a narrow shelf above an armored pursuer, a short jump and quick descent can maintain the height advantage.
 
 ### Converting a height advantage
 

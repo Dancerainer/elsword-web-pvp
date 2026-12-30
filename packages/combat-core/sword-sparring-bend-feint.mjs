@@ -6,11 +6,17 @@ const key=dir=>dir>0?'RIGHT':'LEFT';
 // On a curved lane, a short step along a connected ramp can create room
 // even when the ordinary straight retreat has no safe endpoint.
 export function createBendFeint() {
-  let still=0,move=null,last;
-  function reset(){still=0;move=null;return null;}
+  let still=0,move=null,last,hop;
+  function reset(){still=0;move=null;hop=null;return null;}
   function keys(self,foe,map,frame,held) {
     if (last+1!==frame) reset();
     last=frame;
+    // Shorten the rise of a distant shelf feint. A real attack,
+    // movement command or freeze immediately gives control back.
+    if (hop && hop.map===map && frame-hop.start<26 && !self.grounded &&
+        self.state==='RSI_JUMP_UP' && !held.length && self.skillId==null && foe.skillId==null &&
+        !self.worldStop && !self.hitStop && !self.inputLock && !self.buffControls?.inputBlock &&
+        !foe.worldStop && !foe.hitStop) return ['DOWN'];
     if (!map?.lines || !self.grounded || self.lineId==null || self.hp<=0 || foe.hp<=0 ||
         self.skillId!=null || foe.skillId!=null || self.worldStop || foe.worldStop ||
         self.hitStop || foe.hitStop || self.inputLock || self.buffControls?.inputBlock ||
@@ -24,19 +30,24 @@ export function createBendFeint() {
       if (!waiting(self.state) || Math.abs(self.vx)>2) return reset();
       if (++still<14) return null;
       const floor=map.lines.find(l=>l.lineId===self.lineId);
-      if (!floor || Math.abs(floor.start[2]-floor.end[2])<.1*Math.abs(floor.end[0]-floor.start[0]))
-        return reset();
+      if (!floor) return reset();
+      const width=floor.end[0]-floor.start[0];
+      const short=width<150 && waiting(foe.state) && foe.grounded && self.y-foe.y>210;
+      if (!short && Math.abs(floor.start[2]-floor.end[2])<.1*Math.abs(width)) return reset();
       const dir=foe.x>=self.x?1:-1;
-      const away=retreatArc(map,self,-dir),toward=retreatArc(map,self,dir);
+      // The approach to a curved crest can climb 44% along the lane.
+      // Accept this grade for a short step, leaving dash probes unchanged.
+      const away=retreatArc(map,self,-dir,.45),toward=retreatArc(map,self,dir,.45);
       if (!away || !toward) return reset();
       const contest=self.superArmor && protection(self)>protection(foe)+.25;
       const forward=gap-(contest?355:560);
       let sign=-dir,reach=away.reach-70;
       // At the high end of a short shelf a forward tap can complete
       // a buffered dash. Feint vertically while the pursuer is below.
-      if (reach<90 && gap<500 && self.y-foe.y>210 && !(self.canNotJumpTime>0) &&
+      if (reach<90 && (gap<500 || width<150) && self.y-foe.y>210 && !(self.canNotJumpTime>0) &&
           !self.buffControls?.jumpBlock) {
         reset();
+        if (gap>=500) hop={map,start:frame};
         return ['UP'];
       }
       if (reach<90 || (contest && forward>250)) {

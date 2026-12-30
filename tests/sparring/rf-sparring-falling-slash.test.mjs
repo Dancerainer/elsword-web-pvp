@@ -11,8 +11,13 @@ for (const job of ['GM','LK']) test('RF catches grounded '+job+' below a shelf b
   const {sim,map,advance,match,attacker:rf,defender:opponent}=m;
   let events=[],last=[],stopped=false;
   while (match.state.phase!=='fight') events=advance();
-  for (let i=0;i<4100;i++) {
-    const attack=m.defend.input(opponent,rf,events,map),reply=m.attack.input(rf,opponent,events,map);
+  for (let i=0;i<4100 && match.state.phase==='fight';i++) {
+    let attack=m.defend.input(opponent,rf,events,map),reply=m.attack.input(rf,opponent,events,map);
+    // Recreate the old run past the lip. Today's GM can interrupt
+    // the first climb with dash X and end the match before the freeze.
+    if (!knight && opponent.state==='RSI_DASH' && rf.state==='RSI_DASH_JUMP' &&
+        rf.y<opponent.y && opponent.wayOfSword.state===0 && attack.pressed.includes('X'))
+      attack=packet([opponent.facing>0?'RIGHT':'LEFT'],last);
     events=advance({[opponent.id]:attack,[rf.id]:reply});
     last=attack.held;
     if (events.some(e=>e.type==='worldStop' && e.actorId===rf.id) &&

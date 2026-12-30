@@ -20,6 +20,24 @@ function crestConfirm(self,foe,map,previous,held) {
   return null;
 }
 
+// At the apex, a dash slash coming off the upper deck can run into
+// the rising part of air X. Leave room for the second X to land on top.
+function interceptLip(self,foe,map,previous,held) {
+  if (self.state!=='RSI_DASH_JUMP' || self.wayOfSword?.state!==0 ||
+      held.length || previous.includes('X') || self.canNotAttackTime>0 ||
+      foe.state!=='RSI_DASH_COMBO_Z' || !foe.grounded || foe.hitStop || foe.worldStop ||
+      foe.facing!==-self.facing || self.vy<0 || self.vy>250) return null;
+  const dir=self.facing,gap=(foe.x-self.x)*dir,level=foe.y-self.y;
+  if (gap<45 || gap>110 || level<65 || level>110 || self.vx*dir<400 || foe.vx*dir> -400)
+    return null;
+  const deck=map.lines.find(l=>l.lineId===foe.lineId);
+  if (!deck || !normalFloor(deck) || Math.abs(deck.start[1]-deck.end[1])>5) return null;
+  const lip=deck[dir>0?'start':'end'][0];
+  if (Math.abs(lip-foe.x)<=30 && deck.end[0]-deck.start[0]>=500)
+    return [dir>0?'RIGHT':'LEFT','X'];
+  return null;
+}
+
 // The first hit from neutral sets the gauge direction. Once GM has
 // already banked red, throwing X at a falling opponent earns very little.
 export function gmBlueReturn(self,foe,map,previous,held) {
@@ -30,7 +48,8 @@ export function gmBlueReturn(self,foe,map,previous,held) {
       foe.superArmor || foe.invincible || foe.forceInvincible>0 ||
       foe.knockdown?.activated || foe.manaBreak?.active || foe.manaBreak?.pendingDown ||
       Math.abs(self.z-foe.z)>20 || !map?.lines) return null;
-  if (!self.grounded) return crestConfirm(self,foe,map,previous,held);
+  if (!self.grounded) return interceptLip(self,foe,map,previous,held) ??
+    crestConfirm(self,foe,map,previous,held);
   if (self.lineId==null) return null;
   const face=self.facing,dx=(foe.x-self.x)*face,height=foe.y-self.y;
   const floor=map.lines.find(l=>l.lineId===self.lineId);
@@ -52,6 +71,12 @@ export function gmBlueReturn(self,foe,map,previous,held) {
   if (foe.worldStop || Math.abs(floor.start[1]-floor.end[1])>5) return null;
   const edge=d=>floor[d>0?'end':'start'][0];
   const wall=d=>Math.abs(edge(d)-map.bounds?.[d>0?'max':'min']?.[0])<3;
+  // After landing the airborne pair near the lip, separate the two
+  // standing X hits. Buffering XX instead spins RF out of jab range.
+  if (self.state==='RSI_COMBO_X' && held.includes('X') && self.wayOfSword?.state===1 &&
+      self.wayOfSword.point>=1600 && foe.state==='RSI_DAMAGE_BIG_FRONT' &&
+      self.lineId===foe.lineId && foe.grounded && dx>0 && dx<=100 &&
+      (self.x-edge(-face))*face<=320 && (edge(face)-foe.x)*face>=450) return [];
   // Repeating the spin pushes knockdown past 80 before the next jab
   // string can reach ZZZX. Release X and let the sweep clear the meter.
   if (self.state==='ESI_COMBO_SGM_XX_DOWN_X_START' && self.wayOfSword?.state===1 &&
@@ -60,6 +85,17 @@ export function gmBlueReturn(self,foe,map,previous,held) {
       (edge(face)-foe.x)*face<150 && held.includes('X')) return [];
   if (self.wayOfSword?.state!==0 || foe.grounded || foe.hitStop || self.canNotAttackTime>0 ||
       previous.includes('X') || held.some(k=>k!=='LEFT' && k!=='RIGHT' && k!=='UP')) return null;
+  // Start 66X while a fast jump from the shelf below is still rising.
+  // The launcher reaches below the floor before RF can turn above it.
+  if (self.state==='RSI_DASH' && foe.state==='RSI_DASH_JUMP' &&
+      foe.facing===face && foe.vx*face>=1000 && self.vx*face>=700 &&
+      foe.vy>=2050 && foe.vy<=2250 && height>=-430 && height<=-380 &&
+      dx>=160 && dx<=220 && (edge(face)-foe.x)*face>=175) {
+    const lower=surfaceBelow(map,foe.x,foe.y,foe.z,22);
+    if (lower && normalFloor(lower) && lower.lineId===foe.lastTouchLineId &&
+        lower.lineId!==self.lineId && Math.abs(lower.end[1]-lower.start[1])<=5)
+      return ['X'];
+  }
   // Cut into an approaching rise before stepping off the shelf.
   if (self.state==='RSI_DASH' && foe.facing===-face && foe.vx*face< -400) {
     const room=(edge(face)-self.x)*face;

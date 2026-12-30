@@ -34,7 +34,7 @@ import {ravenRollExit,ravenWakeupBend} from './rf-sparring-wakeup-bend.mjs';
 import {SKILL_FREE_STATES,ordinaryAwakeningKeys,shadowStepReturnAvailable} from './skill-availability.mjs';
 import {createRfArmoredDash} from './rf-sparring-armored-dash.mjs';
 import {anticipateKnightFollowup,createOpeningBreakPulse,rearmRavenAgainstKnight} from './sparring-break-rhythm.mjs';
-import {retapRfBreak,createRfImpactHold} from './rf-sparring-break-timing.mjs';
+import {retapRfBreak,createRfImpactHold,keepRfClashHold,anticipateGmLoop} from './rf-sparring-break-timing.mjs';
 import {createPitRunway,standupRollRunway} from './sparring-pit-runway.mjs';
 import {createSparringPitFootwork} from './sparring-pit-footwork.mjs';
 import {createArmorSpacing} from './sparring-armor-spacing.mjs';
@@ -4365,7 +4365,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
         (opponent.facing > 0 ? floor.end[0]-self.x : self.x-floor.start[0]) >= (spikeWindup ? 1200 : 450);
       if (naturalDown || self.manaBreak.noDetonation || self.buffControls?.manaBreakBlock) breakHeld = false;
       else if (wantsManaBreak(self) || heavyHit || armorBreakPressure || canRepeat ||
-          prepareKnightJabBreak(self,opponent) || anticipateKnightFollowup(self,opponent) ||
+          anticipateGmLoop(self,opponent) || prepareKnightJabBreak(self,opponent) || anticipateKnightFollowup(self,opponent) ||
           breakRetap.anticipate(self,opponent,map,tick)) breakHeld = true;
       const hold = self.manaBreak.holdIntent?.z ?? 0;
       const impact=breakHeld?impactHold.keys(self,opponent,map,tick,previous):impactHold.reset();
@@ -6496,6 +6496,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
         const held=adjustIntent ? adjustIntent(self,opponent,map,tick,previous,keys,events) : keys;
         const bait=guardBait.keys(self,opponent,map,tick);
         if (bait) return finishPacket(bait);
+        if (!held.length && previous.includes('Z') && keepRfClashHold(self,opponent)) return finishPacket(['Z']);
         return finishPacket(held.length ? held : lakeStep(self,opponent,map,previous) ?? held);
       };
       const fallStep=priorJump && priorJump.target===opponent.id && priorJump.action===opponent.stateSerial

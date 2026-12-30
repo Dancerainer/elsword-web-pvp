@@ -53,3 +53,25 @@ export function createLkDrillClimb() {
   }
   return {keys,reset};
 }
+
+// When Drill falls from the upper shelf, its remaining armor outlasts
+// an immediate dash back. A vertical feint near the far lip keeps LK
+// on the same floor for the recovery instead of dropping a second time.
+export function lkHopFallingDrill(self,foe,map,previous,held) {
+  if (held.length || previous.length || self.state!=='RSI_WAIT' || !self.grounded ||
+      self.lineId==null || self.skillId!=null || self.inputLock || self.worldStop || self.hitStop ||
+      self.canNotJumpTime>0 || self.buffControls?.jumpBlock || self.buffControls?.inputBlock ||
+      self.superArmor || self.manaBreak?.active || self.manaBreak?.pendingDown ||
+      self.hp<=0 || foe.hp<=0 || foe.professionId!=='RF' || foe.skillId!==megaDrill ||
+      foe.state!=='RSI_A_RF_MEGADRILL_BREAK' || !foe.superArmor || foe.grounded ||
+      foe.lastTouchLineId!==self.lineId || foe.worldStop || foe.hitStop ||
+      foe.facing!==self.facing || foe.vy> -120 || Math.abs(foe.vx)>210 ||
+      foe.animationTime<1.25 || foe.animationTime>1.4 || Math.abs(foe.z-self.z)>25) return false;
+  const dir=self.facing,gap=(self.x-foe.x)*dir,rise=foe.y-self.y;
+  if (gap<405 || gap>500 || rise<175 || rise>225) return false;
+  const floor=surfaceBelow(map,foe.x,foe.y,foe.z,25);
+  if (!level(floor) || floor.lineId!==self.lineId || Math.abs(floor.start[2]-floor.end[2])>15)
+    return false;
+  const room=(floor[dir>0?'end':'start'][0]-self.x)*dir;
+  return room>=50 && room<=140 && surfaceBelow(map,self.x,self.y+400,self.z,25)===floor;
+}

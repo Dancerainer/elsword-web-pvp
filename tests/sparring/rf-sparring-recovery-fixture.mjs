@@ -6,6 +6,14 @@ import {chooseTeamSpawns,PvpMatch} from '../../packages/pvp/index.mjs';
 export const packet=(held,previous)=>({held,pressed:held.filter(k=>!previous.includes(k)),
   released:previous.filter(k=>!held.includes(k))});
 
+// Earlier duels tapped Z on the way up instead of holding through
+// the opposing jump slash. Replay the tap for later pressure tests.
+export function tappedJumpSlash(rf,lk,previous,input) {
+  const clash=rf.state==='RSI_JUMP_COMBO_Z' && lk.state==='RSI_JUMP_COMBO_Z' &&
+    rf.vy>0 && lk.vy<0 && input.held.length===1 && input.held[0]==='Z';
+  return packet(clash?[]:input.held,previous);
+}
+
 // Advance both controllers from their own team spawns. Save the moment
 // before the decision for input challenges and negative controls.
 export async function opening(sceneId,seed,professions,side,at,reverse=false,setup) {
