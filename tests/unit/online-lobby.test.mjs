@@ -71,6 +71,32 @@ test('offline practice replaces matchmaking and keeps local setup separate from 
   f.lobby.dispose();
 });
 
+test('Pages reuses the offline lobby with a fixed class costume and only AI sparring',async()=>{
+  const storage=new Map(),fights=[];
+  const open=()=>fixture({offline:true,sparringOnly:true,role:'player',professionId:'RF',
+    browser:{localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)}},
+    professions:{RF:true,LK:true,GM:true},maps:[{id:'roof'},{id:'center'}],defaultSceneId:'roof',
+    onSparring:(scene,opponent)=>fights.push([scene,opponent])});
+  const f=open(),root=f.lobby.root;
+  assert.equal(root.dataset.offline,'true');
+  const cards=root.querySelector('.lobby-profession-grid').children;
+  assert.equal(cards.length,12);
+  assert.deepEqual(cards.filter(card=>!card.disabled).map(card=>card.dataset.professionId),['LK','RF','GM']);
+  for(const action of ['nickname','guild','practice','practice2v2'])assert.equal(f.button(action),null);
+  for(const action of ['skills','keys','sparring','sparring-opponent'])assert.equal(f.button(action).disabled,false);
+  const costume=f.button('costume'),opponent=f.button('sparring-opponent');
+  assert.equal(costume.disabled,true);
+  assert.deepEqual(costume.children.map(row=>row.value),['default']);
+  assert.equal(costume.value,'default');
+  assert.equal(f.lobby.setPracticeMap('center'),true);
+  opponent.value='GM';opponent.onchange();
+  await f.button('sparring').onclick();f.lobby.dispose();
+  const restored=open();
+  await restored.button('sparring').onclick();
+  assert.deepEqual(fights,[['center','GM'],['center','GM']]);
+  restored.lobby.dispose();
+});
+
 test('online matchmaking retains its map layout and F8 shortcut',async()=>{
   const f=fixture({role:'player',maps:[{id:'wally',modes:['1v1','2v2','3v3']}]});
   const root=f.lobby.root,right=root.querySelector('.lobby-match-panel');

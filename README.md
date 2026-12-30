@@ -2,6 +2,14 @@
 
 web pvp is a browser-based reconstruction of arena combat from the North American 2016 Elsword client. The current roster covers twelve professions across Elsword, Raven, Elesis and Add. Players can practice locally and join online rooms. The combat runtime can also replay input without a browser.
 
+## Play AI Sparring in your browser
+
+[Open the 1v1 practice lobby](https://dancerainer.github.io/elsword-web-pvp/) on a computer with a keyboard and WebGL 2. Choose Lord Knight (LK), Reckless Fist (RF) or Grand Master (GM), pick an AI opponent and select Wally’s Castle Rooftop or Wally’s Castle Center. The other nine portraits are disabled. Both fighters use their class costumes.
+
+Use **Skill setup** and **Key bindings** to customize your fighter. Preferences stay in this browser. The first duel downloads the battle engine, arena and fighter resources. Later duels reuse cached files when browser storage is available. Allow service workers and use a current browser. Gameplay runs locally without an account or a game server.
+
+To build the static site, run `pnpm install --frozen-lockfile` and `pnpm run build:pages` with Node.js 24 and tar. This verifies the same published runtime as the desktop client. Serve `runtime/pages/` over HTTPS or localhost. The [Pages workflow](.github/workflows/pages.yml) publishes only that generated directory on relevant changes to main. The regular client retains the full roster and map pool.
+
 ## Host the full twelve-class game
 
 For local play, use `pnpm start` after the build. The four Windows launchers at the repository root manage existing deployments. See [Operations](docs/OPERATIONS.md) before running them, especially on a host that shares Nginx with other sites.

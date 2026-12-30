@@ -33,6 +33,7 @@ export async function startLobbyShell({document=globalThis.document,window=globa
  const response=await request('/api/session',{headers:pageInitToken?{'X-RF-Page-Init':pageInitToken}:{}});
  if(!response.ok)throw Error('/api/session: HTTP '+response.status);
  const session=await response.json();
+ const sparringOnly=session.offlinePractice===true&&session.sparringOnly===true;
  let professionId=normalizeProfessionId(session.professionId,{fallback:true}),costumes=normalizeCostumePreferences(session.costumes),
   keyBindings=structuredClone(DEFAULT_KEY_BINDINGS),queued=Boolean(session.online?.queued||session.online?.matchId||session.online?.match),
   transitioning=false,released=false,failure=null,transitionPromise=null,lobby=null,keyDialog=null,configPanel=null,guildPanel=null,preparingMatch=null;
@@ -42,19 +43,26 @@ export async function startLobbyShell({document=globalThis.document,window=globa
  document.body.classList.add('battle-workbench','light-lobby');
  app.innerHTML='<main class="workbench lobby-shell"><header class="workbench-header"><strong>web pvp</strong><span class="workbench-mode">Match Lobby</span><span class="version-note">Skills and controls</span><button id="logout">Log out</button></header><section class="viewport lobby-shell-viewport" aria-label="Battle Lobby"><img class="lobby-static-map" alt="" aria-hidden="true"></section><footer class="tools"><span class="lobby-shell-status" role="status">Connecting to lobby…</span></footer></main>';
  const workbench=app.querySelector('.workbench'),host=workbench.querySelector('.viewport'),tools=workbench.querySelector('.tools'),status=tools.querySelector('.lobby-shell-status');
- const background=host.querySelector('.lobby-static-map');background.src=mapBackground?.url??assetUrl('/assets/ui/lobby/default-map-v45.png');
+ const background=host.querySelector('.lobby-static-map');
+ if(sparringOnly){
+  workbench.querySelector('.workbench-mode').textContent='Practice lobby';
+  workbench.querySelector('#logout').hidden=true;
+  status.textContent='Loading setup…';
+  background.fetchPriority='low';
+ }
+ background.src=mapBackground?.url??assetUrl('/assets/ui/lobby/default-map-v45.png');
  background.onerror=()=>{background.hidden=true;};
  const canEdit=()=>!released&&!transitioning&&!queued&&!failure;
  const showLobby=()=>{if(!released&&!transitioning)lobby?.show(true);};
  const syncHeader=()=>{workbench.querySelector('.workbench-header strong').textContent='web pvp · '+PROFESSIONS[professionId].id;};syncHeader();
  const gate=createAudioGestureGate({target:window});
  const [audioManifest,feedbackAudio,ui,keyPreferences,mapStatus]=await Promise.all([
-  data('/assets/audio/lobby/manifest.json'),data('/assets/audio/feedback-v26/manifest.json'),data('/assets/ui/online/manifest.json'),
+  data('/assets/audio/lobby/manifest.json'),data('/assets/audio/feedback-v26/manifest.json'),sparringOnly?null:data('/assets/ui/online/manifest.json'),
   data('/api/key-preferences'),data(session.offlinePractice?'/api/practice/maps':'/api/online/maps')]);
  Object.assign(audioManifest.files,{queueStart:feedbackAudio.files['Battle_Atena_Start.ogg'],queueCancel:feedbackAudio.files['Battle_Atena_Fail.ogg'],
   matchSuccess:feedbackAudio.files['Battle_Atena_Success.ogg'],skillEquip:feedbackAudio.files['Skill_Equip.ogg'],skillUnequip:feedbackAudio.files['Skill_UnEquip.ogg']});
  const audio=createInterfaceAudio({manifest:audioManifest,storage,canPlay:()=>gate.allowed,target:window,document,
-  createAudio:url=>new window.Audio(assetUrl(url)),onError:event=>events.push(event)});audio.setLobby(true);
+  createAudio:url=>new window.Audio(assetUrl(url)),onError:event=>events.push(event)});audio.setLobby(!sparringOnly);
  let soundEnabled=true;
  createBattleAudioControls({document,host:tools,before:status,player:{get volume(){return audio.proof().volume;},get enabled(){return soundEnabled;},
   setVolume:value=>audio.setVolume(value),setEnabled(value){soundEnabled=!!value;audio.setEnabled(value);}}});
@@ -92,6 +100,9 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   matchEntry.begin(loading,{playerId:session.username});matchEntry.stage(loading,'Loading class models and map…');
   status.textContent='Preparing to enter battle…';
   window.webpvpLobbyHandoff={intent,audio:{volume:audio.proof().volume,enabled:soundEnabled,matchId:intent.match?.id??null},release};
+  if(sparringOnly&&intent.kind==='sparring')window.navigator?.serviceWorker?.controller?.postMessage({
+   kind:'prepare-sparring',classes:[professionId,intent.opponentProfession]
+  });
   transitionPromise=loadBattle().then(()=>true).catch(error=>{
    events.push({type:'battle-entry-failed',message:error.message});
    // A partially evaluated battle module may already own a new DOM. Expose a
@@ -144,14 +155,14 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   onOpen(){guildPanel?.close();lobby?.show(false);},onClose:showLobby,
   async onSave(value){if(!canEdit())throw Error('Configuration is locked during matchmaking');await online.api('/api/key-preferences','PUT',value);keyBindings=value;}});
  keyDialog.setLocked(queued);
- guildPanel=createGuildPanel({document,host:workbench,assetUrl,onOpen:()=>lobby?.show(false),onClose:showLobby});
+ if(!sparringOnly)guildPanel=createGuildPanel({document,host:workbench,assetUrl,onOpen:()=>lobby?.show(false),onClose:showLobby});
  async function confirmConfiguration(){if(!canEdit()||configPanel.busy)throw Error('Skill setup is saving or locked');
   const selected=professionId;await configuration.confirm(selected);
   if(!canEdit()||professionId!==selected)throw Error('Class changed. Review your setup and try again.');return selected;}
  lobby=createOnlineLobby({offline:session.offlinePractice,host,username:session.username,role:session.role,nickname:session.nickname??session.username,
   initialStatus:session.online,modes:session.modes??session.online?.modes,maps:mapStatus.maps,defaultSceneId:mapBackground?.sceneId??mapStatus.defaultSceneId??DEFAULT_SCENE_ID,
   professionId,professions:session.professions,professionFlags:session.professionFlags,professionDiagnostics:session.professionDiagnostics,
-  costumes,assetUrl,resourceDelivery:session.resourceDelivery,
+  costumes,assetUrl,resourceDelivery:session.resourceDelivery,sparringOnly,
   onResourceDeliverySave:enabled=>online.api('/api/admin/resource-delivery','POST',{enabled}),
   async onProfessionChange(id){if(!canEdit()||configPanel.busy)throw Error('Classes cannot be changed right now');
    return online.api('/api/preferences/profession','POST',{professionId:id});},
@@ -177,11 +188,20 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   onModeChange:(mode,enabled)=>online.api('/api/online/modes','POST',{mode,enabled}),
   onCapacitySave:limits=>online.setRoomCapacity(limits),onMapChange:(mapId,enabled)=>online.api('/api/online/maps','POST',{mapId,enabled}),
   onAccountCreate:(username,password)=>online.api('/api/admin/accounts','POST',{username,password})});
- if(session.offlinePractice){
+ if(sparringOnly){
+  const fullscreen=workbench.querySelector('#logout');
+  fullscreen.id='sparring-fullscreen';
+  fullscreen.hidden=!document.fullscreenEnabled;
+  fullscreen.textContent='Toggle fullscreen';
+  fullscreen.onclick=async()=>{
+   try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}
+   catch{lobby.error('Fullscreen is unavailable in this browser.');}
+  };
+ }else if(session.offlinePractice){
   workbench.querySelector('#logout').textContent='Leave offline practice';
   workbench.querySelector('.workbench-mode').textContent='Practice lobby';
  }
- workbench.querySelector('#logout').onclick=async()=>{if(session.offlinePractice){closeLocal();window.location.assign('/exit');return;}if(transitioning)return;await online.api('/api/logout','POST');closeLocal();window.location.assign('/');};
+ if(!sparringOnly)workbench.querySelector('#logout').onclick=async()=>{if(session.offlinePractice){closeLocal();window.location.assign('/exit');return;}if(transitioning)return;await online.api('/api/logout','POST');closeLocal();window.location.assign('/');};
  window.webpvpLobby={proof:()=>({mode:transitioning||preparingMatch?'loading':'lobby',professionId,modelLoads:0,nativeRuntimeLoads:0,
   background:{sceneId:mapBackground?.sceneId??mapStatus.defaultSceneId??DEFAULT_SCENE_ID,kind:mapBackground?'retired-map-image':'default-image'},battleRetirement,
   configuration:configuration.proof(),onlineConnected:!session.offlinePractice&&!released,transitioning,released,preparingMatchId:preparingMatch?.id??null}),events:()=>structuredClone(events)};

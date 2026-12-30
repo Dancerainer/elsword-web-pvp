@@ -1,0 +1,80 @@
+import {build, transform} from 'esbuild';
+import {readFile, writeFile, mkdir, rm} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {installRuntime} from '../apps/arena/install-runtime.mjs';
+import {pagesSkills} from '../apps/web/pages-api.mjs';
+import {SPARRING_PROFESSIONS} from '../packages/professions/catalog.mjs';
+import {createSparringLoadout} from '../packages/combat-core/sparring.mjs';
+import {webStyles} from './web-styles.mjs';
+import {packAssets, sha256} from './pages-packs.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const outdir = path.join(root, 'runtime/pages');
+const web = name => path.join(root, 'apps/web', name);
+const metadata = JSON.parse(await readFile(path.join(root, 'contracts/lobby-config-v45.json'), 'utf8'));
+const settings = {skills:pagesSkills(metadata, createSparringLoadout)};
+
+// The shared catalog still supplies all twelve portraits. Only the three
+// playable classes need combat profiles, presets and skill editor metadata.
+const classes = SPARRING_PROFESSIONS.map(id => {
+  const name = id.toLowerCase();
+  return 'import ' + id + ' from "../combat-core/' + name + '-profile.json";' +
+    'import ' + id + 'Preset from "../../config/' + name + '-preset.json";';
+});
+const profiles = classes.join('\n') + `
+  export const PROFESSION_PROFILES = Object.freeze({${SPARRING_PROFESSIONS.join(',')}});
+  export const PROFESSION_PRESETS = Object.freeze({${SPARRING_PROFESSIONS.map(id => id + ':' + id + 'Preset').join(',')}});
+  export const getProfessionProfile = id => PROFESSION_PROFILES[id];
+  export const getProfessionPreset = id => PROFESSION_PRESETS[id];
+`;
+
+export async function bundlePages(registry) {
+  const plugins = [{name:'sparring', setup(builder) {
+    builder.onResolve({filter:/^pages:/}, args => ({path:args.path, namespace:'pages'}));
+    builder.onLoad({filter:/.*/, namespace:'pages'}, args => ({
+      contents:JSON.stringify(args.path === 'pages:registry' ? registry : settings), loader:'json'
+    }));
+    builder.onResolve({filter:/\/online-client\.mjs$/}, () => ({path:web('pages-client.mjs')}));
+    builder.onLoad({filter:/[\\/]professions[\\/]profiles\.mjs$/}, () => ({contents:profiles, loader:'js'}));
+    builder.onLoad({filter:/[\\/]lobby-config-v45\.json$/}, () => ({
+      contents:JSON.stringify({...metadata, professions:Object.fromEntries(
+        SPARRING_PROFESSIONS.map(id => [id, metadata.professions[id]]))}), loader:'json'
+    }));
+  }}];
+  const base = {plugins, bundle:true, target:'es2022', minify:true, preserveSymlinks:true, legalComments:'eof'};
+  const styles = await Promise.all(webStyles.map(name => readFile(web(name), 'utf8')));
+  const {code} = await transform(styles.join('\n'), {loader:'css', minify:true});
+  const style = 'app-' + sha256(code).slice(0, 16) + '.css';
+  await writeFile(path.join(outdir, style), code);
+  // Let esbuild inline Babylon's shader modules within the battle bundle.
+  // Splitting every dynamic import would issue hundreds of CDN requests.
+  async function bundle(name, extra = []) {
+    const {metafile} = await build({...base, entryPoints:[web(name + '.mjs')], format:'esm',
+      plugins:[...plugins, ...extra], outdir, entryNames:'[name]-[hash]', metafile:true});
+    return path.basename(Object.keys(metafile.outputs)[0]);
+  }
+  const battle = await bundle('game');
+  const boot = await bundle('pages-entry', [{name:'defer-battle', setup(builder) {
+    builder.onResolve({filter:/\/game\.mjs$/}, () => ({path:'./' + battle, external:true}));
+  }}]);
+  await build({...base, entryPoints:[web('pages-worker.js')], format:'iife', outfile:path.join(outdir,'worker.js')});
+  const html = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Sparring · Web PvP</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./${style}">
+<style>#startup{display:grid;place-content:center;height:100dvh;background:#111924;color:#e3edf8;font:600 16px system-ui}</style>
+</head><body><div id="app"><div id="startup" role="status">Opening AI Sparring…</div></div>
+<script type="module" src="./${boot}"></script></body></html>\n`;
+  await writeFile(path.join(outdir, 'index.html'), html);
+  console.log('Built AI Sparring in runtime/pages');
+}
+
+if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const assets = await installRuntime();
+  await rm(outdir, {recursive:true, force:true});
+  await mkdir(outdir, {recursive:true});
+  await bundlePages(await packAssets(assets, outdir));
+}

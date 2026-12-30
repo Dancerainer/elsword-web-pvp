@@ -615,6 +615,7 @@ $('#export').onclick=async()=>{
     const saved=await response.json();if(!response.ok)throw Error(saved.error);say('Trace saved: '+saved.file);
   }catch(error){say('Failed to save trace: '+error.message);}
 };
+if(bootSession.sparringOnly)$('#logout').hidden=true;
 $('#logout').onclick=async()=>{if(bootSession.offlinePractice){location.assign('/exit');return;}active=false;resultPresentation.clear();professionSwitch.dispose();closeDiagnostics();guildPanel.dispose();interfaceAudio?.dispose();stopSounds();inputBuffer.clear();awakeningBeadView?.dispose();wayOfSwordParticles?.dispose();wayOfSwordHud?.dispose();addSummonView?.dispose();engine.stopRenderLoop();await fetch('/api/logout',{method:'POST',headers:sessionRequestHeaders()});location.reload();};
 
 function cleanName(name){return cleanSkillText(name).replace(/\s+/g,' ');}
@@ -732,7 +733,7 @@ function updateModeControls(){
   for(const id of diagnosticIds){const button=$('#'+id);if(button){const allowed=practice&&(gm||practiceControlIds.has(id));button.hidden=!allowed;button.disabled=!allowed||slotPreparation;}}
   $('#guild-skills').hidden=!(practice&&gm)||configurationLocked;$('#guild-skills').disabled=!(practice&&gm)||configurationLocked;
   if(!(mode==='lobby'||practice&&gm)||configurationLocked)guildPanel.close();
-  interfaceAudio?.setLobby(mode==='lobby'&&!preparingMatch);
+  interfaceAudio?.setLobby(!bootSession.sparringOnly&&mode==='lobby'&&!preparingMatch);
   $('#skills').disabled=configurationLocked||slotPreparation||professionSwitch.busy;
   $('#skills').hidden=isPvpMode();
   if($('#keys')){$('#keys').disabled=configurationLocked||slotPreparation||professionSwitch.busy;$('#keys').hidden=isPvpMode();}
@@ -1360,7 +1361,7 @@ async function initializeOnline(session){
     }
   }});
   const mapStatus=await online.api(session.offlinePractice?'/api/practice/maps':'/api/online/maps');
-  lobby=createOnlineLobby({offline:session.offlinePractice,host:$('.viewport'),username:session.username,role:session.role,nickname:session.nickname??session.username,initialStatus:session.online,modes:session.modes??session.online?.modes,maps:mapStatus.maps,defaultSceneId:currentMapVersions.sceneId??selectedPracticeMap,
+  lobby=createOnlineLobby({offline:session.offlinePractice,sparringOnly:session.sparringOnly,host:$('.viewport'),username:session.username,role:session.role,nickname:session.nickname??session.username,initialStatus:session.online,modes:session.modes??session.online?.modes,maps:mapStatus.maps,defaultSceneId:currentMapVersions.sceneId??selectedPracticeMap,
     resourceDelivery:session.resourceDelivery, onResourceDeliverySave:enabled=>online.api('/api/admin/resource-delivery','POST',{enabled}),
     professionId:session.professionId??professionId,professions:session.professions,professionFlags:session.professionFlags,professionDiagnostics:session.professionDiagnostics,
     costumes:costumePreferences,onCostumeChange:selectCostume,assetUrl,
@@ -1396,7 +1397,7 @@ async function initializeOnline(session){
 
 let bootResources;
 try {
-  bootResources=createBattleResourcePrefetch({load:(url,signal)=>data(url,{signal}),urls:battleBootstrapUrls(assetVersions.files)});
+  bootResources=createBattleResourcePrefetch({load:(url,signal)=>data(url,{signal}),urls:battleBootstrapUrls(assetVersions.files).filter(url=>!bootSession.sparringOnly||url!=='/assets/costumes/particles.json')});
   const bootData=bootResources.read;
   [uiManifest,audioManifest]=await Promise.all([bootData('/assets/ui/manifest.json'),bootData('/assets/audio/manifest.json')]);
   Object.assign(audioManifest.files,(await bootData('/assets/audio/pose-v25/manifest.json')).files);
@@ -1472,7 +1473,7 @@ try {
   const samplers=createProfessionSamplers(Object.fromEntries([...professionAssets].map(([id,a])=>[id,a.samplers])),professionId);
   if(professionAssets.get('MM')?.summons?.apocalypse)addSummonView=createAddSummonView({scene,assets:professionAssets.get('MM').summons,scale:SCALE,styleView:styleCharacter});
   simulationSamplers=samplers;
-  const costumeParticleIndex=await bootData('/assets/costumes/particles.json');
+  const costumeParticleIndex=bootSession.sparringOnly?{templates:{}}:await bootData('/assets/costumes/particles.json');
   privateFxFiles=rigidFxMaterialFiles(professionAssets,costumeParticleIndex);
   let bootWarmActive=false;const bootWarmFractions=new Map();
   const warmProgress=(id,info)=>{
@@ -1555,7 +1556,7 @@ try {
     const detail=document.createElement('small');detail.textContent=proof.stage+': '+proof.message;
     const reload=document.createElement('button');reload.textContent='Reload';reload.onclick=()=>location.reload();
     const logout=document.createElement('button');logout.textContent=$('#logout').textContent;logout.onclick=()=>$('#logout').click();
-    panel.append(message,detail,reload,logout);$('.viewport').append(panel);
+    panel.append(message,detail,reload);if(!bootSession.sparringOnly)panel.append(logout);$('.viewport').append(panel);
   }});
   engine.runRenderLoop(frameSupervisor.wrap(stage=>{const now=performance.now();
     stage('input-clock');

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node tools/build-web.mjs",
+    "build:pages": "node tools/build-pages.mjs",
     "start": "node apps/arena/start.mjs",
     "runtime:install": "node apps/arena/install-runtime.mjs",
     "start:arena": "node apps/arena/server.mjs",
@@ -22,5 +23,8 @@
     "@babylonjs/core": "^9.29.0",
     "@babylonjs/loaders": "^9.29.0",
     "esbuild": "^0.28.2"
+  },
+  "devDependencies": {
+    "sharp": "0.35.5"
   }
 }

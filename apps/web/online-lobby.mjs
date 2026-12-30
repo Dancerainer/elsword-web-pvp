@@ -6,11 +6,14 @@ import {DEFAULT_SCENE_ID,mapDisplayName} from '../../packages/online/map-pool.mj
 import {PROFESSION_IDS,PROFESSION_DISPLAY_ORDER,PROFESSIONS,SPARRING_PROFESSIONS,effectiveProfessionFlags,normalizeProfessionId,selectEnabledProfession} from '../../packages/professions/catalog.mjs';
 import {createLobbyModePreference,availableLobbyMode} from './lobby-mode-preference.mjs';
 
-export function createOnlineLobby({offline=false,host,username,role,nickname=username,initialStatus,modes=DEFAULT_MODE_FLAGS,maps=[],defaultSceneId=DEFAULT_SCENE_ID,professionId='RF',professions,professionFlags=professions,professionDiagnostics=[],costumes={},resourceDelivery,onResourceDeliverySave,onCostumeChange,onProfessionChange,onProfessionToggle,onEffectiveProfessionChange,onNicknameSave,onSkills,onKeys,onGuild,onPractice,onPractice2v2,onSparring,onQueue,onCancel,onModeChange,onCapacitySave,onMapChange,onAccountCreate,assetUrl=url=>url,clock}){
+export function createOnlineLobby({offline=false,sparringOnly=false,host,username,role,nickname=username,initialStatus,modes=DEFAULT_MODE_FLAGS,maps=[],defaultSceneId=DEFAULT_SCENE_ID,professionId='RF',professions,professionFlags=professions,professionDiagnostics=[],costumes={},resourceDelivery,onResourceDeliverySave,onCostumeChange,onProfessionChange,onProfessionToggle,onEffectiveProfessionChange,onNicknameSave,onSkills,onKeys,onGuild,onPractice,onPractice2v2,onSparring,onQueue,onCancel,onModeChange,onCapacitySave,onMapChange,onAccountCreate,assetUrl=url=>url,clock}){
   const sparringEnabled=offline===true&&typeof onSparring==='function';
   const document=host.ownerDocument,root=document.createElement('section');root.className='online-lobby';
   const browser=document.defaultView??globalThis;
   let storage=null;try{storage=browser.localStorage;}catch{}
+  const matchKey='webpvp.pages.duel.v1';
+  let lastDuel;
+  if(sparringOnly)try{lastDuel=JSON.parse(storage?.getItem(matchKey)??'null');}catch{}
   const modePreference=createLobbyModePreference({storage,username});
   clock??={now:()=>browser.performance.now(),setTimeout:(callback,delay)=>browser.setTimeout(callback,delay),clearTimeout:timer=>browser.clearTimeout(timer)};
   const element=(tag,className,text)=>{const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;};
@@ -35,6 +38,7 @@ export function createOnlineLobby({offline=false,host,username,role,nickname=use
   const costumeRow=element('section','lobby-costumes'),costumeLabel=element('label',null,'Costume'),costumeSelect=element('select');
   costumeSelect.setAttribute('aria-label','Costume');costumeSelect.dataset.action='costume';
   for(const [id,name]of Object.entries(COSTUMES)){
+    if(sparringOnly&&id!=='default')continue;
     const option=element('option',null,name);option.value=id;costumeSelect.append(option);
   }
   costumeLabel.append(costumeSelect);costumeRow.append(costumeLabel);
@@ -57,7 +61,7 @@ export function createOnlineLobby({offline=false,host,username,role,nickname=use
   for(const [action,text]of [['skills','Skill setup'],['keys','Key bindings'],['guild','Guild skills'],['queue1v1','1v1 Duel'],['queue','2v2 Deathmatch'],['queue3v3','3v3 Deathmatch'],['cancel','Cancel matchmaking'],['practice','Free practice'],['practice2v2','2v2 Practice']]){
     const button=element('button',null,text);button.type='button';button.dataset.action=action;
     if(Object.values(queueActions).includes(action)){button.className='lobby-mode-option';button.setAttribute('role','radio');queueOptions.append(button);}
-    else if(action!=='cancel')actions.append(button);
+    else if(action!=='cancel'&&(!sparringOnly||action==='skills'||action==='keys'))actions.append(button);
     buttons.set(action,button);
   }
   const matchStart=element('button','lobby-match-start','Find match');matchStart.type='button';matchStart.dataset.action='match-start';
@@ -96,7 +100,7 @@ export function createOnlineLobby({offline=false,host,username,role,nickname=use
       const option=element('option',null,PROFESSIONS[id].name);option.value=id;
       opponentOptions.set(id,option);opponentSelect.append(option);
     }
-    opponentProfession=opponentOptions.has(professionId)?professionId:'RF';
+    opponentProfession=opponentOptions.has(lastDuel?.rival)?lastDuel.rival:opponentOptions.has(professionId)?professionId:'RF';
     opponentSelect.onchange=()=>{
       const id=opponentSelect.value;
       if(!locked()&&!busy&&opponentOptions.has(id)&&enabledProfessions[id])opponentProfession=id;
@@ -129,14 +133,21 @@ export function createOnlineLobby({offline=false,host,username,role,nickname=use
   const layout=element('div','lobby-layout'),characterPanel=element('section','lobby-character-panel'),matchPanel=element('section','lobby-match-panel');
   if(offline){
     root.dataset.offline='true';
+    if(sparringOnly)root.dataset.sparringOnly='true';
     intro.hidden=history.hidden=queueOptions.hidden=matchStart.hidden=matchDescription.hidden=true;
     hint.textContent=`1–${NICKNAME_MAX_LENGTH} characters`;
     const practiceActions=element('div','lobby-practice-actions');
     practiceActions.append(buttons.get('practice'),buttons.get('practice2v2'));
-    characterPanel.append(professionRow,nicknameRow,costumeRow,actions);
+    characterPanel.append(professionRow);
+    if(!sparringOnly)characterPanel.append(nicknameRow);
+    characterPanel.append(costumeRow,actions);
     matchPanel.append(element('h2',null,'Offline practice'),mapRow);
-    if(sparringEnabled)matchPanel.append(buttons.get('sparring'),element('div','lobby-practice-divider','Other practice modes'));
-    matchPanel.append(practiceActions,status,queueOptions,matchDescription,matchStart,buttons.get('cancel'),queueTime);
+    if(sparringEnabled)matchPanel.append(buttons.get('sparring'));
+    if(!sparringOnly){
+      if(sparringEnabled)matchPanel.append(element('div','lobby-practice-divider','Other practice modes'));
+      matchPanel.append(practiceActions);
+    }
+    matchPanel.append(status,queueOptions,matchDescription,matchStart,buttons.get('cancel'),queueTime);
   }else{
     characterPanel.append(professionRow,nicknameRow,costumeRow,mapRow,actions);
     matchPanel.append(element('h2',null,'Match settings'),queueOptions,matchDescription,matchStart,buttons.get('cancel'),status,queueTime);
@@ -174,7 +185,7 @@ export function createOnlineLobby({offline=false,host,username,role,nickname=use
   const restoredMode=initialStatus?.match?.mode??(initialStatus?.queued?initialStatus.queue?.mode:null);
   if(isOnlineMode(restoredMode)){selectedMode=restoredMode;modePreference.save(selectedMode);}
   let roomCapacity=null,capacityDirty=false,capacityStatusRevision=0;
-  let mapRows=maps,selectedMap=defaultSceneId;
+  let mapRows=maps,selectedMap=lastDuel?.map&&maps?.some(row=>row.id===lastDuel.map)?lastDuel.map:defaultSceneId;
   function syncCapacity(value,{force=false,preserveActive=false}={}){
     if(!value?.maxRoomsByMode)return false;
     let configuration;try{configuration=normalizeRoomCapacity({maxRoomsByMode:value.maxRoomsByMode});}catch{return false;}
@@ -274,7 +285,7 @@ export function createOnlineLobby({offline=false,host,username,role,nickname=use
     for(const [id,button]of portraitButtons){button.disabled=lock||(busy&&professionRequest===null)||!enabledProfessions[id];button.setAttribute('aria-checked',String(id===displayedProfession));
       button.setAttribute('aria-busy',String(professionSelection!==null&&id===displayedProfession));
       button.title=PROFESSIONS[id].label+(enabledProfessions[id]?'':!offline&&rawProfessions[id]===false?' · Disabled by GM':' · Assets unavailable');}
-    costumeSelect.disabled=lock||busy;costumeSelect.value=selectedCostume(costumes,selectedProfession);
+    costumeSelect.disabled=sparringOnly||lock||busy;costumeSelect.value=sparringOnly?'default':selectedCostume(costumes,selectedProfession);
     gmEntry.disabled=lock||busy;if(lock&&!gmOverlay.hidden)closeGm();
     matchStart.disabled=lock||busy||modeFlags[selectedMode]===false;
     matchStart.textContent=serverStatus.queued?'Searching…':busy?'Please wait…':'Find match · F8';
@@ -329,6 +340,7 @@ export function createOnlineLobby({offline=false,host,username,role,nickname=use
       if(sparring||['nickname','queue','practice2v2'].includes(action))await persist();
       if(sparring&&(disposed||locked()||!canSpar()||player!==selectedProfession||
           opponent!==opponentProfession||scene!==selectedMap))return false;
+      if(sparringOnly&&sparring)try{storage?.setItem(matchKey,JSON.stringify({map:scene,rival:opponent}));}catch{}
       const result=sparring?await callback(scene,opponent):await callback?.(selectedMap);
       if(disposed)return false;
       if(action==='queue'){
@@ -453,6 +465,14 @@ export function createOnlineLobby({offline=false,host,username,role,nickname=use
     return professionSelectionRun;
   }
   for(const [requested,button]of portraitButtons)button.onclick=()=>selectProfession(requested);
+  if(sparringOnly)professionGrid.onkeydown=event=>{
+    const step={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[event.key];
+    const ids=SPARRING_PROFESSIONS.filter(id=>enabledProfessions[id]);
+    if(!step||!ids.length||locked())return;
+    event.preventDefault();
+    const id=ids[(ids.indexOf(professionSelection??selectedProfession)+step+ids.length)%ids.length];
+    portraitButtons.get(id).focus();selectProfession(id);
+  };
   for(const [id,button]of professionButtons)button.onclick=()=>run('professions',()=>onProfessionToggle?.(id,rawProfessions[id]===false));
   const callbacks={skills:onSkills,keys:onKeys,guild:onGuild,practice:onPractice,practice2v2:onPractice2v2,cancel:onCancel};
   if(sparringEnabled)callbacks.sparring=onSparring;

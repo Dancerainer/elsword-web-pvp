@@ -1,0 +1,132 @@
+import {canonicalAssetRequest} from '../server/asset-path-aliases.mjs';
+import {entries, packs} from 'pages:registry';
+
+// Requests from this scope include Babylon XHR, CSS, audio and pose workers.
+// Files in the Pages project directory are always left to the browser.
+const scope = self.registration.scope;
+const cacheName = 'sparring-packs-v1:' + scope;
+const indexURL = new URL('inventory.json', scope).href;
+const media = {png:'image/png', ogg:'audio/ogg', wav:'audio/wav', json:'application/json',
+  glb:'model/gltf-binary', ttf:'font/ttf', wasm:'application/wasm'};
+const pending = new Map(), recent = new Map();
+let resident = 0;
+
+self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  await self.clients.claim();
+  try {
+    const cache = await caches.open(cacheName);
+    const keep = new Set(packs.map(([hash]) => packURL(hash)));
+    for (const request of await cache.keys()) if (!keep.has(request.url)) await cache.delete(request);
+  } catch { /* Private mode can restrict persistent caches. */ }
+})()));
+
+const packURL = hash => new URL('packs/' + hash + '.bin', scope).href;
+const transfers = new Map();
+async function download(hash, url) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, {cache:attempt ? 'reload' : 'force-cache'});
+      if (!response.ok) throw Error('HTTP ' + response.status + ' for pack ' + hash);
+      const data = await response.arrayBuffer();
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+      if (Array.from(digest, n => n.toString(16).padStart(2, '0')).join('') !== hash)
+        throw Error('Corrupt resource pack ' + hash);
+      return new Blob([data]);
+    } catch (error) {
+      if (attempt === 2) throw error;
+      await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 500));
+    }
+  }
+}
+
+async function loadPack(hash) {
+  const url = packURL(hash);
+  let cache;
+  try {
+    cache = await caches.open(cacheName);
+    const cached = await cache.match(url);
+    if (cached) return await cached.blob();
+  } catch { /* Use the HTTP cache if site storage is restricted. */ }
+  const blob = await download(hash, url);
+  if (cache) await cache.put(url, new Response(blob)).catch(() => {});
+  return blob;
+}
+
+function transfer(index) {
+  const [hash] = packs[index];
+  if (!transfers.has(hash)) transfers.set(hash, loadPack(hash).finally(() => transfers.delete(hash)));
+  return transfers.get(hash);
+}
+
+// Overlap the two body and pose downloads with engine startup. Never expand
+// the large JSON documents until the pose parser is ready to consume them.
+self.addEventListener('message', event => {
+  const {kind, classes} = event.data ?? {};
+  if (kind !== 'prepare-sparring' || !Array.isArray(classes)) return;
+  const requests = [];
+  for (const id of new Set(classes.slice(0, 2))) {
+    if (!['LK','RF','GM'].includes(id)) continue;
+    const base = id.toLowerCase();
+    for (const file of [base + '-runtime.glb', 'runtime-pose.json']) {
+      const entry = entries[base + '/' + file];
+      if (entry) requests.push(transfer(entry[1]));
+    }
+  }
+  event.waitUntil(Promise.allSettled(requests));
+});
+
+async function decode(index) {
+  const [, zipped, bytes] = packs[index];
+  const source = await transfer(index);
+  const blob = zipped ? await new Response(source.stream().pipeThrough(new DecompressionStream('gzip'))).blob() : source;
+  if (blob.size !== bytes) throw Error('Incomplete resource pack ' + hash);
+  if (bytes <= 2 ** 20) {
+    recent.set(index, blob);
+    resident += bytes;
+    while (resident > 32 * 2 ** 20) {
+      const oldest = recent.keys().next().value;
+      resident -= recent.get(oldest).size;
+      recent.delete(oldest);
+    }
+  }
+  return blob;
+}
+
+async function readAsset(file, range) {
+  const entry = entries[file];
+  if (!entry || !Array.isArray(entry)) return new Response('Unknown resource', {status:404});
+  const [, index, offset, size, type] = entry;
+  let raw = recent.get(index);
+  if (!raw) {
+    if (!pending.has(index)) pending.set(index, decode(index).finally(() => pending.delete(index)));
+    raw = await pending.get(index);
+  }
+  const headers = {'Content-Type':type ?? media[file.split('.').pop()] ?? 'application/octet-stream',
+    'Accept-Ranges':'bytes'};
+  let start = 0, end = size;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  if (match) {
+    if (!match[1]) start = Math.max(0, size - Number(match[2]));
+    else {
+      start = Number(match[1]);
+      if (match[2]) end = Math.min(size, Number(match[2]) + 1);
+    }
+    if (start >= end) return new Response(null, {status:416, headers:{'Content-Range':'bytes */' + size}});
+    headers['Content-Range'] = 'bytes ' + start + '-' + (end - 1) + '/' + size;
+  }
+  headers['Content-Length'] = String(end - start);
+  return new Response(raw.slice(offset + start, offset + end), {status:match ? 206 : 200, headers});
+}
+
+self.addEventListener('fetch', event => {
+  const {request} = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.href === indexURL) {
+    event.respondWith(Response.json(Object.fromEntries(Object.entries(entries).map(([name, row]) => [name, row[0]]))));
+  } else if (url.origin === self.location.origin && url.pathname.startsWith('/assets/')) {
+    const file = canonicalAssetRequest(decodeURIComponent(url.pathname.slice(8)));
+    event.respondWith(readAsset(file, request.headers.get('range')));
+  }
+});
