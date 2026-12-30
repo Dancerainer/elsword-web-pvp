@@ -6,7 +6,7 @@ import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
 test('GM carries a confirmed dash jump ZZ uphill into Gale pressure without giving RF a skill window',async()=>{
   const {attacker:gm,defender:rf,advance,attack,defend,policy,match,sim,map}=
     await opening('elder-wally-castle-roof-stage4',18709,['GM','RF'],0,1);
-  let events=[],prior=[],confirm;
+  let events=[],prior=[],confirm,replayed=false;
   for (let t=0;t<3600;t++) {
     if (match.state.phase==='result') break;
     if (match.state.phase!=='fight') {events=advance();continue;}
@@ -17,10 +17,19 @@ test('GM carries a confirmed dash jump ZZ uphill into Gale pressure without givi
       confirm=x;
       break;
     }
-    const y=defend.input(rf,gm,events,map);
+    let y=defend.input(rf,gm,events,map);
+    // Replay the former landing jab once. It triggers Strong Iron
+    // Body and leads to the uphill challenge later in the round.
+    if (!replayed && rf.state==='RSI_DASH_JUMP_LANDING' && rf.grounded &&
+        gm.state==='RSI_DAMAGE_SMALL_FRONT' && gm.buffs?.some(b=>b.templateId===238) &&
+        rf.awakening?.remaining>0 && rf.lineId===gm.lineId && Math.abs(rf.x-gm.x)>245) {
+      y=packet(['Z'],prior);
+      replayed=true;
+    }
     events=advance({[gm.id]:x,[rf.id]:y});
     prior=y.held;
   }
+  assert.ok(replayed);
   assert.deepEqual(confirm?.pressed,['X']);
   assert.deepEqual(gmBlueReturn(gm,rf,map,[],['Z']),['X']);
   for (const change of [{superArmor:true},{grounded:false},{state:'RSI_WAIT'},{knockdown:{now:60}}])

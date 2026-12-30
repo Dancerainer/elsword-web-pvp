@@ -54,6 +54,7 @@ import {createBreakRetap} from './sparring-break-retap.mjs';
 import {createWakeupMobility} from './sparring-wakeup-mobility.mjs';
 import {createCrossingJump} from './sparring-crossing-jump.mjs';
 import {createRampCatch} from './rf-sparring-ramp-catch.mjs';
+import {createGuardBait} from './rf-sparring-guard-bait.mjs';
 import {createLedgeStop} from './rf-sparring-ledge-stop.mjs';
 import {lakeStep} from './rf-sparring-lake-move.mjs';
 import {createLowerWallCatch,turnAtFrozenLip} from './rf-sparring-lower-wall.mjs';
@@ -2685,6 +2686,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
   const burstLanding=createRavenBurstLanding();
   const springCounter=createRavenSpringCounter();
   const frozenRamp=createRampCatch();
+  const guardBait=createGuardBait();
   const ledgeStop=createLedgeStop();
   const lowerWallCatch=createLowerWallCatch();
   const upperReturn=createUpperReturn();
@@ -2835,6 +2837,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
     burstLanding.reset();
     springCounter.reset();
     frozenRamp.reset();
+    guardBait.reset();
     ledgeStop.reset();
     lowerWallCatch.reset();
     upperReturn.reset();
@@ -6488,6 +6491,8 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
       tick++;
       const packet = keys => {
         const held=adjustIntent ? adjustIntent(self,opponent,map,tick,previous,keys,events) : keys;
+        const bait=guardBait.keys(self,opponent,map,tick);
+        if (bait) return finishPacket(bait);
         return finishPacket(held.length ? held : lakeStep(self,opponent,map,previous) ?? held);
       };
       const fallStep=priorJump && priorJump.target===opponent.id && priorJump.action===opponent.stateSerial

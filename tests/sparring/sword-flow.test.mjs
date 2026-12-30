@@ -161,3 +161,45 @@ test('GM sheds knockdown with the fourth slash against either wall while Raven b
     assert.equal(high-after,34);
   }
 });
+
+// These controlled positions exercise the last part of the gauge. The
+// actor earns the remaining points through ordinary command and skill hits.
+for (const job of ['LK','GM']) {
+  test(job+' finishes red on a confirmed third Z and keeps a break in reserve',()=>{
+    for (const side of [-1,1]) for (const wall of [false,true]) for (const phase of [0,1]) {
+      const {sim,a,b,ai}=arena(job,side,163);
+      if (wall) {
+        const edge=(side>0?map.bounds.max:map.bounds.min)[0];
+        b.x=edge-side*2;
+        a.x=b.x-side*70;
+      }
+      sim.applyWayOfSwordDelta(a,-4120,'test-close-to-red');
+      assert.equal(a.wayOfSword.state,-1);
+      b.mp=b.mpMax;
+      const escape=sim.skillAvailability(b.id,6);
+      assert.ok(escape.available&&escape.skillId===24217);
+      const skills=[],hits=[];
+      let events=[],previous=[],entered;
+      for(let i=0;i<140&&hits.length<5;i++){
+        const input=ai.input(a,b,events,map);
+        const held=hits.length&&i%2===phase?[escape.key]:[];
+        sim.step(1/60,{a:i?input:{held:['Z'],pressed:['Z'],released:[]},
+          b:{held,pressed:held,released:previous}},{snapshot:false});
+        previous=held;
+        events=sim.drainEvents();
+        assert.equal(b.skillId,null);
+        assert.ok(a.mp>=a.manaBreak.minimumCharge);
+        for(const e of events){
+          if(e.type==='skillStarted'&&e.actorId===a.id)skills.push(e.skillId);
+          if(e.type==='hit'&&e.actorId===a.id&&e.targetId===b.id&&e.amount>0&&!e.guarded&&!e.countered)
+            hits.push(a.state);
+        }
+        if(a.wayOfSword.state===-2)entered??=hits.length;
+      }
+      assert.equal(entered,4);
+      assert.equal(hits.length,5);
+      assert.deepEqual(hits.slice(0,3).map(h=>h.split('_').at(-1)),['Z','ZZ','ZZZ']);
+      assert.deepEqual(skills,[job==='LK'?21217:28219]);
+    }
+  });
+}

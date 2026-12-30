@@ -15,7 +15,8 @@ test('LK launches before knockdown and follows Raven down the ledge',async()=>{
   for (let i=0;i<3306;i++) {
     const attack=m.attack.input(rf,lk,events,map);
     const defend=m.defend.input(lk,rf,events,map);
-    const held=i===1406 ? ['Z'] : defend.held;
+    // Preserve the launch setup when Roll is also available after ZZZ.
+    const held=i===1406 ? ['Z'] : i===3214 ? ['X'] : i===3215 ? [] : defend.held;
     events=advance({[rf.id]:attack,[lk.id]:packet(held,last)});
     last=held;
   }

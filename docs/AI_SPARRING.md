@@ -19,7 +19,7 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.503
+## Sparring behavior in 5.504
 
 The directions below assume the fighter faces right. Reverse left and right when facing left.
 
@@ -27,6 +27,15 @@ The directions below assume the fighter faces right. Reverse left and right when
 * **Closing distance.** On a clear lane the AI can use a short jump slash (`8Z2` or `82Z`) or a longer approach (`8664Z2` or `66846Z2`). A landing attack depends on actual contact. RF checks for a wall before carrying an opponent with `66ZX`. LK can use a dash push, a longer X string or Mortal Blow when the opponent is in reach and enough MP remains for a Mana Break.
 * **Armor.** The AI compares remaining armor time and health before trading. Against expiring armor it can cover the last frames with a special or extend its own protection with an armored attack. If only the opponent has lasting armor, the AI looks for a retreat.
 * **Way of the Sword.** LK and GM favor X attacks on eligible approaches to build Vitality or Gale. They can follow confirmed heavy hits with a low-cost cancel, protect a confirmed screen-stop pickup, and use X to conserve an active blue gauge. They consider Mana Break earlier while blue is active. When blue expires they allow a red cycle. In the current simulation an incoming hit can drain LK's active Vitality, while GM's active Gale does not lose points from that hit.
+
+### Anticipating a guard or a break
+
+* **LK at a platform lip** can use remaining Iron Body to wait for a rising Raven to clear the edge and then intercept with standing Z. The [rising guard test](../tests/sparring/lk-sparring-rising-guard-catch.test.mjs) checks the first strike, follow-ups and retained Awakening.
+* **LK in a close enemy freeze** can prepare Mana Break on the way down when RF has the height and distance for a jump X pickup. The [charge test](../tests/sparring/lk-sparring-awakening-break.test.mjs) covers two heights, both directions, low HP and an abandoned pickup.
+* **RF after the first air slash** checks whether GM has armed Strong Iron Body. Where a safe, connected slope exists, RF can withdraw before the landing jab would trigger retaliation. The [bait test](../tests/sparring/rf-sparring-guard-bait.test.mjs) compares that exit with the ordinary follow-up.
+* **LK at a wall** can leave the standing string at ZZ, launch with dash X and steer away on the rise for a downward X. The [wall test](../tests/sparring/lk-sparring-wall-recovery.test.mjs) tries each RF skill slot after the second hit, including offsets and two input phases.
+
+The sword opener now remembers the direction chosen when blue expires. A confirmed third Z can use a low-cost Roll or Rushing Sword on level ground with room for recovery. It retains one Mana Break and checks knockdown first. The [gauge tests](../tests/sparring/sword-flow.test.mjs) include controlled starts near the red threshold. Reaching this threshold from a fresh gauge during a complete match is a separate measure.
 
 ### Recovering a ledge catch and protecting Vitality
 

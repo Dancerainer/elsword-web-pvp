@@ -129,10 +129,34 @@ export function createLkBreakTiming() {
       !self.manaBreak?.charge && !self.manaBreak?.holdIntent?.z;
   }
 
+  // While suspended over a close Awakening, the half-second hold can
+  // mature during the freeze. Charge still needs an actual hit. Starting
+  // on the falling X instead misses ZZX and can pay for a whole launcher.
+  function braceForAwakening(self,foe) {
+    const m=self.manaBreak;
+    if (foe.professionId!=='RF' || self.grounded || self.state!=='RSI_JUMP_DOWN' ||
+        self.sourceStopQueues?.world?.at(-1)?.sourceId!==foe.id || self.worldStop<=.10 ||
+        self.superArmor || self.invincible || self.forceInvincible>0 || self.knockdown?.activated ||
+        self.buffControls?.manaBreakBlock || m.noDetonation || m.active || m.pendingDown ||
+        m.charge || m.holdIntent?.x || Math.abs(self.z-foe.z)>30) return false;
+    const hp=self.hp/self.hpMax;
+    if (self.mp<m.minimumCharge || (hp>.25 && self.wayOfSword?.state!==2 &&
+        self.mp<self.mpMax*(hp>.55 ? .60 : .45))) return false;
+    const gap=(self.x-foe.x)*foe.facing,rise=self.y-foe.y;
+    if (gap<=0 || gap>145) return false;
+    if (foe.state==='RSI_HYPER_MODE')
+      return foe.grounded && rise>=105 && rise<=235 && foe.animationTime>=.75;
+    // Carry the press through a direct 82X. A retreat, a different
+    // attack or an expiring stop gives control back before LK can jab.
+    return m.holdIntent?.z>0 && rise>=-80 && rise<=235 &&
+      (foe.state==='RSI_WAIT' || foe.state==='RSI_JUMP_UP' || foe.state==='RSI_JUMP_COMBO_X');
+  }
+
   // Weapon Crash or the launched Core can supply the last six MP
   // needed to start a healthy hold. Waiting for the damage event
   // misses the preceding sword hit by a few charge ticks.
   function anticipateCrash(self,foe) {
+    if (self.worldStop>0) return braceForAwakening(self,foe);
     const threshold=self.mpMax*.6, gap=(self.x-foe.x)*foe.facing;
     if (foe.professionId!=='RF' || foe.skillId!==24204 || !self.grounded || !foe.grounded ||
         self.lineId==null || self.lineId!==foe.lineId || gap<=0 || gap>130 ||

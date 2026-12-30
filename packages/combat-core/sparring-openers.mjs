@@ -85,7 +85,7 @@ export function createOpeners({skillAvailability}={}) {
     }
   }
 
-  function keys(self,foe,map,frame,previous,held,events=[]) {
+  function keys(self,foe,map,frame,previous,held,events=[],seekRed=false) {
     const carry=chase.keys(self,foe,map,frame,previous,events);
     if(carry!==null){route=null;return carry;}
     if (self.professionId!=='LK' && self.professionId!=='GM') return null;
@@ -99,7 +99,7 @@ export function createOpeners({skillAvailability}={}) {
     if (self.professionId==='GM' && frame>=next && self.state==='RSI_DASH_JUMP' &&
         self.skillId==null && !self.hitStop && !self.worldStop && !self.inputLock &&
         !self.canNotAttackTime && !self.downForce && !self.buffControls?.attackBlock &&
-        !self.buffControls?.inputBlock && !previous.includes('X') && prefersBlueOpener(self) &&
+        !self.buffControls?.inputBlock && !previous.includes('X') && prefersBlueOpener(self,seekRed) &&
         held.length===0 && self.vy>=-175 && self.vy<=220 &&
         foe.grounded && (foe.state==='RSI_DASH' || foe.state==='RSI_DASH_COMBO_Z') &&
         foe.vx*self.facing< -650 && self.vx*self.facing>400 && self.vx*self.facing<650 &&
@@ -123,7 +123,7 @@ export function createOpeners({skillAvailability}={}) {
     if (lead && frame>=next && !previous.includes('X') && !self.hitStop && !self.worldStop &&
         !self.inputLock && !self.buffControls?.attackBlock && !self.buffControls?.inputBlock &&
         self.skillId==null && self.hp>0 && !foe.skillId && self.canNotAttackTime<=0 &&
-        Math.abs(self.z-foe.z)<25 && prefersBlueOpener(self) && openScreenTarget(foe)) {
+        Math.abs(self.z-foe.z)<25 && prefersBlueOpener(self,seekRed) && openScreenTarget(foe)) {
       const incoming=foe.vx*dir;
       // A runner nearing a wall often turns for the dash jab. Use the
       // jump cut while there is room to carry the second blade over him.
@@ -195,7 +195,7 @@ export function createOpeners({skillAvailability}={}) {
     if (self.state!=='RSI_DASH' || !(self.vx*self.facing>450) || previous.includes('X')) return null;
     // LK's close dash X launches above XX. Use the longer lane for
     // 66XXX and keep the armored Z push for the shorter approach.
-    const blue=prefersBlueOpener(self);
+    const blue=prefersBlueOpener(self,seekRed);
     let name;
     if (lord && gap>=565 && gap<=800 && room>=390 && blue && stationary && !held.includes('Z')) name='drive';
     else if (lord && gap<=465 && room>=530 && !previous.includes('Z')) name='push';

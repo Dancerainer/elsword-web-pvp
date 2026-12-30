@@ -14,6 +14,7 @@ import {createCrossingJump} from './sparring-crossing-jump.mjs';
 import {createGmRunningCut,createGmDiveRead} from './gm-sparring-running-cut.mjs';
 import {createLkSmashCross} from './lk-sparring-smash-cross.mjs';
 import {createLkBlueReturn} from './lk-sparring-blue-return.mjs';
+import {createWallRecovery} from './lk-sparring-wall-recovery.mjs';
 import {createLateLaunch} from './lk-sparring-late-launch.mjs';
 import {coverShadowExit,lkCoverHighDrop,lkContinueMortal,lkRollPastShadowStep} from './lk-sparring-funded-landing.mjs';
 import {createLkUpperRun} from './lk-sparring-upper-run.mjs';
@@ -70,6 +71,7 @@ import {coverBackslide,createSlideExit} from './lk-sparring-backslide.mjs';
 import {createLkBreakTiming} from './lk-sparring-break-timing.mjs';
 import {createGmJabBreak,retapGmBreak} from './gm-sparring-break-timing.mjs';
 import {createRavenGuardCross,createRavenTurnCatch,rollThroughRavenSlash} from './lk-sparring-raven-read.mjs';
+import {createLkRisingGuardCatch} from './lk-sparring-rising-guard-catch.mjs';
 import {swordRavenCastEscape} from './sword-sparring-rf-cast.mjs';
 import {shelfDefenseKeys} from './sparring-shelf-defense.mjs';
 import {createStandupJump} from './sparring-standup-jump.mjs';
@@ -2442,6 +2444,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
   const dashDrop=lord ? null : createGmDashDrop(combatProfile);
   const lakeDrop=createSwordLakeDrop();
   const slideExit=lord?createSlideExit():null;
+  const wallRecovery=lord?createWallRecovery():null;
   const bendFeint=createBendFeint();
   const stoppedSlash=lord?createStoppedSlash():null;
   const suspended=createSuspendedCatch(cast);
@@ -2505,6 +2508,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
   const guardReturn = lord ? createLkGuardReturn() : null;
   const chargeHop = lord ? createLkChargeHop() : null;
   const ravenGuardCross=lord ? createRavenGuardCross() : null;
+  const risingGuardCatch=lord ? createLkRisingGuardCatch() : null;
   const ravenTurnCatch=lord ? createRavenTurnCatch() : null;
   const ravenLandingRoll = lord ? createLkRavenLandingRoll() : null;
   let lastRavenGround, lastKnightLanding;
@@ -2513,6 +2517,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
   function reset() {
     drillClimb?.reset();
     ravenGuardCross?.reset();
+    risingGuardCatch?.reset();
     ravenTurnCatch?.reset();
     navigation.reset();
     swordFlow.reset();
@@ -2605,6 +2610,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     stoppedSlash?.reset();
     lakeDrop?.reset();
     slideExit?.reset();
+    wallRecovery?.reset();
     bendFeint.reset();
     suspended.reset();
     rampRun=null;
@@ -6797,10 +6803,12 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     if (!lord) held=gmBlueReturn(self,opponent,map,previous,held)??held;
     held=lakeDrop?.keys(self,opponent,map,frame,held)??held;
     held=blueReturn?.keys(self,opponent,map,frame,previous,events) ?? held;
+    held=wallRecovery?.keys(self,opponent,map,frame,previous,events) ?? held;
     held=lateLaunch?.keys(self,opponent,map,frame,previous,events) ?? held;
-    if (adjustIntent) held=adjustIntent(self,opponent,map,frame,previous,held,events);
+    if (adjustIntent) held=adjustIntent(self,opponent,map,frame,previous,held,events,swordFlow.buildingRed());
     held=slideExit?.keys(self,opponent,map,frame,held)??held;
     held=bendFeint.keys(self,opponent,map,frame,held)??held;
+    held=risingGuardCatch?.keys(self,opponent,map,frame,previous,held)??held;
     const pressed=held.filter(key=>!previous.includes(key));
     const released=previous.filter(key=>!held.includes(key));
     previous=held;

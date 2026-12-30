@@ -2,10 +2,10 @@ import {normalFloor} from './sparring-lane-navigation.mjs';
 
 // With a fresh gauge, a red command banks points toward blue.
 // Protect a substantial red investment after Vitality or Gale runs out.
-export function prefersBlueOpener(self) {
+export function prefersBlueOpener(self,seekRed=false) {
   const meter=self.wayOfSword;
   if (!meter || (self.professionId!=='LK' && self.professionId!=='GM') || meter.state===2) return false;
-  return meter.state===-2 || meter.point >= (self.wayOfSwordLimits?.destruction ?? 0)*.25;
+  return meter.state===-2 || !seekRed && meter.point >= (self.wayOfSwordLimits?.destruction ?? 0)*.25;
 }
 
 // Both classes profit from spending less time in a blue-mode juggle.
@@ -50,10 +50,44 @@ function clearLane(self,foe,map,lord,sweep=false) {
   return edge-dir*foe.x>(lord?360:780);
 }
 
+// A red gauge can be completed with a cheap confirmed attack. Only
+// spend the gap closer on a level lane with a safe return. The roll
+// and slash do not replace the launcher near the knockdown limit.
+function switchAfterThird(self,foe,map,lord,cast,events,seekRed) {
+  if (self.state!==(lord?'RSI_COMBO_ZZZ':'ESI_COMBO_ZZZ') ||
+      self.wayOfSword.state!==-1 || !foe.grounded || self.lineId==null ||
+      self.lineId!==foe.lineId || self.hitStop || self.worldStop || foe.worldStop ||
+      self.buffControls?.dashBlock || self.canNotAttackTime>0 || foe.skillId!=null ||
+      self.knockdown?.activated || !/^RSI_DAMAGE_(SMALL|BIG)_(FRONT|BACK)$/.test(foe.state) ||
+      Math.abs(foe.z-self.z)>18 || Math.abs(foe.y-self.y)>10) return null;
+  const needed=self.wayOfSword.point-self.wayOfSwordLimits?.destruction;
+  const kd=foe.knockdown;
+  const gap=(foe.x-self.x)*self.facing;
+  if (!(needed>0) || !kd || gap<45 || gap>110 ||
+      kd.now+Math.max(0,kd.pending??0)>kd.max*.55) return null;
+  // A near-complete gauge, or a funded defender about to escape after
+  // blue expires. Reserve the entire cost of a break before committing.
+  const finish=needed<=(lord?630:405);
+  const challenge=seekRed && foe.mp>=foe.manaBreak.minimumCharge &&
+    self.mp>=self.manaBreak.minimumCharge*1.5 && foe.hp>=foe.hpMax*.16;
+  if (!finish && !challenge) return null;
+  if (!events.some(e=>e.type==='hit' && e.actorId===self.id && e.targetId===foe.id &&
+      e.amount>0 && !e.guarded && !e.countered && e.origin?.kind==='character' &&
+      e.origin.state===self.state)) return null;
+  const floor=map?.lines?.find(l=>l.lineId===self.lineId);
+  if (!normalFloor(floor) || Math.abs(floor.start[1]-floor.end[1])>8 ||
+      Math.abs(floor.start[2]-floor.end[2])>24) return null;
+  const dir=self.facing,edge=(dir>0?floor.end:floor.start)[0];
+  const wall=(dir>0?map.bounds?.max:map.bounds?.min)?.[0];
+  if ((edge-foe.x)*dir<(lord?460:620) && !(Math.abs(edge-wall)<2)) return null;
+  return cast(self,lord?'roll':'rush',self.manaBreak.minimumCharge,lord?15:25);
+}
+
 export function createSwordFlow(lord,cast) {
-  let route, seekRed, lastMode, next, sweep, pickup;
+  let spent,route, seekRed, lastMode, next, sweep, pickup;
   function reset() {
     route=null;
+    spent=false;
     seekRed=false;
     lastMode=null;
     pickup=null;
@@ -66,7 +100,7 @@ export function createSwordFlow(lord,cast) {
   function keys(self,foe,map,frame,previous,held,events) {
     const mode=self.wayOfSword?.state;
     if (lastMode===2 && mode!==2) seekRed=true;
-    if (mode===-2 || mode===2) seekRed=false;
+    if (mode===-2 || mode===2) {seekRed=false;spent=false;}
     lastMode=mode;
     // Leave a confirmed screen-stop conversion to the free pickup planner
     // through the landing jab and its follow-ups. Release on escape.
@@ -84,6 +118,8 @@ export function createSwordFlow(lord,cast) {
     const gap=(foe.x-self.x)*self.facing;
     const reserve=self.manaBreak.minimumCharge;
     if (!route) {
+      const change=!spent && switchAfterThird(self,foe,map,lord,cast,events,seekRed);
+      if (change) {spent=true;return change;}
       // GM's ZZZX removes knockdown while banking blue. LK's similarly
       // named fourth slash has a different sword type and reaction.
       if (!lord && self.state==='ESI_COMBO_ZZZ' && gap>0 && gap<140 && !seekRed &&
@@ -148,5 +184,5 @@ export function createSwordFlow(lord,cast) {
     if (input) { cancel(); return input; }
     return [];
   }
-  return {keys,reset};
+  return {keys,reset,buildingRed:()=>seekRed};
 }
