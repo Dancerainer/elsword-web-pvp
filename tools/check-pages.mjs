@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright-core';
+
+const url = new URL(process.argv[2]);
+const browser = await chromium.launch({
+  ...(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {channel:'chrome'}),
+  args:['--enable-unsafe-swiftshader', '--disable-background-timer-throttling']
+});
+try {
+  const page = await browser.newPage({viewport:{width:1280, height:720}});
+  const failures = [];
+  page.on('pageerror', error => failures.push(error.message));
+  page.on('websocket', () => failures.push('Unexpected online connection'));
+  page.on('request', request => {
+    const target = new URL(request.url());
+    if (target.origin === url.origin && target.pathname.startsWith('/api/')) failures.push(target.pathname);
+  });
+  page.on('console', message => {
+    if (message.type() === 'error') console.error(message.text().slice(0, 250));
+  });
+  const start = Date.now();
+  await page.goto(url.href, {waitUntil:'domcontentloaded', timeout:90000});
+  const launch = page.locator('button[data-action=sparring]');
+  async function lobby() {
+    await page.waitForFunction(() => {
+      const proof = window.webpvpLobby?.proof();
+      return proof?.mode === 'lobby' && !proof.transitioning && !proof.onlineConnected &&
+        document.querySelector('button[data-action=sparring]')?.disabled === false;
+    }, null, {timeout:90000});
+  }
+  await lobby();
+  console.log('Lobby ready in ' + (Date.now() - start) + ' ms');
+  const portraits = page.locator('.online-lobby button[data-profession-id]');
+  assert.equal(await portraits.count(), 12);
+  assert.equal(await page.locator('.online-lobby button[data-profession-id]:disabled').count(), 9);
+  assert.ok(await page.locator('[data-action=costume]').isDisabled());
+  const map = page.getByRole('combobox', {name:'Practice map', exact:true});
+  assert.equal(await map.locator('option').count(), 2);
+  const roof = 'elder-wally-castle-roof-stage4', center = 'elder-wally-castle-center-stage4';
+  for (const [player, rival, stage] of [['RF','LK',roof],['GM','RF',center]]) {
+    if (await page.evaluate(() => window.webpvpLobby.proof().professionId) !== player)
+      await page.locator('[data-action=choose-profession-' + player + ']').click();
+    await page.waitForFunction(id => window.webpvpLobby?.proof().professionId === id &&
+      document.querySelector('button[data-action=sparring]')?.disabled === false, player);
+    await page.locator('[data-action=sparring-opponent]').selectOption(rival);
+    await map.selectOption(stage);
+    const before = Date.now();
+    await launch.click();
+    const state = await page.waitForFunction(() => {
+      const error = document.querySelector('.load-error:not([hidden]),.lobby-entry-error,#battle-runtime-error');
+      if (error) throw Error(error.textContent);
+      const work = window.webPvpWorkbench;
+      const view = work?.renderSnapshot();
+      if (view?.mode !== 'sparring' || view.frame < 15 || document.querySelector('.pvp-hud')?.hidden !== false)
+        return false;
+      const actors = work.snapshot().actors;
+      return {map:work.manifest().map.sceneId, player:actors.find(a => a.id === view.localPlayerId)?.professionId,
+        rival:actors.find(a => a.id !== view.localPlayerId)?.professionId};
+    }, null, {timeout:240000});
+    assert.deepEqual(await state.jsonValue(), {player, rival, map:stage});
+    console.log(player + ' vs ' + rival + ' at ' + stage + ' ready in ' + (Date.now() - before) + ' ms');
+    await page.locator('#lobby').click();
+    await lobby();
+  }
+  assert.deepEqual(failures, []);
+} finally {
+  await browser.close();
+}

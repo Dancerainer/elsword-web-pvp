@@ -48,9 +48,16 @@ export async function packAssets(assets, out) {
       const raw = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
       const compressed = raw[0] === 31 && raw[1] === 139 ? raw : gzipSync(raw, {level:6});
       const data = compressed.length < raw.length * 0.98 ? compressed : raw;
-      const hash = sha256(data);
-      await writeFile(path.join(directory, hash + '.bin'), data);
-      packs.push([hash, data !== raw, offset]);
+      // Split after compression so a lossy connection retries at most one MiB
+      // and can reuse every verified part when the player reloads the page.
+      const hashes = [], limit = 1024 * 1024;
+      for (let i = 0; i < data.length; i += limit) {
+        const part = data.subarray(i, i + limit);
+        const hash = sha256(part);
+        await writeFile(path.join(directory, hash + '.bin'), part);
+        hashes.push(hash);
+      }
+      packs.push([hashes, data !== raw, offset]);
       bytes += data.length;
       chunks = [];
       offset = 0;

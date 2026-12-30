@@ -100,9 +100,9 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   matchEntry.begin(loading,{playerId:session.username});matchEntry.stage(loading,'Loading class models and map…');
   status.textContent='Preparing to enter battle…';
   window.webpvpLobbyHandoff={intent,audio:{volume:audio.proof().volume,enabled:soundEnabled,matchId:intent.match?.id??null},release};
-  if(sparringOnly&&intent.kind==='sparring')window.navigator?.serviceWorker?.controller?.postMessage({
-   kind:'prepare-sparring',classes:[professionId,intent.opponentProfession]
-  });
+  if(sparringOnly&&intent.kind==='sparring')window.dispatchEvent(new window.CustomEvent('webpvp-prepare-sparring',{
+   detail:[professionId,intent.opponentProfession]
+  }));
   transitionPromise=loadBattle().then(()=>true).catch(error=>{
    events.push({type:'battle-entry-failed',message:error.message});
    // A partially evaluated battle module may already own a new DOM. Expose a

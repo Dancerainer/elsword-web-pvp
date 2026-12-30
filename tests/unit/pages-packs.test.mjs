@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import {randomBytes} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
 import {packAssets, pagesAsset, sha256} from '../../tools/pages-packs.mjs';
 import {PAGES_SCENES} from '../../apps/web/pages-api.mjs';
@@ -22,7 +23,7 @@ test('each selected scene is isolated and all pack offsets reproduce the exact s
   t.after(() => rm(dir, {recursive:true, force:true}));
   const assets = path.join(dir, 'assets');
   const samples = {
-    'lk/manifest.json':'{}', 'rf/manifest.json':'{}', 'gm/manifest.json':'{}',
+    'lk/lk-runtime.glb':randomBytes(1100000), 'lk/manifest.json':'{}', 'rf/manifest.json':'{}', 'gm/manifest.json':'{}',
     'lk/fx/meshes/a.json':'abc'.repeat(2000), 'lk/fx/meshes/b.json':'tail',
     ['scene/' + PAGES_SCENES[0] + '/scene.glb']:'roof',
     ['scene/' + PAGES_SCENES[1] + '/scene.glb']:'center'
@@ -37,12 +38,16 @@ test('each selected scene is isolated and all pack offsets reproduce the exact s
   assert.equal(entries['lk/fx/meshes/b.json'][2], 6000);
   for (const [file, expected] of Object.entries(samples)) {
     const [digest, index, start, length] = entries[file];
-    const [hash, zipped, bytes] = packs[index];
-    const data = await readFile(path.join(dir, 'packs', hash + '.bin'));
-    assert.equal(sha256(data), hash);
+    const [hashes, zipped, bytes] = packs[index];
+    const data = Buffer.concat(await Promise.all(hashes.map(async hash => {
+      const part = await readFile(path.join(dir, 'packs', hash + '.bin'));
+      assert.ok(part.length <= 1024 * 1024);
+      assert.equal(sha256(part), hash);
+      return part;
+    })));
     const raw = zipped ? gunzipSync(data) : data;
     assert.equal(raw.length, bytes);
     assert.equal(digest, sha256(expected));
-    assert.equal(raw.subarray(start, start + length).toString(), expected);
+    assert.deepEqual(raw.subarray(start, start + length), Buffer.from(expected));
   }
 });

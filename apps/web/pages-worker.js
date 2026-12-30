@@ -16,19 +16,40 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
   await self.clients.claim();
   try {
     const cache = await caches.open(cacheName);
-    const keep = new Set(packs.map(([hash]) => packURL(hash)));
+    const keep = new Set(packs.flatMap(([hashes]) => hashes.map(packURL)));
     for (const request of await cache.keys()) if (!keep.has(request.url)) await cache.delete(request);
   } catch { /* Private mode can restrict persistent caches. */ }
 })()));
 
 const packURL = hash => new URL('packs/' + hash + '.bin', scope).href;
 const transfers = new Map();
-async function download(hash, url) {
+// Count only the response bytes delivered for this tab. The engine's
+// percentage records initialization stages and can stay still during I/O.
+async function readTransfer(response, hash, clientId) {
+  const client = clientId && await self.clients.get(clientId);
+  if (!client || !response.body) return response.arrayBuffer();
+  let received = 0, last = 0;
+  function report() {
+    client.postMessage({kind:'sparring-bytes', hash, received});
+    last = performance.now();
+  }
+  const stream = response.body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      received += chunk.byteLength;
+      if (performance.now() - last >= 350) report();
+      controller.enqueue(chunk);
+    },
+    flush:report
+  }));
+  return new Response(stream).arrayBuffer();
+}
+
+async function download(hash, url, clientId, priority) {
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await fetch(url, {cache:attempt ? 'reload' : 'force-cache'});
+      const response = await fetch(url, {priority, cache:attempt ? 'reload' : 'force-cache'});
       if (!response.ok) throw Error('HTTP ' + response.status + ' for pack ' + hash);
-      const data = await response.arrayBuffer();
+      const data = await readTransfer(response, hash, clientId);
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
       if (Array.from(digest, n => n.toString(16).padStart(2, '0')).join('') !== hash)
         throw Error('Corrupt resource pack ' + hash);
@@ -40,7 +61,7 @@ async function download(hash, url) {
   }
 }
 
-async function loadPack(hash) {
+async function loadPack(hash, clientId, priority) {
   const url = packURL(hash);
   let cache;
   try {
@@ -48,15 +69,23 @@ async function loadPack(hash) {
     const cached = await cache.match(url);
     if (cached) return await cached.blob();
   } catch { /* Use the HTTP cache if site storage is restricted. */ }
-  const blob = await download(hash, url);
+  const blob = await download(hash, url, clientId, priority);
   if (cache) await cache.put(url, new Response(blob)).catch(() => {});
   return blob;
 }
 
-function transfer(index) {
-  const [hash] = packs[index];
-  if (!transfers.has(hash)) transfers.set(hash, loadPack(hash).finally(() => transfers.delete(hash)));
+function part(hash, clientId, priority) {
+  if (!transfers.has(hash)) transfers.set(hash, loadPack(hash, clientId, priority).finally(() => transfers.delete(hash)));
   return transfers.get(hash);
+}
+
+async function transfer(index, clientId, priority = 'auto') {
+  const [hashes] = packs[index];
+  if (hashes.length === 1) return part(hashes[0], clientId, priority);
+  // One active fetch per large library leaves room for map and UI requests.
+  const pieces = [];
+  for (const hash of hashes) pieces.push(await part(hash, clientId, priority));
+  return new Blob(pieces);
 }
 
 // Overlap the two body and pose downloads with engine startup. Never expand
@@ -70,17 +99,17 @@ self.addEventListener('message', event => {
     const base = id.toLowerCase();
     for (const file of [base + '-runtime.glb', 'runtime-pose.json']) {
       const entry = entries[base + '/' + file];
-      if (entry) requests.push(transfer(entry[1]));
+      if (entry) requests.push(transfer(entry[1], event.source.id, 'low'));
     }
   }
   event.waitUntil(Promise.allSettled(requests));
 });
 
-async function decode(index) {
+async function decode(index, clientId) {
   const [, zipped, bytes] = packs[index];
-  const source = await transfer(index);
+  const source = await transfer(index, clientId);
   const blob = zipped ? await new Response(source.stream().pipeThrough(new DecompressionStream('gzip'))).blob() : source;
-  if (blob.size !== bytes) throw Error('Incomplete resource pack ' + hash);
+  if (blob.size !== bytes) throw Error('Incomplete resource pack ' + index);
   if (bytes <= 2 ** 20) {
     recent.set(index, blob);
     resident += bytes;
@@ -93,13 +122,13 @@ async function decode(index) {
   return blob;
 }
 
-async function readAsset(file, range) {
+async function readAsset(file, range, clientId) {
   const entry = entries[file];
   if (!entry || !Array.isArray(entry)) return new Response('Unknown resource', {status:404});
   const [, index, offset, size, type] = entry;
   let raw = recent.get(index);
   if (!raw) {
-    if (!pending.has(index)) pending.set(index, decode(index).finally(() => pending.delete(index)));
+    if (!pending.has(index)) pending.set(index, decode(index, clientId).finally(() => pending.delete(index)));
     raw = await pending.get(index);
   }
   const headers = {'Content-Type':type ?? media[file.split('.').pop()] ?? 'application/octet-stream',
@@ -127,6 +156,6 @@ self.addEventListener('fetch', event => {
     event.respondWith(Response.json(Object.fromEntries(Object.entries(entries).map(([name, row]) => [name, row[0]]))));
   } else if (url.origin === self.location.origin && url.pathname.startsWith('/assets/')) {
     const file = canonicalAssetRequest(decodeURIComponent(url.pathname.slice(8)));
-    event.respondWith(readAsset(file, request.headers.get('range')));
+    event.respondWith(readAsset(file, request.headers.get('range'), event.clientId));
   }
 });

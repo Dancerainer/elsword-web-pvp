@@ -1,6 +1,24 @@
 import {createPagesApi} from './pages-api.mjs';
 import {skills} from 'pages:settings';
 
+function trackDownloads() {
+  const received = new Map();
+  window.addEventListener('webpvp-prepare-sparring', event => {
+    received.clear();
+    navigator.serviceWorker.controller?.postMessage({kind:'prepare-sparring', classes:event.detail});
+  });
+  navigator.serviceWorker.addEventListener('message', event => {
+    if (event.source !== navigator.serviceWorker.controller || event.data?.kind !== 'sparring-bytes') return;
+    const hint = document.querySelector('#match-loading[data-phase="loading"]:not([hidden]) .match-loading-hint');
+    if (!hint) return;
+    const {hash, received:bytes} = event.data;
+    received.set(hash, Math.max(received.get(hash) ?? 0, bytes));
+    const total = [...received.values()].reduce((sum, n) => sum + n, 0);
+    hint.textContent = 'Resources loaded · ' + (total / 1000000).toFixed(1) + ' MB';
+    hint.hidden = false;
+  });
+}
+
 async function initialize() {
   if (!navigator.serviceWorker || !globalThis.DecompressionStream)
     throw Error('Open this page over HTTPS in an up-to-date browser with service workers enabled.');
@@ -40,6 +58,7 @@ async function initialize() {
     return url.origin === location.origin && url.pathname.startsWith('/api/')
       ? api(url.pathname + url.search, init) : network(input, init);
   };
+  trackDownloads();
   document.querySelector('#startup').remove();
   await import('./lobby-entry.mjs');
 }
