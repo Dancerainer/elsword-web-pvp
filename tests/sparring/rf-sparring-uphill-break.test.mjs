@@ -8,9 +8,15 @@ test('RF restarts an empty hold on an uphill jab without delaying the break',asy
   const {sim,map,advance,match,attacker:rf,defender:lk}=m;
   let events=[];
   while (match.state.phase!=='fight') events=advance();
+  // Keep the original uninterrupted hold during the earlier ZZXX. A
+  // cheaper break changes LK's next skill choice before this uphill test.
+  let last=[];
   for (let i=0;i<1538;i++) {
-    events=advance({[rf.id]:m.attack.input(rf,lk,events,map),
-      [lk.id]:m.defend.input(lk,rf,events,map)});
+    const attack=m.attack.input(rf,lk,events,map);
+    const defend=m.defend.input(lk,rf,events,map);
+    const held=i===1143 ? ['Z'] : defend.held;
+    events=advance({[rf.id]:attack,[lk.id]:packet(held,last)});
+    last=held;
   }
 
   assert.equal(rf.manaBreak.charge,0);
