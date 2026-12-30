@@ -46,3 +46,12 @@ test('a silent media timeout can retry instead of retaining a permanently pendin
   const {player,media}=fixture({auto:false});await assert.rejects(player.prewarm({concurrency:1,timeoutMs:1}),/timed out/);
   assert.equal(player.proof().voices,0);assert.equal(media[0].src,'');player.dispose();
 });
+
+test('selective warmup leaves all other sounds playable on demand', async () => {
+  const {player,media}=fixture({allow:true});
+  await player.prewarm({include:file=>file==='lk/audio/lk.ogg'});
+  assert.deepEqual(media.map(a=>a.url),['/assets/audio/../lk/audio/lk.ogg']);
+  assert.equal(player.play('RF'),true);
+  assert.equal(media.at(-1).url,'/assets/audio/rf.ogg');
+  player.dispose();
+});

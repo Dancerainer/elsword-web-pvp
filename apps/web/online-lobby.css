@@ -68,3 +68,6 @@
   .online-lobby[data-offline] :is(.lobby-costumes,.lobby-nickname) label{display:grid;gap:4px;width:100%}
   .online-lobby[data-offline] :is(.lobby-costumes select,.lobby-nickname input){min-width:0;width:100%}
 }
+
+.online-lobby .sparring-preload{display:block;min-height:1.3em;text-align:center;color:#35546f;font-size:12px;font-variant-numeric:tabular-nums}
+.online-lobby .sparring-preload[data-state=ready]{color:#126c50}

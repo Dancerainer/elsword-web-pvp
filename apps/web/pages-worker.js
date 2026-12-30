@@ -1,10 +1,13 @@
 import {canonicalAssetRequest} from '../server/asset-path-aliases.mjs';
-import {entries, packs} from 'pages:registry';
+import {entries, packs, preload, battle} from 'pages:registry';
+import {decodePagesPose} from './pages-pose.mjs';
+import {createWarmQueue, duelParts} from './pages-warm.mjs';
 
 // Requests from this scope include Babylon XHR, CSS, audio and pose workers.
 // Files in the Pages project directory are always left to the browser.
 const scope = self.registration.scope;
 const cacheName = 'sparring-packs-v1:' + scope;
+const battleURL = new URL(battle, scope).href;
 const indexURL = new URL('inventory.json', scope).href;
 const media = {png:'image/png', ogg:'audio/ogg', wav:'audio/wav', json:'application/json',
   glb:'model/gltf-binary', ttf:'font/ttf', wasm:'application/wasm'};
@@ -88,21 +91,31 @@ async function transfer(index, clientId, priority = 'auto') {
   return new Blob(pieces);
 }
 
-// Overlap the two body and pose downloads with engine startup. Never expand
-// the large JSON documents until the pose parser is ready to consume them.
+async function cachedParts() {
+  try {
+    const cache = await caches.open(cacheName);
+    return new Set((await cache.keys()).map(request => request.url.split('/').pop().slice(0,-4)));
+  } catch { return new Set(); }
+}
+
+const jobs = new Map();
 self.addEventListener('message', event => {
-  const {kind, classes} = event.data ?? {};
-  if (kind !== 'prepare-sparring' || !Array.isArray(classes)) return;
-  const requests = [];
-  for (const id of new Set(classes.slice(0, 2))) {
-    if (!['LK','RF','GM'].includes(id)) continue;
-    const base = id.toLowerCase();
-    for (const file of [base + '-runtime.glb', 'runtime-pose.json']) {
-      const entry = entries[base + '/' + file];
-      if (entry) requests.push(transfer(entry[1], event.source.id, 'low'));
-    }
-  }
-  event.waitUntil(Promise.allSettled(requests));
+  const client = event.source;
+  if (!client?.id) return;
+  const {kind, id} = event.data ?? {};
+  if (kind === 'cancel-sparring') return jobs.get(client.id)?.cancel();
+  if (kind !== 'prepare-sparring') return;
+  const parts = duelParts(event.data, preload, packs);
+  if (!parts.length) return;
+  if (!jobs.has(client.id)) jobs.set(client.id, createWarmQueue({
+    cached:cachedParts,
+    load:hash => part(hash, client.id, 'low'),
+    report:state => client.postMessage({kind:'sparring-progress', ...state})
+  }));
+  const job = jobs.get(client.id);
+  event.waitUntil(job.set(id, parts).finally(() => {
+    if (jobs.get(client.id) === job) jobs.delete(client.id);
+  }));
 });
 
 async function decode(index, clientId) {
@@ -125,12 +138,14 @@ async function decode(index, clientId) {
 async function readAsset(file, range, clientId) {
   const entry = entries[file];
   if (!entry || !Array.isArray(entry)) return new Response('Unknown resource', {status:404});
-  const [, index, offset, size, type] = entry;
+  const [, index, offset, length, type, format] = entry;
   let raw = recent.get(index);
   if (!raw) {
     if (!pending.has(index)) pending.set(index, decode(index, clientId).finally(() => pending.delete(index)));
     raw = await pending.get(index);
   }
+  if (format === 'pose') raw = new Blob([decodePagesPose(new Uint8Array(await raw.arrayBuffer()))]);
+  const size = format === 'pose' ? raw.size : length;
   const headers = {'Content-Type':type ?? media[file.split('.').pop()] ?? 'application/octet-stream',
     'Accept-Ranges':'bytes'};
   let start = 0, end = size;
@@ -152,7 +167,10 @@ self.addEventListener('fetch', event => {
   const {request} = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.href === indexURL) {
+  if (url.href === battleURL) {
+    // esbuild embeds the full dependency hash in the engine filename.
+    event.respondWith(fetch(request, {cache:'force-cache'}));
+  } else if (url.href === indexURL) {
     event.respondWith(Response.json(Object.fromEntries(Object.entries(entries).map(([name, row]) => [name, row[0]]))));
   } else if (url.origin === self.location.origin && url.pathname.startsWith('/assets/')) {
     const file = canonicalAssetRequest(decodeURIComponent(url.pathname.slice(8)));

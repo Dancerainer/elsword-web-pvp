@@ -101,7 +101,7 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   status.textContent='Preparing to enter battle…';
   window.webpvpLobbyHandoff={intent,audio:{volume:audio.proof().volume,enabled:soundEnabled,matchId:intent.match?.id??null},release};
   if(sparringOnly&&intent.kind==='sparring')window.dispatchEvent(new window.CustomEvent('webpvp-prepare-sparring',{
-   detail:[professionId,intent.opponentProfession]
+   detail:{player:professionId,opponent:intent.opponentProfession,map:intent.sceneId,launch:true}
   }));
   transitionPromise=loadBattle().then(()=>true).catch(error=>{
    events.push({type:'battle-entry-failed',message:error.message});
@@ -163,6 +163,7 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   initialStatus:session.online,modes:session.modes??session.online?.modes,maps:mapStatus.maps,defaultSceneId:mapBackground?.sceneId??mapStatus.defaultSceneId??DEFAULT_SCENE_ID,
   professionId,professions:session.professions,professionFlags:session.professionFlags,professionDiagnostics:session.professionDiagnostics,
   costumes,assetUrl,resourceDelivery:session.resourceDelivery,sparringOnly,
+  onSparringSelection:sparringOnly?detail=>window.dispatchEvent(new window.CustomEvent('webpvp-prepare-sparring',{detail})):undefined,
   onResourceDeliverySave:enabled=>online.api('/api/admin/resource-delivery','POST',{enabled}),
   async onProfessionChange(id){if(!canEdit()||configPanel.busy)throw Error('Classes cannot be changed right now');
    return online.api('/api/preferences/profession','POST',{professionId:id});},

@@ -44,6 +44,12 @@ try {
       document.querySelector('button[data-action=sparring]')?.disabled === false, player);
     await page.locator('[data-action=sparring-opponent]').selectOption(rival);
     await map.selectOption(stage);
+    if (stage === roof) {
+      const selected = Date.now();
+      await page.waitForFunction(() => document.querySelector('[data-sparring-preload]')?.dataset.state === 'ready',
+        null, {timeout:240000});
+      console.log('Background preload complete in ' + (Date.now() - selected) + ' ms');
+    }
     const before = Date.now();
     await launch.click();
     const state = await page.waitForFunction(() => {

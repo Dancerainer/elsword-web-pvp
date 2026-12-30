@@ -6,9 +6,11 @@ web pvp is a browser-based reconstruction of arena combat from the North America
 
 [Open the 1v1 practice lobby](https://dancerainer.github.io/elsword-web-pvp/) on a computer with a keyboard and WebGL 2. Choose Lord Knight (LK), Reckless Fist (RF) or Grand Master (GM), pick an AI opponent and select Wally’s Castle Rooftop or Wally’s Castle Center. The other nine portraits are disabled. Both fighters use their class costumes.
 
-Use **Skill setup** and **Key bindings** to customize your fighter. Preferences stay in this browser. The first duel downloads the battle engine, arena and fighter resources. Later duels reuse cached files when browser storage is available. Allow service workers and use a current browser. Gameplay runs locally without an account or a game server.
+Use **Skill setup** and **Key bindings** to customize your fighter. Preferences stay in this browser. The lobby starts loading the battle engine, selected fighters and arena in the background. Change either fighter or map to redirect the queue. You can start immediately or wait for **Battle resources ready**. The browser reuses verified files across matches when storage is available. If your browser requests reduced data usage, loading waits for you to start. Allow service workers and use a current browser. Gameplay runs locally without an account or a game server.
 
 To build the static site, run `pnpm install --frozen-lockfile` and `pnpm run build:pages` with Node.js 24 and tar. This verifies the same published runtime as the desktop client. Serve `runtime/pages/` over HTTPS or localhost. The [Pages workflow](.github/workflows/pages.yml) publishes only that generated directory on relevant changes to main. The regular client retains the full roster and map pool.
+
+The [preload profile](contracts/pages-preload-v11.json) records the files requested during three default mirror matches in the browser. Other skill assets and sounds remain available on demand. To refresh these grouping hints after a runtime change, run `node tools/measure-pages-preload.mjs <site-url>` with Chrome installed or `CHROME_PATH` set. Rebuild to apply them.
 
 ## Host the full twelve-class game
 

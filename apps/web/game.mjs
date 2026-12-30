@@ -70,6 +70,7 @@ import {createWayOfSwordParticleView} from './way-of-sword-particles.mjs';
 import {createBattleAudio,createBattleAudioControls} from './battle-audio.mjs';
 import {createSourceStateAudio} from './source-state-audio-v61.mjs';
 import {loadRosterAudio} from './roster-audio-v61.mjs';
+import {openingSound} from './pages-sounds.mjs';
 import {sourceCameraEye} from './source-audio-distance-v45.mjs';
 import {createAudioGestureGate} from './audio-preferences.mjs';
 import {createOnlineClient} from './online-client.mjs';
@@ -1506,7 +1507,10 @@ try {
   bootStage('Preparing skills and sounds…',72);
   bootWarmActive=true;
   await Promise.all([loadAllProfessionPreferences(bootSession),prepareProfessionPracticeViews(),
-    prewarmAllProfessionSkills(effectViews,professionAssets),battleAudio.prewarm()]);
+    // The Pages duel cannot switch loadouts mid-round. prepareViews below
+    // awaits both actors' actual skills, including any custom player slots.
+    bootSession.sparringOnly?null:prewarmAllProfessionSkills(effectViews,professionAssets),
+    battleAudio.prewarm(bootSession.sparringOnly?{include:openingSound}:undefined)]);
   bootWarmActive=false;
   bootResources.close();
   // Source models/materials stay resident for all professions. Reserve full

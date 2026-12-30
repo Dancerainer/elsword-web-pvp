@@ -1,20 +1,76 @@
 import {createPagesApi} from './pages-api.mjs';
-import {skills} from 'pages:settings';
+import {skills, battle} from 'pages:settings';
 
 function trackDownloads() {
-  const received = new Map();
-  window.addEventListener('webpvp-prepare-sparring', event => {
+  const received = new Map(), sw = navigator.serviceWorker;
+  let id = 0, current, timer, engine, moduleReady = false;
+  const send = message => sw.controller?.postMessage(message);
+  function status(state, text) {
+    if (!current?.note) return;
+    current.note.dataset.state = state;
+    current.note.textContent = text;
+  }
+  function showProgress() {
+    const {state, available, total} = current;
+    if (state === 'partial') status('partial','Remaining files will load on entry');
+    else if (state === 'ready' && moduleReady) status('ready','Battle resources ready');
+    else if (state === 'ready') status('loading','Loading battle engine…');
+    else if (total) status('loading','Preloading · ' + (available / 1e6).toFixed(1) +
+      ' / ' + (total / 1e6).toFixed(1) + ' MB');
+  }
+  function start() {
+    if (!current) return;
+    const {player, opponent, map, launch} = current;
+    if (!engine && !launch) {
+      // Leave the engine unevaluated. The existing import on Start uses
+      // this module directly and does not instantiate a second lobby.
+      engine = document.createElement('link');
+      engine.rel = 'modulepreload';
+      engine.href = battle;
+      engine.fetchPriority = 'low';
+      engine.onload = () => { moduleReady = true; if (current) showProgress(); };
+      engine.onerror = () => { engine = null; status('partial','Battle engine will load on entry'); };
+      document.head.append(engine);
+    }
+    send({kind:'prepare-sparring', id, player, opponent, map});
+  }
+  window.addEventListener('webpvp-prepare-sparring', ({detail}) => {
+    clearTimeout(timer);
     received.clear();
-    navigator.serviceWorker.controller?.postMessage({kind:'prepare-sparring', classes:event.detail});
+    const previous = current;
+    current = detail;
+    if (detail.launch && previous && previous.player === detail.player &&
+        previous.opponent === detail.opponent && previous.map === detail.map) {
+      if (previous.state !== 'ready') start();
+      return;
+    }
+    id++;
+    if (previous) send({kind:'cancel-sparring'});
+    if (detail.launch) return start();
+    if (navigator.connection?.saveData) return status('paused','Data saver · load on entry');
+    status('pending','Preparing battle resources…');
+    // Let the lobby paint first. Coalesce keyboard cycling and rapid edits.
+    timer = setTimeout(start, previous ? 160 : 450);
   });
-  navigator.serviceWorker.addEventListener('message', event => {
-    if (event.source !== navigator.serviceWorker.controller || event.data?.kind !== 'sparring-bytes') return;
+  window.addEventListener('pagehide', () => {
+    clearTimeout(timer);
+    send({kind:'cancel-sparring'});
+  });
+  sw.addEventListener('message', event => {
+    if (event.source !== sw.controller) return;
+    const data = event.data;
+    if (data?.kind === 'sparring-progress' && data.id === id && current) {
+      Object.assign(current, data);
+      showProgress();
+    }
+    if (data?.kind !== 'sparring-bytes' || !current?.launch) return;
     const hint = document.querySelector('#match-loading[data-phase="loading"]:not([hidden]) .match-loading-hint');
     if (!hint) return;
-    const {hash, received:bytes} = event.data;
+    const {hash, received:bytes} = data;
     received.set(hash, Math.max(received.get(hash) ?? 0, bytes));
     const total = [...received.values()].reduce((sum, n) => sum + n, 0);
-    hint.textContent = 'Resources loaded · ' + (total / 1000000).toFixed(1) + ' MB';
+    hint.textContent = 'Resources loaded · ' + (total < 100000 ? Math.ceil(total / 1000) + ' KB' :
+      (total / 1e6).toFixed(1) + ' MB');
     hint.hidden = false;
   });
 }

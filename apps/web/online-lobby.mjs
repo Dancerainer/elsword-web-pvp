@@ -6,7 +6,7 @@ import {DEFAULT_SCENE_ID,mapDisplayName} from '../../packages/online/map-pool.mj
 import {PROFESSION_IDS,PROFESSION_DISPLAY_ORDER,PROFESSIONS,SPARRING_PROFESSIONS,effectiveProfessionFlags,normalizeProfessionId,selectEnabledProfession} from '../../packages/professions/catalog.mjs';
 import {createLobbyModePreference,availableLobbyMode} from './lobby-mode-preference.mjs';
 
-export function createOnlineLobby({offline=false,sparringOnly=false,host,username,role,nickname=username,initialStatus,modes=DEFAULT_MODE_FLAGS,maps=[],defaultSceneId=DEFAULT_SCENE_ID,professionId='RF',professions,professionFlags=professions,professionDiagnostics=[],costumes={},resourceDelivery,onResourceDeliverySave,onCostumeChange,onProfessionChange,onProfessionToggle,onEffectiveProfessionChange,onNicknameSave,onSkills,onKeys,onGuild,onPractice,onPractice2v2,onSparring,onQueue,onCancel,onModeChange,onCapacitySave,onMapChange,onAccountCreate,assetUrl=url=>url,clock}){
+export function createOnlineLobby({offline=false,sparringOnly=false,onSparringSelection,host,username,role,nickname=username,initialStatus,modes=DEFAULT_MODE_FLAGS,maps=[],defaultSceneId=DEFAULT_SCENE_ID,professionId='RF',professions,professionFlags=professions,professionDiagnostics=[],costumes={},resourceDelivery,onResourceDeliverySave,onCostumeChange,onProfessionChange,onProfessionToggle,onEffectiveProfessionChange,onNicknameSave,onSkills,onKeys,onGuild,onPractice,onPractice2v2,onSparring,onQueue,onCancel,onModeChange,onCapacitySave,onMapChange,onAccountCreate,assetUrl=url=>url,clock}){
   const sparringEnabled=offline===true&&typeof onSparring==='function';
   const document=host.ownerDocument,root=document.createElement('section');root.className='online-lobby';
   const browser=document.defaultView??globalThis;
@@ -90,7 +90,14 @@ export function createOnlineLobby({offline=false,sparringOnly=false,host,usernam
   }
   const mapRow=element('section','lobby-map-select'),mapLabel=element('label',null,'Practice map'),mapSelect=element('select');
   mapSelect.setAttribute('aria-label','Practice map');mapLabel.append(mapSelect);mapRow.append(mapLabel);
-  let opponentSelect,opponentProfession,sparringHint;
+  let opponentSelect,opponentProfession,sparringHint,preloadNote,lastSelection;
+  function selectionChanged(){
+    if(!preloadNote||!canSpar()||!selectedMap||disposed||locked())return;
+    const key=[selectedProfession,opponentProfession,selectedMap].join('/');
+    if(key===lastSelection)return;
+    lastSelection=key;
+    onSparringSelection?.({player:selectedProfession,opponent:opponentProfession,map:selectedMap,note:preloadNote});
+  }
   const opponentOptions=new Map();
   if(sparringEnabled){
     const label=element('label',null,'Sparring opponent');
@@ -148,6 +155,11 @@ export function createOnlineLobby({offline=false,sparringOnly=false,host,usernam
       matchPanel.append(practiceActions);
     }
     matchPanel.append(status,queueOptions,matchDescription,matchStart,buttons.get('cancel'),queueTime);
+    if(sparringOnly&&onSparringSelection){
+      preloadNote=element('small','sparring-preload');
+      preloadNote.dataset.sparringPreload='';
+      matchPanel.append(preloadNote);
+    }
   }else{
     characterPanel.append(professionRow,nicknameRow,costumeRow,mapRow,actions);
     matchPanel.append(element('h2',null,'Match settings'),queueOptions,matchDescription,matchStart,buttons.get('cancel'),status,queueTime);
@@ -240,7 +252,7 @@ export function createOnlineLobby({offline=false,sparringOnly=false,host,usernam
       button.textContent=mapDisplayName(row)+': '+(row.enabled===false?'Disabled':'Enabled');button.setAttribute('aria-checked',String(row.enabled!==false));
     }
   }
-  mapSelect.onchange=()=>{if(!locked()&&!busy)selectedMap=mapSelect.value;};
+  mapSelect.onchange=()=>{if(!locked()&&!busy){selectedMap=mapSelect.value;selectionChanged();}};
   input.value=saved;
   const showAccount=()=>{account.textContent=saved+' · '+(offline?'Local profile':role==='gm'?'GM':'Player account');};
   const locked=()=>Boolean(externalLock||intentLocked||serverStatus.queued||serverStatus.matchId||serverStatus.match);
@@ -298,6 +310,7 @@ export function createOnlineLobby({offline=false,sparringOnly=false,host,usernam
       for(const [id,option]of opponentOptions)option.disabled=!enabledProfessions[id];
       if(!enabledProfessions[opponentProfession])opponentProfession=SPARRING_PROFESSIONS.find(id=>enabledProfessions[id])??'';
       opponentSelect.value=opponentProfession;
+      selectionChanged();
       opponentSelect.disabled=lock||busy||!opponentProfession;
       const button=buttons.get('sparring');
       button.disabled||=!canSpar();
@@ -500,12 +513,12 @@ export function createOnlineLobby({offline=false,sparringOnly=false,host,usernam
       ?' · Waiting for a free '+selectedMode+' room'+(Number.isInteger(capacity.activeRoomsByMode?.[selectedMode])&&Number.isInteger(capacity.maxRoomsByMode?.[selectedMode])
         ?' · Occupied: '+capacity.activeRoomsByMode[selectedMode]+'/'+capacity.maxRoomsByMode[selectedMode]+' rooms'+(capacity.maxRoomsByMode[selectedMode]===0?' · New rooms paused':''):'')
       :queue.remainingSeconds!=null?' · '+Math.ceil(queue.remainingSeconds)+' s':'';
-    status.textContent=value?.queued?'Searching for '+selectedMode+' · '+(queue.size??value.queueSize??0)+' players'+capacityWait:value?.queueNotice?.reason==='room-worker-unavailable'?'The room was interrupted. You can queue again from the lobby.':value?.queueNotice?.reason==='profession-disabled'?'Left queue: the GM disabled your class':value?.queueNotice?.reason==='maps-disabled'?'Left queue: the GM disabled all maps':value?.queueNotice?.reason==='mode-disabled'?(value.queueNotice.mode??selectedMode)+' · Left queue: mode disabled by GM':value?.available===false?'Online assets unavailable':'Ready';
+    status.textContent=value?.queued?'Searching for '+selectedMode+' · '+(queue.size??value.queueSize??0)+' players'+capacityWait:value?.queueNotice?.reason==='room-worker-unavailable'?'The room was interrupted. You can queue again from the lobby.':value?.queueNotice?.reason==='profession-disabled'?'Left queue: the GM disabled your class':value?.queueNotice?.reason==='maps-disabled'?'Left queue: the GM disabled all maps':value?.queueNotice?.reason==='mode-disabled'?(value.queueNotice.mode??selectedMode)+' · Left queue: mode disabled by GM':value?.available===false?'Online assets unavailable':preloadNote?'':'Ready';
     if(professionSelection!==null)status.textContent='Saving class · '+PROFESSIONS[professionSelection].label;
   }
   syncMaps(maps);syncProfessions({professionId,professions,professionFlags:rawProfessions});
   if(initialStatus)applyStatus(initialStatus);else render();
-  return {root,canSpar,show(value){root.hidden=!value;renderQueueTime();},setPracticeMap(sceneId){if(!mapRows.some(row=>row.id===sceneId))return false;selectedMap=sceneId;mapSelect.value=sceneId;return true;},setNickname,get nickname(){return saved;},get professionId(){return selectedProfession;},
+  return {root,canSpar,show(value){root.hidden=!value;renderQueueTime();},setPracticeMap(sceneId){if(!mapRows.some(row=>row.id===sceneId))return false;selectedMap=sceneId;mapSelect.value=sceneId;selectionChanged();return true;},setNickname,get nickname(){return saved;},get professionId(){return selectedProfession;},
     setLocked(value){const wasLocked=locked();externalLock=!!value;if(!value)intentLocked=false;
       if(wasLocked!==locked()){professionRevision++;if(locked())professionSelection=null;}render();},
     resourceDelivery:syncDelivery,status:applyStatus,history(value){const h=value?.history??value??{};history.textContent='Record: W '+(h.wins??0)+' / L '+(h.losses??0)+' / D '+(h.draws??0)+' K / A / D '+(h.kills??0)+' / '+(h.assists??0)+' / '+(h.deaths??0)+' · Overall KDA '+(h.kdaDisplay??(h.kda===null?'∞':h.kda??0));},

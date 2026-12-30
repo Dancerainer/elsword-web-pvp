@@ -55,6 +55,8 @@ export async function bundlePages(registry) {
     return path.basename(Object.keys(metafile.outputs)[0]);
   }
   const battle = await bundle('game');
+  settings.battle = './' + battle;
+  registry.battle = battle;
   const boot = await bundle('pages-entry', [{name:'defer-battle', setup(builder) {
     builder.onResolve({filter:/\/game\.mjs$/}, () => ({path:'./' + battle, external:true}));
   }}]);

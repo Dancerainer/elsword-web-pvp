@@ -108,10 +108,10 @@ export function createBattleAudio({createAudio=url=>new Audio(url),storage,canPl
       if(listenerPosition?.every((value,i)=>value===position[i]))return;
       listenerPosition=[...position];balanceActive();
     },
-    async prewarm({concurrency=6,timeoutMs=30000}={}){
+    async prewarm({concurrency=6,timeoutMs=30000,include}={}){
       if(!Number.isInteger(concurrency)||concurrency<1||concurrency>32||!Number.isFinite(timeoutMs)||timeoutMs<=0)throw new RangeError('Invalid audio preload limits');
       if(disposed)throw Error('Battle audio disposed');
-      const urls=[...new Map([...Object.keys(manifest?.files??{}),'Critical_Hit.wav'].map(urlFor).filter(Boolean).map(url=>[urlKey(url),url])).values()];
+      const urls=[...new Map([...Object.keys(manifest?.files??{}),'Critical_Hit.wav'].map(urlFor).filter(url=>url&&(!include||include(urlKey(url).slice('/assets/'.length)))).map(url=>[urlKey(url),url])).values()];
       const run=async()=>{
         if(disposed)throw Error('Battle audio disposed');
         let cursor=0,failure=null;

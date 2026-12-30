@@ -41,8 +41,12 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: node --test tests/unit/pages-*.test.mjs tests/unit/online-lobby.test.mjs
+      - run: node --test tests/unit/pages-*.test.mjs tests/unit/online-lobby.test.mjs tests/integration/audio-prewarm-v1.test.mjs
       - run: pnpm run build:pages
+      - name: Compare original and compact body animation samples
+        env:
+          WEB_PVP_ASSET_ROOT: .cache/web-pvp/runtime-v11-20261213/assets
+        run: node --test tests/integration/pages-character-glb.test.mjs
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: runtime/pages

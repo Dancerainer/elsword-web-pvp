@@ -72,8 +72,9 @@ test('offline practice replaces matchmaking and keeps local setup separate from 
 });
 
 test('Pages reuses the offline lobby with a fixed class costume and only AI sparring',async()=>{
-  const storage=new Map(),fights=[];
+  const storage=new Map(),fights=[],selections=[];
   const open=()=>fixture({offline:true,sparringOnly:true,role:'player',professionId:'RF',
+    onSparringSelection:({player,opponent,map})=>selections.push([player,opponent,map]),
     browser:{localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)}},
     professions:{RF:true,LK:true,GM:true},maps:[{id:'roof'},{id:'center'}],defaultSceneId:'roof',
     onSparring:(scene,opponent)=>fights.push([scene,opponent])});
@@ -92,6 +93,7 @@ test('Pages reuses the offline lobby with a fixed class costume and only AI spar
   opponent.value='GM';opponent.onchange();
   await f.button('sparring').onclick();f.lobby.dispose();
   const restored=open();
+  assert.deepEqual(selections,[['RF','RF','roof'],['RF','RF','center'],['RF','GM','center'],['RF','GM','center']]);
   await restored.button('sparring').onclick();
   assert.deepEqual(fights,[['center','GM'],['center','GM']]);
   restored.lobby.dispose();

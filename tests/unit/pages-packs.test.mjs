@@ -23,7 +23,7 @@ test('each selected scene is isolated and all pack offsets reproduce the exact s
   t.after(() => rm(dir, {recursive:true, force:true}));
   const assets = path.join(dir, 'assets');
   const samples = {
-    'lk/lk-runtime.glb':randomBytes(1100000), 'lk/manifest.json':'{}', 'rf/manifest.json':'{}', 'gm/manifest.json':'{}',
+    'lk/fx/test.glb':randomBytes(1100000), 'lk/manifest.json':'{}', 'rf/manifest.json':'{}', 'gm/manifest.json':'{}',
     'lk/fx/meshes/a.json':'abc'.repeat(2000), 'lk/fx/meshes/b.json':'tail',
     ['scene/' + PAGES_SCENES[0] + '/scene.glb']:'roof',
     ['scene/' + PAGES_SCENES[1] + '/scene.glb']:'center'
