@@ -9,9 +9,11 @@ const roof='elder-wally-castle-roof-stage4',rock='sander-garpai-rock-pvp';
 const jump='RSI_JUMP_COMBO_Z',dash='RSI_DASH_JUMP_COMBO_Z';
 const route=first=>[first,'RSI_COMBO_Z','RSI_COMBO_ZZ'];
 
-for(const [scene,seed,openers] of [[roof,18008,[jump]],[rock,20111,[dash,dash,dash]]])
-test('RF reaches the landing before a frozen LK can roll or armor on '+scene,async()=>{
-  const m=await opening(scene,seed,['RF','LK'],0,1,scene===rock);
+for(const [scene,seed,reverse,openers] of [
+  [roof,18008,false,[jump]],[rock,20111,true,[dash,dash,dash]],[rock,376107,false,[dash]]
+])
+test('RF reaches the landing before a frozen LK can roll or armor on '+scene+' seed '+seed,async()=>{
+  const m=await opening(scene,seed,['RF','LK'],0,1,reverse);
   const {attack,defend,map,match,advance,sim,attacker:rf,defender:lk}=m;
   const records=[],read=createCommandContacts();
   let events=[],active,previous=[],prior=[],delayed;
@@ -28,7 +30,10 @@ test('RF reaches the landing before a frozen LK can roll or armor on '+scene,asy
       active.ready=true;
       const dir=Math.sign(lk.x-rf.x);
       assert.ok(x.pressed.includes(dir===1?'RIGHT':'LEFT'));
-      if(records.length===1){
+      if(records.length===1 && scene===rock && !reverse){
+        assert.equal(rf.lineId,lk.lineId);
+        assert.ok(Math.abs(lk.x-rf.x)>475);
+      }else if(records.length===1){
         const take=(foe,stage=map)=>createRfRaisedTurn().keys(rf,foe,stage,i,previous,true);
         assert.deepEqual(take(lk),x.held);
         for(const patch of [{superArmor:true},{invincible:true},{worldStop:.2},{sourceStopQueues:{}},
@@ -76,7 +81,7 @@ test('RF reaches the landing before a frozen LK can roll or armor on '+scene,asy
   }
   assert.equal(records.length,openers.length);
   assert.equal(active,null);
-  if(scene===rock)verifyBreak(m,delayed,rf.id,lk.id);
+  if(openers.length>1)verifyBreak(m,delayed,rf.id,lk.id);
 
   // Restart before movement, so the attacker must make every decision
   // under pressure, including the landing, at each shifted distance.
