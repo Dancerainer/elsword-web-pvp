@@ -56,6 +56,7 @@ import {createCrossingJump} from './sparring-crossing-jump.mjs';
 import {createRampCatch} from './rf-sparring-ramp-catch.mjs';
 import {createGuardBait} from './rf-sparring-guard-bait.mjs';
 import {createLedgeStop} from './rf-sparring-ledge-stop.mjs';
+import {createFallingSlash} from './rf-sparring-falling-slash.mjs';
 import {lakeStep} from './rf-sparring-lake-move.mjs';
 import {createLowerWallCatch,turnAtFrozenLip} from './rf-sparring-lower-wall.mjs';
 import {createUpperReturn} from './rf-sparring-upper-return.mjs';
@@ -2688,6 +2689,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
   const frozenRamp=createRampCatch();
   const guardBait=createGuardBait();
   const ledgeStop=createLedgeStop();
+  const fallingSlash=createFallingSlash();
   const lowerWallCatch=createLowerWallCatch();
   const upperReturn=createUpperReturn();
   const raisedLanding=createRaisedLanding();
@@ -2839,6 +2841,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
     frozenRamp.reset();
     guardBait.reset();
     ledgeStop.reset();
+    fallingSlash.reset();
     lowerWallCatch.reset();
     upperReturn.reset();
     raisedLanding.reset();
@@ -6514,6 +6517,8 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
       if (swordApproach.confirmed(self,opponent,tick,events) ||
           frozenRamp.confirmed(self,opponent,tick,events)) incomingPressure=0;
       const keys=choose(self,opponent,events,map);
+      const falling=fallingSlash.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
+      if (falling) return packet(falling);
       const dropCatch=ledgeStop.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
       if (dropCatch) return packet(dropCatch);
       const rampKeys=frozenRamp.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
