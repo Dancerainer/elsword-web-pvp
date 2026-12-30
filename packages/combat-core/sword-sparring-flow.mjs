@@ -84,13 +84,15 @@ function switchAfterThird(self,foe,map,lord,cast,events,seekRed) {
 }
 
 export function createSwordFlow(lord,cast) {
-  let spent,route, seekRed, lastMode, next, sweep, pickup;
+  let spent,route, seekRed, lastMode, next, sweep, pickup, landing, heavyStart;
   function reset() {
     route=null;
     spent=false;
     seekRed=false;
     lastMode=null;
     pickup=null;
+    landing=null;
+    heavyStart=null;
     sweep=null;
     next=0;
   }
@@ -102,6 +104,12 @@ export function createSwordFlow(lord,cast) {
     if (lastMode===2 && mode!==2) seekRed=true;
     if (mode===-2 || mode===2) {seekRed=false;spent=false;}
     lastMode=mode;
+    // A continuous juggle can cross several floors while GM builds Gale.
+    if (heavyStart!=null && (mode!==1 || !foe.state.startsWith('RSI_DAMAGE_') ||
+        foe.id!==heavyStart || foe.knockdown?.activated ||
+        foe.invincible || foe.superArmor || foe.manaBreak?.pendingDown)) heavyStart=null;
+    const approach=landing;
+    landing=null;
     // Leave a confirmed screen-stop conversion to the free pickup planner
     // through the landing jab and its follow-ups. Release on escape.
     if (foe.worldStop>0 && foe.sourceStopQueues?.world?.at(-1)?.sourceId===self.id)
@@ -109,7 +117,7 @@ export function createSwordFlow(lord,cast) {
     if (pickup!=null && pickup===foe.id && (foe.worldStop>0 || foe.state.startsWith('RSI_DAMAGE')))
       return cancel();
     pickup=null;
-    if (mode==null || self.hp<=0 || foe.hp<=0 || !self.grounded || self.skillId!=null ||
+    if (mode==null || self.hp<=0 || foe.hp<=0 || self.skillId!=null ||
         self.buffControls?.attackBlock || self.buffControls?.inputBlock || self.inputLock>0 ||
         self.manaBreak?.active || self.manaBreak?.pendingDown || foe.superArmor || foe.invincible ||
         foe.forceInvincible>0 || foe.knockdown?.activated || foe.manaBreak?.active ||
@@ -117,6 +125,32 @@ export function createSwordFlow(lord,cast) {
 
     const gap=(foe.x-self.x)*self.facing;
     const reserve=self.manaBreak.minimumCharge;
+    // A jump Z locks a neutral gauge toward red. Finish the last few
+    // frames of the climb with Down only if we can land facing a quiet
+    // target. Recheck the defender every frame and yield to air catches.
+    const arriving=approach && approach.target===foe.id && approach.line===foe.lineId &&
+      frame-approach.start<=8 && approach.dir===self.facing;
+    if (!self.grounded) {
+      cancel();
+      if (mode!==0 || seekRed || frame<next || self.state!=='RSI_JUMP_UP' ||
+          (!arriving && !held.includes('Z')) || !wait.has(foe.state) || !foe.grounded ||
+          foe.facing!==self.facing || !Number.isFinite(foe.mp) ||
+          foe.skillId!=null || foe.mp>=foe.manaBreak?.minimumCharge || Math.abs(foe.vx)>10 ||
+          self.buffControls?.jumpBlock || foe.hp<foe.hpMax*.14 ||
+          self.hitStop || self.worldStop || foe.worldStop || self.canNotAttackTime>0 ||
+          self.vy<=0 || self.vy>550 || self.vx*self.facing<300 ||
+          gap<85 || gap>150 || Math.abs(self.z-foe.z)>15 ||
+          foe.y-self.y<0 || foe.y-self.y>21 || foe.knockdown?.now>0) return null;
+      const floor=map?.lines?.find(l=>l.lineId===foe.lineId);
+      if (!floor || !normalFloor(floor) || Math.abs(floor.start[1]-floor.end[1])>8 ||
+          Math.abs(floor.start[2]-floor.end[2])>25 ||
+          (self.x-floor.start[0])*(floor.end[0]-self.x)<0 ||
+          Math.max(floor.start[0]*self.facing,floor.end[0]*self.facing)-foe.x*self.facing<=780) return null;
+      landing=arriving?approach:{target:foe.id,line:foe.lineId,dir:self.facing,start:frame};
+      return [self.facing>0?'RIGHT':'LEFT','DOWN'];
+    }
+    if (arriving && self.state==='RSI_JUMP_DOWN' && self.lineId===foe.lineId && wait.has(foe.state))
+      landing=approach;
     if (!route) {
       const change=!spent && switchAfterThird(self,foe,map,lord,cast,events,seekRed);
       if (change) {spent=true;return change;}
@@ -145,7 +179,9 @@ export function createSwordFlow(lord,cast) {
       const debuff=lord?'armorBreak':'powerBreak';
       const attack=lord && pressure && affordable('impact') ? 'impact' :
         affordable(debuff) ? debuff : lord && affordable('impact') ? 'impact' : null;
-      route={target:foe.id,dir:self.facing,floor:self.lineId,start:frame,attack,hits:0};
+      const first=arriving && still && mode===0;
+      route={target:foe.id,dir:self.facing,floor:self.lineId,start:frame,attack,hits:0,
+        first,jab:first || !lord && heavyStart!=null};
       next=frame+150;
       return ['X'];
     }
@@ -171,6 +207,12 @@ export function createSwordFlow(lord,cast) {
     const tossing=!lord && depth===3 && route.hits>=4 && foe.state.startsWith('RSI_DAMAGE_AIR_FLY_');
     if (!tossing && (!foe.grounded || foe.lineId!==route.floor ||
         !/^RSI_DAMAGE_BIG_(FRONT|BACK)$/.test(foe.state))) return cancel();
+    // Leave room for ZZZ into the launcher or GM's knockdown sweep.
+    // A second X here can carry the defender beyond the reset window.
+    if (depth===1 && route.jab) {
+      if (route.first && !lord && mode===1) heavyStart=foe.id;
+      return previous.includes('Z')?[]:['Z'];
+    }
     if (depth===1 || depth===2 && route.attack)
       return route.hits>=depth && !previous.includes('X')?['X']:[];
     if (depth===2) {

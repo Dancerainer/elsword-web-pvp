@@ -19,7 +19,7 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.504
+## Sparring behavior in 5.505
 
 The directions below assume the fighter faces right. Reverse left and right when facing left.
 
@@ -27,6 +27,14 @@ The directions below assume the fighter faces right. Reverse left and right when
 * **Closing distance.** On a clear lane the AI can use a short jump slash (`8Z2` or `82Z`) or a longer approach (`8664Z2` or `66846Z2`). A landing attack depends on actual contact. RF checks for a wall before carrying an opponent with `66ZX`. LK can use a dash push, a longer X string or Mortal Blow when the opponent is in reach and enough MP remains for a Mana Break.
 * **Armor.** The AI compares remaining armor time and health before trading. Against expiring armor it can cover the last frames with a special or extend its own protection with an armored attack. If only the opponent has lasting armor, the AI looks for a retreat.
 * **Way of the Sword.** LK and GM favor X attacks on eligible approaches to build Vitality or Gale. They can follow confirmed heavy hits with a low-cost cancel, protect a confirmed screen-stop pickup, and use X to conserve an active blue gauge. They consider Mana Break earlier while blue is active. When blue expires they allow a red cycle. In the current simulation an incoming hit can drain LK's active Vitality, while GM's active Gale does not lose points from that hit.
+
+### Building blue on a platform approach
+
+LK and GM can turn a late jump Z into a landing X when climbing behind a stationary opponent. They check the height, floor, approach speed, facing and MP before pressing Down. A moving opponent or a jump can cancel the approach. An airborne target still uses the air catch. A pickup during an owned screen stop keeps its existing follow-up.
+
+On a clean X, both switch to Z. LK can use ZZZ, dash X and a downward jump X. GM can reduce knockdown with ZZZX. GM remembers the confirmed heavy opener while the same defender remains in hit stun, even across a floor change. Later X attacks still require a fresh check of the lane and knockdown margin.
+
+The [castle landing tests](../tests/sparring/sword-sparring-blue-landing.test.mjs) separate the first hit from full gauge activation. One challenge gives RF full MP after contact and repeatedly tries a skill. A paired control stops the attacker to verify that the same input can escape. A separate test leaves MP at normal values and follows the duel until a sword mode activates.
 
 ### Anticipating a guard or a break
 
