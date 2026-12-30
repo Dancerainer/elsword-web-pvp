@@ -73,6 +73,16 @@ function guardStep(self,foe,map,held) {
 // In the simulator an air turn caps upward speed at normal jump speed,
 // but switches to the slower free-jump fall. Delay the turn until the
 // dash jump is close to that speed. An immediate reversal loses height.
+export function readyForAirTurn(self,combatProfile,elapsed) {
+  const profile=combatProfile?.(self);
+  const limit=profile?.physics?.JUMP_SPEED*self.stats?.jumpSpeedMultiplier;
+  const fall=profile?.physics?.G_ACCEL*(1+profile?.referenceSemantics?.dashJumpAdditionalGravityMultiplier)/60;
+  // Physics advances one frame before the direction change. Turn on
+  // the frame whose next vertical speed is nearest the normal limit.
+  return Number.isFinite(limit+fall)?self.vy<=limit+1.5*fall:
+    elapsed>=(self.professionId==='RF'?5:6);
+}
+
 export function createHighJump({combatProfile}={}) {
   let plan, retry, nextGuard,guardUntil;
   function reset(){plan=null;retry=-1;nextGuard=0;guardUntil=-1;}
@@ -115,14 +125,7 @@ export function createHighJump({combatProfile}={}) {
     if(plan.takeoff==null || !freeAir.has(self.state) || self.downForce)return stop(frame);
     if(!plan.turned) {
       if(self.state!=='RSI_DASH_JUMP' || self.vy<=0)return stop(frame);
-      const profile=combatProfile?.(self);
-      const limit=profile?.physics?.JUMP_SPEED*self.stats?.jumpSpeedMultiplier;
-      const fall=profile?.physics?.G_ACCEL*(1+profile?.referenceSemantics?.dashJumpAdditionalGravityMultiplier)/60;
-      // Physics advances one frame before the direction change. Turn on
-      // the frame whose next vertical speed is nearest the normal limit.
-      const ready=Number.isFinite(limit+fall)?self.vy<=limit+1.5*fall:
-        frame-plan.takeoff>=(self.professionId==='RF'?5:6);
-      if(ready){
+      if(readyForAirTurn(self,combatProfile,frame-plan.takeoff)){
         plan.turned=true;
         return [horizontal(-dir)];
       }

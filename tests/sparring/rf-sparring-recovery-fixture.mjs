@@ -14,6 +14,22 @@ export function tappedJumpSlash(rf,lk,previous,input) {
   return packet(clash?[]:input.held,previous);
 }
 
+// Restore one earlier tap when GM jumps up under a falling Raven.
+// Holding Z here now breaks on the fourth jab and ends the round
+// before the later Gale and frozen descent challenges are reached.
+export function replayFallingTap() {
+  let serial,previous=[];
+  return (rf,foe,input)=>{
+    if (serial==null && foe.professionId==='GM' && foe.state==='RSI_JUMP_UP' &&
+        rf.state==='RSI_JUMP_COMBO_Z' && rf.vy<0 && foe.vy>0 && rf.y-foe.y>200 &&
+        Math.abs(rf.x-foe.x)<100 && previous.includes('Z')) serial=rf.stateSerial;
+    const held=serial!=null && serial===rf.stateSerial ? input.held.filter(k=>k!=='Z') : input.held;
+    const replay=packet(held,previous);
+    previous=held;
+    return replay;
+  };
+}
+
 // Advance both controllers from their own team spawns. Save the moment
 // before the decision for input challenges and negative controls.
 export async function opening(sceneId,seed,professions,side,at,reverse=false,setup) {

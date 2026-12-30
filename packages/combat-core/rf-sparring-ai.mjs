@@ -58,6 +58,7 @@ import {createRampCatch} from './rf-sparring-ramp-catch.mjs';
 import {createGuardBait} from './rf-sparring-guard-bait.mjs';
 import {createLedgeStop} from './rf-sparring-ledge-stop.mjs';
 import {createRfFrozenRise} from './rf-sparring-frozen-rise.mjs';
+import {createRfFloorEscape,createRfLowChase,createRfShelfClimb} from './rf-sparring-reentry.mjs';
 import {createRfLipRise} from './rf-sparring-lip-rise.mjs';
 import {createFallingSlash} from './rf-sparring-falling-slash.mjs';
 import {lakeStep} from './rf-sparring-lake-move.mjs';
@@ -2694,6 +2695,9 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
   const guardBait=createGuardBait();
   const ledgeStop=createLedgeStop();
   const fallingSlash=createFallingSlash();
+  const floorEscape=createRfFloorEscape(combatProfile);
+  const shelfClimb=createRfShelfClimb(combatProfile);
+  const lowChase=createRfLowChase();
   const lipRise=createRfLipRise();
   const frozenRise=createRfFrozenRise();
   const lowerWallCatch=createLowerWallCatch();
@@ -2849,6 +2853,9 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
     guardBait.reset();
     ledgeStop.reset();
     fallingSlash.reset();
+    floorEscape.reset();
+    shelfClimb.reset();
+    lowChase.reset();
     lipRise.reset();
     frozenRise.reset();
     lowerWallCatch.reset();
@@ -6528,6 +6535,15 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
       if (swordApproach.confirmed(self,opponent,tick,events) ||
           frozenRamp.confirmed(self,opponent,tick,events)) incomingPressure=0;
       const keys=choose(self,opponent,events,map);
+      const floorRun=floorEscape.keys(self,opponent,map,tick,previous,paidWindow,keys);
+      if (floorRun) return packet(floorRun);
+      const shelfRise=shelfClimb.keys(self,opponent,map,tick,previous,paidWindow,keys,events);
+      if (shelfRise) return packet(shelfRise);
+      const chase=lowChase.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
+      if (chase) {
+        if (self.grounded && chase.includes('Z')) incomingPressure=0;
+        return packet(chase);
+      }
       const lipRiseKeys=lipRise.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
       if (lipRiseKeys) return packet(lipRiseKeys);
       const falling=fallingSlash.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);

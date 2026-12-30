@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {opening,packet,replayFallingTap} from './rf-sparring-recovery-fixture.mjs';
 import {createCommandContacts} from './confirmed-inputs.mjs';
 import {createRampCatch} from '../../packages/combat-core/rf-sparring-ramp-catch.mjs';
 
 test('RF dashes off the flat into a frozen jump and catches GM on the slope',async()=>{
   const {sim,match,advance,map,policy,attack,defend,attacker:rf,defender:gm}=
     await opening('elder-wally-castle-roof-stage4',18709,['GM','RF'],1,1);
-  const contacts=createCommandContacts(),hits=[];
+  const contacts=createCommandContacts(),hits=[],tap=replayFallingTap();
   let events=[],ready,first,previous,impact,hp;
   while (match.state.phase!=='fight') events=advance();
   for (let i=0;i<7100 && gm.hp>0;i++) {
@@ -23,7 +23,7 @@ test('RF dashes off the flat into a frozen jump and catches GM on the slope',asy
       ready=i;
       hp=rf.hp;
     }
-    const x=attack.input(rf,gm,events,map),y=defend.input(gm,rf,events,map);
+    const x=tap(rf,gm,attack.input(rf,gm,events,map)),y=defend.input(gm,rf,events,map);
     events=advance({[rf.id]:x,[gm.id]:y});
     for (const e of events) {
       const command=contacts(e);

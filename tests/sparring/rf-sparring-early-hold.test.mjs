@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {opening,packet,replayFallingTap} from './rf-sparring-recovery-fixture.mjs';
 import {anticipateGmLoop,keepRfClashHold} from '../../packages/combat-core/rf-sparring-break-timing.mjs';
 
 for (const knight of [true,false]) {
@@ -10,10 +10,11 @@ for (const knight of [true,false]) {
     const m=await opening('elder-wally-castle-roof-stage4',knight?18008:18709,
       knight?['RF','LK']:['GM','RF'],knight?0:1,1,knight);
     const {sim,map,attack,defend,match,advance,attacker:rf,defender:foe}=m;
+    const tap=replayFallingTap();
     let events=[],prior=[];
     while (match.state.phase!=='fight') events=advance();
     for (let i=0;i<(knight?1504:5293);i++) {
-      const x=attack.input(rf,foe,events,map),y=defend.input(foe,rf,events,map);
+      const x=tap(rf,foe,attack.input(rf,foe,events,map)),y=defend.input(foe,rf,events,map);
       events=advance({[rf.id]:x,[foe.id]:y});
       prior=x.held;
     }

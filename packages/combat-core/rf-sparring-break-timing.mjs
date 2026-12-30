@@ -10,10 +10,17 @@ const ready = (foe,skill) => foe.mp>=40 && !(foe.cooldowns?.[skill]>0) &&
 // the clash the hold already has a few frames toward the next launcher.
 export function keepRfClashHold(self,foe) {
   if (self.state!=='RSI_JUMP_COMBO_Z' || self.grounded || foe.grounded ||
-      self.vy<=0 || self.hitStop || self.worldStop ||
+      self.hitStop || self.worldStop ||
       self.superArmor || self.invincible || self.buffControls?.manaBreakBlock ||
       self.mp<self.manaBreak.minimumCharge || Math.abs(foe.z-self.z)>35) return false;
   const gap=(foe.x-self.x)*self.facing;
+  // On a fast descent GM can rise through Raven's slash and turn
+  // before contact. A funded hold covers the fourth jab without
+  // pressing a second attack into the collision.
+  if (self.vy<=0) return foe.professionId==='GM' && self.vy< -700 && foe.vy>700 &&
+    self.hp>=self.hpMax*.60 && self.mp>=self.manaBreak.minimumCharge*2 &&
+    self.animationTime<=.23 && Math.abs(gap)<100 && self.y-foe.y>=-30 && self.y-foe.y<=320 &&
+    (foe.state==='RSI_JUMP_UP' || foe.state==='RSI_JUMP_COMBO_Z');
   // GM can cross overhead, turn and slash RF's exposed back. Keep
   // the same press while the two paths are still converging.
   if (foe.professionId==='GM') return gap<0 && gap>=-110 && foe.y>=self.y &&
@@ -41,9 +48,22 @@ function anticipateHeavyReturn(self,foe,gap) {
 }
 
 export function anticipateGmLoop(self,foe) {
-  if (foe.professionId!=='GM' || self.mp<self.manaBreak.minimumCharge+30 ||
-      Math.abs(self.z-foe.z)>35) return false;
+  if (foe.professionId!=='GM' || Math.abs(self.z-foe.z)>35) return false;
   const gap=(self.x-foe.x)*foe.facing;
+  // Critical Dive's second hit freezes RF long enough to start the
+  // input hold before charge can build. With only one bar, waiting
+  // for the next X to fill the normal reserve can miss most of XX2X.
+  // Leave a few frames of the hold for after hit stop. A critical
+  // health hold already in progress is never released here.
+  if (self.mp<self.manaBreak.minimumCharge+30) {
+    return self.mp>=self.manaBreak.minimumCharge && self.hp<=self.hpMax*.45 &&
+      foe.skillId===28036 && foe.state==='ESI_SA_SGM_CRITICAL_DIVE_HIT' && foe.animationTime>=.5 &&
+      self.state==='RSI_DAMAGE_BIG_FRONT' && self.hitStop>.25 && self.hitStop<=26/60 &&
+      self.grounded && foe.grounded && self.lineId!=null && self.lineId===foe.lineId &&
+      self.facing!==foe.facing && gap>0 && gap<=165 && Math.abs(self.y-foe.y)<=25 &&
+      !self.worldStop && !self.superArmor && !self.invincible && !self.knockdown?.activated &&
+      self.knockdown?.now<self.knockdown?.max*.8;
+  }
   if (anticipateHeavyReturn(self,foe,gap)) return true;
   // A rising Gale pursuit over the same floor can feed a spike and
   // a fast second string before the usual reserve has been restored.

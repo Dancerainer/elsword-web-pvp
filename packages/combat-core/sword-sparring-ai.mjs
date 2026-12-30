@@ -12,6 +12,8 @@ import {createSwordLakeDrop} from './gm-sparring-lake-drop.mjs';
 import {createBendFeint} from './sword-sparring-bend-feint.mjs';
 import {createGmStairReturn} from './sparring-paid-escape.mjs';
 import {createGmRollIntercept} from './gm-sparring-roll-intercept.mjs';
+import {gmRedPressure} from './gm-sparring-red-pressure.mjs';
+import {lkRedRoll} from './lk-sparring-red-roll.mjs';
 import {createLkBladeReset} from './lk-sparring-blade-reset.mjs';
 import {createLkDrillClimb,lkHopFallingDrill} from './lk-sparring-drill-climb.mjs';
 import {createLkBendIntercept} from './lk-sparring-bend-intercept.mjs';
@@ -6816,6 +6818,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     if (lord) held=coverShadowExit(self,opponent,map,previous,combatProfile)??held;
     if (!lord) held=gmPaidCrossing(self,opponent,previous,held,activeBreakAdvantage,cast)??held;
     held=swordFlow.keys(self,opponent,map,frame,previous,held,events) ?? held;
+    if (!lord) held=gmRedPressure(self,opponent,map,frame,previous,held,events,swordFlow.buildingRed())??held;
     if (!lord) held=gmBlueReturn(self,opponent,map,previous,held)??held;
     held=blueDescent?.keys(self,opponent,map,frame,previous,held,events)??held;
     held=lakeDrop?.keys(self,opponent,map,frame,held)??held;
@@ -6833,6 +6836,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     if (lord) held=lkFrozenAirFinish(self,opponent,map,previous,held,cast)??held;
     held=armorLift?.keys(self,opponent,map,frame,previous,events)??held;
     held=bladeReset?.keys(self,opponent,map,frame,previous,held,events,cast)??held;
+    if (lord) held=lkRedRoll(self,opponent,map,held,events,cast)??held;
     const pressed=held.filter(key=>!previous.includes(key));
     const released=previous.filter(key=>!held.includes(key));
     previous=held;
