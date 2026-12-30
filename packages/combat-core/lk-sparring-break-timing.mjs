@@ -1,3 +1,4 @@
+import {retapRavenReturn} from './lk-sparring-backslide.mjs';
 import {normalFloor} from './sparring-lane-navigation.mjs';
 
 // One release before charge starts shifts the payable window. Derive the
@@ -73,6 +74,7 @@ export function createLkBreakTiming() {
   }
 
   function release(self,foe,frame) {
+    if (retapRavenReturn(self,foe)) return true;
     const gauge=self.manaBreak;
     if (self.professionId!=='LK' || foe.professionId!=='RF' ||
         self.hp<self.hpMax*.65 || self.mp<gauge.minimumCharge+35 ||

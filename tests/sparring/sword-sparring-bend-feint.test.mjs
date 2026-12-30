@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {createBendFeint} from '../../packages/combat-core/sword-sparring-bend-feint.mjs';
+
+function place(sim,map,actor,id,x,facing) {
+  const {start,end}=map.lines.find(line=>line.lineId===id);
+  const u=(x-start[0])/(end[0]-start[0]);
+  assert.ok(u>=0 && u<=1);
+  const [,y,z]=start.map((v,i)=>v+u*(end[i]-v));
+  Object.assign(actor,{x,y,z,lineId:id,lastTouchLineId:id,grounded:true,facing});
+  sim.enter(actor,'RSI_WAIT','armor standoff');
+}
+
+for (const profession of ['GM','LK']) {
+  test(profession+' makes space on curved decks and preserves combat inputs',async()=>{
+    const {sim,map,advance,match,attacker,defender,policy}=
+      await opening('besma-besma-lake-pvpmap',87877,[profession,'LK'],0,1,true);
+    while (match.state.phase!=='fight') advance();
+    const initial=sim.snapshot();
+    for (const [id,x,other,x2] of [[55,3764,41,3489],[43,4011,55,3650],[40,2971,43,3823]]) {
+      for (const offset of [-12,0,12]) {
+        sim.restore(initial);
+        const p=sim.actor(attacker.id),q=sim.actor(defender.id),ai=policy(p);
+        place(sim,map,p,id,x+offset,Math.sign(x2-x));
+        place(sim,map,q,other,x2,Math.sign(x-x2));
+        sim.grantBuff(q,q,18,5);
+        if (id!==40) sim.grantBuff(p,p,18,5);
+        let events=sim.drainEvents(),idle=0,peak=0,travel=0,closest=Infinity;
+        const start={x:p.x,y:p.y,z:p.z};
+        for (let i=0;i<30;i++) {
+          const input=ai.input(p,q,events,map);
+          if (!input.held.length && p.state.includes('WAIT')) peak=Math.max(peak,++idle);
+          else idle=0;
+          sim.step(1/60,{[p.id]:input,[q.id]:packet([],[])},{snapshot:false});
+          events=sim.drainEvents();
+          travel=Math.max(travel,Math.hypot(p.x-start.x,p.y-start.y,p.z-start.z));
+          closest=Math.min(closest,Math.hypot(p.x-q.x,p.z-q.z));
+        }
+        const msg=JSON.stringify({profession,id,offset,peak,travel,closest});
+        assert.ok(peak<22 && travel>50 && closest>245,msg);
+        assert.ok(p.y>start.y-40,msg);
+      }
+    }
+
+    sim.restore(initial);
+    const p=sim.actor(attacker.id),q=sim.actor(defender.id);
+    place(sim,map,p,40,2971,1);
+    place(sim,map,q,43,3823,-1);
+    const armored={...q,superArmor:true};
+    for (const [actor,target,held] of [[p,armored,['AWAKEN']],[p,armored,['Z']],
+        [p,{...armored,worldStop:.4},[]],[p,{...armored,state:'RSI_DAMAGE_SMALL_FRONT'},[]],
+        [{...p,state:'RSI_COMBO_Z'},armored,[]],[p,{...armored,skillId:1},[]]]) {
+      const route=createBendFeint();
+      for (let frame=0;frame<40;frame++) assert.equal(route.keys(actor,target,map,frame,held),null);
+    }
+  });
+}

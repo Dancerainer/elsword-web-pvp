@@ -4,6 +4,7 @@ import {createGmHighPass} from './gm-sparring-frozen-pickup.mjs';
 import {gmPaidCrossing} from './gm-sparring-paid-crossing.mjs';
 import {gmBlueReturn} from './gm-sparring-blue-return.mjs';
 import {createSwordLakeDrop} from './gm-sparring-lake-drop.mjs';
+import {createBendFeint} from './sword-sparring-bend-feint.mjs';
 import {createGmStairReturn} from './sparring-paid-escape.mjs';
 import {createGmRollIntercept} from './gm-sparring-roll-intercept.mjs';
 import {createLkDrillClimb} from './lk-sparring-drill-climb.mjs';
@@ -65,6 +66,7 @@ import {createLkArmorFootwork} from './lk-sparring-armor-footwork.mjs';
 import {createLkSlopeRebound} from './lk-sparring-slope-rebound.mjs';
 import {createLkRavenLip} from './lk-sparring-raven-lip.mjs';
 import {createLkRavenLedgeReturn} from './lk-sparring-raven-ledge-return.mjs';
+import {coverBackslide,createSlideExit} from './lk-sparring-backslide.mjs';
 import {createLkBreakTiming} from './lk-sparring-break-timing.mjs';
 import {createGmJabBreak,retapGmBreak} from './gm-sparring-break-timing.mjs';
 import {createRavenGuardCross,createRavenTurnCatch,rollThroughRavenSlash} from './lk-sparring-raven-read.mjs';
@@ -2439,6 +2441,8 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
   const shelfClimb = lord ? null : createGmShelfClimb();
   const dashDrop=lord ? null : createGmDashDrop(combatProfile);
   const lakeDrop=createSwordLakeDrop();
+  const slideExit=lord?createSlideExit():null;
+  const bendFeint=createBendFeint();
   const stoppedSlash=lord?createStoppedSlash():null;
   const suspended=createSuspendedCatch(cast);
   let rampRun,auraChase,risingZ;
@@ -2600,6 +2604,8 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     dashDrop?.reset();
     stoppedSlash?.reset();
     lakeDrop?.reset();
+    slideExit?.reset();
+    bendFeint.reset();
     suspended.reset();
     rampRun=null;
     mortalFrame=-Infinity;
@@ -5544,6 +5550,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     if (lord) {
       held=lkCoverHighDrop(self,opponent,map,held,activeBreakAdvantage,cast) ?? held;
       if (escapeGmChase(self,opponent,map,held)) held=[...held,'UP'];
+      held=coverBackslide(self,opponent,held,cast) ?? held;
       held=lkRollPastShadowStep(self,opponent,map,held,cast) ?? held;
       held=lkContinueMortal(self,opponent,map,held,frame-lastHit) ?? held;
     }
@@ -6792,6 +6799,8 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     held=blueReturn?.keys(self,opponent,map,frame,previous,events) ?? held;
     held=lateLaunch?.keys(self,opponent,map,frame,previous,events) ?? held;
     if (adjustIntent) held=adjustIntent(self,opponent,map,frame,previous,held,events);
+    held=slideExit?.keys(self,opponent,map,frame,held)??held;
+    held=bendFeint.keys(self,opponent,map,frame,held)??held;
     const pressed=held.filter(key=>!previous.includes(key));
     const released=previous.filter(key=>!held.includes(key));
     previous=held;

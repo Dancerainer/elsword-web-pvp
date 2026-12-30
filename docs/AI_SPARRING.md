@@ -19,7 +19,7 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.502
+## Sparring behavior in 5.503
 
 The directions below assume the fighter faces right. Reverse left and right when facing left.
 
@@ -27,6 +27,14 @@ The directions below assume the fighter faces right. Reverse left and right when
 * **Closing distance.** On a clear lane the AI can use a short jump slash (`8Z2` or `82Z`) or a longer approach (`8664Z2` or `66846Z2`). A landing attack depends on actual contact. RF checks for a wall before carrying an opponent with `66ZX`. LK can use a dash push, a longer X string or Mortal Blow when the opponent is in reach and enough MP remains for a Mana Break.
 * **Armor.** The AI compares remaining armor time and health before trading. Against expiring armor it can cover the last frames with a special or extend its own protection with an armored attack. If only the opponent has lasting armor, the AI looks for a retreat.
 * **Way of the Sword.** LK and GM favor X attacks on eligible approaches to build Vitality or Gale. They can follow confirmed heavy hits with a low-cost cancel, protect a confirmed screen-stop pickup, and use X to conserve an active blue gauge. They consider Mana Break earlier while blue is active. When blue expires they allow a red cycle. In the current simulation an incoming hit can drain LK's active Vitality, while GM's active Gale does not lose points from that hit.
+
+### Recovering a ledge catch and protecting Vitality
+
+When an Awakening freezes LK on the next lower floor, RF checks the dash distance to the lip, the landing and the remaining freeze. With enough time, RF runs off the edge, presses `2Z` in the air and follows with a landing jab. The [ledge test](../tests/sparring/rf-sparring-ledge-stop.test.mjs) challenges both approaches with repeated Roll inputs and checks that Roll works when RF stops attacking.
+
+With Vitality active, LK can reserve a full Mana Break and use Counter Attack as a reversing Shadow Step crosses his position. If Raven slides past without attacking, LK checks the retreat path before baiting the return. If struck instead, LK can release an empty hold and rearm it while Raven dashes back. The [break timing tests](../tests/sparring/lk-sparring-backslide.test.mjs) also compare two heavy swing pickups with uninterrupted holds, including health, gauge points and the exact hit that triggers the break.
+
+On curved ground LK and GM can step along a connected line or jump in place near a short upper edge when an armored opponent is below. This decision is available only after a stationary wait. The [spacing tests](../tests/sparring/sword-sparring-bend-feint.test.mjs) check displaced starts and give active commands priority.
 
 ### Meeting across separate depth lanes
 
