@@ -1,5 +1,5 @@
 import {readyForAirTurn} from './sparring-high-jump.mjs';
-import {normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
+import {joinedFloor,normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
 
 const horizontal=dir=>dir>0?'RIGHT':'LEFT';
 const flat=line=>line && normalFloor(line) && Math.abs(line.start[1]-line.end[1])<6 &&
@@ -19,6 +19,23 @@ function lowApproach(self,foe,map) {
     surfaceBelow(map,foe.x,self.y+18,self.z,18)===floor;
 }
 
+// A low vertical takeoff close to the back wall leaves room for a
+// shallow dash Z. Brake immediately so the jab stays on the same floor.
+function cornerTakeoff(self,foe,map) {
+  if (!self.grounded || self.state!=='RSI_WAIT' || self.canNotJumpTime>0 ||
+      self.lineId==null || self.lineId!==foe.lastTouchLineId || foe.grounded ||
+      foe.state!=='RSI_JUMP_UP' || foe.facing===self.facing || Math.abs(foe.vx)>60 ||
+      foe.vy<=0 || foe.wayOfSword?.state===-2) return false;
+  const dir=self.facing,gap=(foe.x-self.x)*dir,rise=foe.y-self.y;
+  if (gap<285 || gap>380 || rise<80 || rise>125 ||
+      foe.worldStop*60<15+Math.ceil((gap-285)/13)) return false;
+  const floor=map.lines.find(l=>l.lineId===self.lineId);
+  if (!flat(floor) || floor[dir>0?'nextLine':'beforeLine']!==-1) return false;
+  const wall=(floor[dir>0?'end':'start'][0]-foe.x)*dir;
+  return wall>=65 && wall<=145 &&
+    [foe.x,foe.x-dir*180].every(x=>surfaceBelow(map,x,self.y+165,self.z,18)===floor);
+}
+
 // Catch a runner one shelf higher. Leave room for the landing jab
 // beyond the near lip and reject overhangs on a different depth lane.
 function risingApproach(self,foe,map) {
@@ -35,6 +52,37 @@ function risingApproach(self,foe,map) {
     surfaceBelow(map,foe.x-dir*170,foe.y+30,self.z,16)===shelf;
 }
 
+// A turn in the runway can hide substantial depth behind the screen
+// gap. Walk only reciprocal, level joins and budget the distance along
+// the lane before chasing a runner through the bend.
+function bendApproach(self,foe,map) {
+  if (!self.grounded || self.state!=='RSI_WAIT' || self.canNotJumpTime>0 ||
+      !foe.grounded || foe.state!=='RSI_DASH' || foe.facing===self.facing ||
+      foe.vx*self.facing>=0 || self.lineId===foe.lineId || Math.abs(self.y-foe.y)>8) return null;
+  const dir=self.facing,edge=dir>0?'end':'start',gap=(foe.x-self.x)*dir;
+  if (gap<430 || gap>555 || Math.abs(self.z-foe.z)>190) return null;
+  const lines=new Set();
+  let line=map.lines.find(l=>l.lineId===self.lineId),x=self.x,z=self.z,length=0;
+  while (normalFloor(line) && !lines.has(line.lineId)) {
+    if ([line.start,line.end].some(pt=>Math.abs(pt[1]-self.y)>8)) break;
+    lines.add(line.lineId);
+    const last=line.lineId===foe.lineId;
+    const toX=last?foe.x:line[edge][0],toZ=last?foe.z:line[edge][2];
+    const step=Math.hypot(toX-x,toZ-z);
+    if ((toX-x)*dir<step*.5 || length+step>595) break;
+    length+=step;
+    if (last) {
+      if (foe.worldStop*60<Math.ceil((length-305)/13)+13 ||
+          surfaceBelow(map,foe.x,foe.y+140,foe.z,20)!==line) break;
+      return lines;
+    }
+    x=toX;
+    z=toZ;
+    line=joinedFloor(map,line,dir);
+  }
+  return null;
+}
+
 // On a long deck a ground dash can arrive after the stop expires.
 // Leave a short dash jump for the final approach. Check both the
 // takeoff and the landing lane before committing to the chase.
@@ -44,9 +92,14 @@ function levelApproach(self,foe,map) {
       self.lineId!==foe.lineId || foe.facing===self.facing ||
       foe.vx*self.facing>=0 || Math.abs(foe.y-self.y)>8) return false;
   const dir=self.facing,gap=(foe.x-self.x)*dir;
-  if (gap<475 || gap>605 || foe.worldStop*60<Math.ceil((gap-335)/13)+15) return false;
+  if (gap<415 || gap>605 || foe.worldStop*60<Math.ceil((gap-335)/13)+15) return false;
   const line=map.lines.find(l=>l.lineId===self.lineId);
-  return flat(line) && (line[dir>0?'end':'start'][0]-foe.x)*dir>255 &&
+  if (!flat(line)) return false;
+  const room=(line[dir>0?'end':'start'][0]-foe.x)*dir;
+  // At shorter ranges reserve this low slash for the wall. On open
+  // ground the existing dash and screen-stop routes have room to pass.
+  const corner=room>125 && room<=255 && line[dir>0?'nextLine':'beforeLine']===-1;
+  return (corner || gap>=475 && room>255) &&
     [310,170,20].every(d=>surfaceBelow(map,foe.x-dir*d,self.y+135,self.z,18)===line);
 }
 
@@ -60,29 +113,36 @@ export function createRfLowChase() {
         self.buffControls?.attackBlock || self.buffControls?.dashBlock || self.buffControls?.jumpBlock ||
         self.skillId!=null || foe.skillId!=null || foe.superArmor || foe.invincible ||
         foe.forceInvincible>0 || foe.knockdown?.activated || foe.manaBreak?.pendingDown ||
-        self.manaBreak?.pendingDown || Math.abs(self.z-foe.z)>18) return reset();
+        self.manaBreak?.pendingDown) return reset();
     const frozen=foe.worldStop>0 && foe.sourceStopQueues?.world?.at(-1)?.sourceId===self.id;
     if (!plan) {
       if (!frozen || self.hitStop || !self.awakening?.remaining) return null;
-      const rise=risingApproach(self,foe,map),level=levelApproach(self,foe,map);
-      if (!rise && !level && !lowApproach(self,foe,map)) return null;
-      plan={rise,level,base:self.lineId,deck:rise?foe.lineId:self.lineId,dir:self.facing,id:foe.id,start:tick,last:tick-1};
+      const bend=bendApproach(self,foe,map);
+      const rise=risingApproach(self,foe,map),level=!!bend || levelApproach(self,foe,map);
+      const wall=cornerTakeoff(self,foe,map);
+      if (!rise && !level && !wall && !lowApproach(self,foe,map)) return null;
+      plan={rise,level,wall,bend,baseY:self.y,base:self.lineId,deck:rise || bend?foe.lineId:self.lineId,
+        dir:self.facing,id:foe.id,start:tick,last:tick-1};
     }
-    const p=plan,forward=horizontal(p.dir),gap=(foe.x-self.x)*p.dir;
-    if (tick!==p.last+1 || tick-p.start>(p.level?54:41) || foe.id!==p.id || gap<0 || gap>(p.level?605:p.rise?590:380) ||
-        self.facing!==p.dir || (self.grounded && self.lineId!==(p.slash==null?p.base:p.deck))) return reset();
+    const p=plan,forward=horizontal(p.dir),dx=(foe.x-self.x)*p.dir;
+    const gap=p.bend?Math.hypot(dx,foe.z-self.z):dx;
+    const onLane=p.bend?p.bend.has(self.lineId):self.lineId===(p.slash==null?p.base:p.deck);
+    if (tick!==p.last+1 || tick-p.start>(p.level?54:41) || foe.id!==p.id || dx<0 ||
+        gap>(p.level?615:p.rise?590:p.wall?400:380) || Math.abs(self.z-foe.z)>(p.bend?260:18) ||
+        self.facing!==p.dir || (self.grounded && !onLane)) return reset();
     p.last=tick;
     if (p.slash!=null) {
       if (!frozen && !foe.state.startsWith('RSI_DAMAGE_SMALL_')) return reset();
       if (self.state==='RSI_DASH_JUMP_COMBO_Z' && !self.grounded)
-        return !p.level && frozen && tick-p.slash<=3 ? [forward] : ['DOWN'];
+        return !p.level && !p.wall && frozen && tick-p.slash<=3 ? [forward] : ['DOWN'];
       const jab=!frozen && gap<(p.level?285:260) && self.grounded && self.state==='RSI_DASH_JUMP_LANDING' &&
         !self.canNotAttackTime && !previous.includes('Z');
       reset();
       return jab ? ['Z'] : null;
     }
     if (!frozen || foe.worldStop*60<7) return reset();
-    if ((p.rise || p.level) ? foe.lineId!==p.deck || !foe.grounded : foe.grounded || foe.state!=='RSI_JUMP_DOWN') return reset();
+    if ((p.rise || p.level) ? foe.lineId!==p.deck || !foe.grounded :
+        foe.grounded || foe.state!==(p.wall?'RSI_JUMP_UP':'RSI_JUMP_DOWN')) return reset();
     if (self.grounded) {
       if (tick-p.start>(p.level?26:12)) return reset();
       if (self.state==='RSI_DASH') return gap<=(p.level?305:p.rise?480:285) ? [forward,'UP'] : [forward];
@@ -91,7 +151,7 @@ export function createRfLowChase() {
       return reset();
     }
     if (self.state!=='RSI_DASH_JUMP' || self.vy<=0) return reset();
-    if (foe.y-self.y>(p.level?-25:p.rise?30:75)) return [forward];
+    if (p.wall ? self.y-p.baseY<30 : foe.y-self.y>(p.level?-25:p.rise?30:75)) return [forward];
     if (self.canNotAttackTime || previous.includes('Z')) return reset();
     p.slash=tick;
     return [forward,'Z'];

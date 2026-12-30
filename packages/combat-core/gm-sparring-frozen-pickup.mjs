@@ -89,6 +89,24 @@ function turnLane(self,foe,floor,map,dx,dy) {
     below(foe.x+side*85)===rise ? rise : null;
 }
 
+// A falling Raven can be stopped just behind GM. Turn on the ground
+// before jumping: an air turn carries her past him before X connects.
+// Reserve a clear landing for both the spike and the first standing Z.
+function overheadLane(self,foe,floor,map,dx,dy) {
+  const side=-self.facing,gap=dx*side;
+  if (foe.professionId!=='RF' || foe.grounded || foe.state!=='RSI_JUMP_DOWN' ||
+      foe.facing!==side || foe.vy>=0 || foe.hitStop || foe.knockdown?.activated ||
+      foe.lastTouchLineId!==self.lineId || !(self.awakening?.remaining>0) ||
+      self.buffControls?.attackBlock || self.buffControls?.jumpBlock ||
+      gap<20 || gap>85 || dy<285 || dy>360 || Math.abs(foe.z-self.z)>15) return false;
+  const next=joinedFloor(map,floor,side);
+  return [self.x-side*35,self.x,foe.x,foe.x+side*90,foe.x+side*190].every(x=>{
+    const under=surfaceBelow(map,x,self.y+395,self.z,20);
+    return (under===floor || next && under===next) &&
+      Math.max(Math.abs(under.start[1]-self.y),Math.abs(under.end[1]-self.y))<=10;
+  });
+}
+
 function crossPickup(plan,self,foe,frame,previous,dx,dy) {
   const age=frame-plan.start,side=plan.toward==='RIGHT'?1:-1,past=-dx*side;
   if (self.buffControls?.attackBlock || age>48 || plan.last!=null && frame!==plan.last+1) return null;
@@ -318,9 +336,10 @@ export function createGmFrozenPickup() {
       const drop=dropLane(self,foe,floor,map,dx,dy);
       const turn=left>=.5 && turnLane(self,foe,floor,map,dx,dy);
       const rise=left>=.5 && reverseRise(self,foe,floor,map,dx,dy);
-      if (!rise && !flank && !shelf && !drop && !turn && !dashLane(self,foe,floor,map,dx,dy)) return null;
+      const overhead=overheadLane(self,foe,floor,map,dx,dy);
+      if (!rise && !flank && !shelf && !drop && !turn && !overhead && !dashLane(self,foe,floor,map,dx,dy)) return null;
       plan={mirror:foe.professionId==='GM' && foe.state==='RSI_JUMP_UP',foe:foe.id,start:frame,source:self.lineId,target:foe.stateSerial,drop,shelf,
-        rise,flank,turn,toward:dx>0?'RIGHT':'LEFT',attack:flank || shelf?'RSI_JUMP_COMBO_Z':drop || turn?spike:slash};
+        rise,flank,turn,overhead,toward:dx>0?'RIGHT':'LEFT',attack:flank || shelf?'RSI_JUMP_COMBO_Z':drop || turn || overhead?spike:slash};
     }
     const age=frame-plan.start;
     if (frame<plan.start || age>(plan.retreat?650:76) || plan.foe!==foe.id || self.state.startsWith('RSI_DAMAGE_')) return reset();
@@ -337,6 +356,31 @@ export function createGmFrozenPickup() {
     }
     if (plan.retreat) return reset();
     if (plan.connected && !/^RSI_DAMAGE_(?:AIR_(?:SMALL|FLY)|SMALL|BIG)/.test(foe.state)) return reset();
+    if (plan.overhead && !plan.landed) {
+      if (self.buffControls?.attackBlock || self.lastTouchLineId!==plan.source ||
+          age>42 || plan.last!=null && frame!==plan.last+1) return reset();
+      plan.last=frame;
+      if (!age) return [plan.toward];
+      if (dx*self.facing<=0 || Math.abs(dx)>180) return reset();
+      if (self.state===spike && !self.grounded) return ['DOWN'];
+      if (plan.connected) {
+        if (!self.grounded || self.lineId!==plan.source ||
+            self.state!=='RSI_JUMP_LANDING' && !ready.has(self.state) ||
+            foe.grounded || dy<=0 || dy>375) return reset();
+        // Landing can precede Raven's descent by several frames.
+        // Aim for his height when Z becomes active, then confirm ZZ.
+        const startup=7/60;
+        if (self.canNotAttackTime || foe.vy>=0 || dy+foe.vy*startup-2000*startup*startup>180) return [];
+        plan.landed=true;
+        return ['Z'];
+      }
+      if (age===1 && self.state==='RSI_WALK') return [];
+      if (age===2 && self.grounded && ready.has(self.state) && !self.canNotJumpTime &&
+          !self.buffControls?.jumpBlock) return ['UP'];
+      if (self.state!=='RSI_JUMP_UP' || self.vy<=0 || left<.2 || self.canNotAttackTime) return reset();
+      if (dy>155) return [];
+      return dy>=115 && !previous.includes('X')?['DOWN','X']:reset();
+    }
     if (plan.rise) {
       if (self.buffControls?.attackBlock || self.buffControls?.jumpBlock || self.buffControls?.dashBlock ||
           self.canNotAttackTime>0 || age>26 || foe.lastTouchLineId!==plan.source ||

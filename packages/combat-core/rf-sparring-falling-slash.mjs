@@ -1,4 +1,4 @@
-import {normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
+import {clearDropDeck,normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
 
 const level=line=>line && normalFloor(line) && Math.abs(line.start[1]-line.end[1])<=8 &&
   Math.abs(line.start[2]-line.end[2])<=15;
@@ -53,7 +53,11 @@ function descent(self,foe,map) {
         surfaceBelow(map,near+dir*65,self.y-25,self.z,20)!==floor) return null;
     return {dir,base:self.lineId,lower:foe.lineId,target:foe.id,near};
   }
-  if (room<90 || beyond<310 || beyond>390 || runout<80 || runout>220 ||
+  // A long landing lane also works when the main floor continues
+  // under the shelf. Check the entire approach for intervening steps.
+  if (runout>220 && (surfaceBelow(map,self.x,self.y-25,self.z,20)!==floor ||
+      clearDropDeck(map,ledge,dir,beyond,20)!==floor)) return null;
+  if (room<90 || beyond<310 || beyond>390 || runout<80 ||
       foe.worldStop*60<12+Math.ceil(room/13)+Math.ceil((beyond-275)/21) ||
       surfaceBelow(map,ledge[edge][0]+dir*25,self.y+10,self.z,20)!==floor ||
       surfaceBelow(map,foe.x,self.y+10,self.z,20)!==floor) return null;

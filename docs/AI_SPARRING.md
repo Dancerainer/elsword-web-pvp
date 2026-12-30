@@ -19,7 +19,15 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.513
+## Sparring behavior in 5.514
+
+### Turning a screen stop into pressure
+
+* **LK and GM against Raven.** A grounded Raven with an active Core can still parry a frontal attack during a screen stop. With room to clear him, either sword fighter can dash jump past his guard. From close range, turn during the descent and use jump Z from behind. On a longer crossing, brake early and jab on landing. The [Core tests](../tests/sparring/sword-sparring-weapon-cross.test.mjs) challenge these pickups with repeated Shadow Step and Mega Drill Break inputs. They also cover a separate trade where LK keeps the orb and uses Iron Body to jump across an incoming dash slash.
+* **GM against a high target.** When Raven is frozen overhead behind GM, turn on the ground first. Wait for the height difference to close before pressing Down and X. The time to the first grounded jab depends on where the target will fall. The [overhead tests](../tests/sparring/gm-sparring-frozen-overhead.test.mjs) include two skill responses and controls where GM stops.
+* **RF chasing a frozen runner.** A dash off an upper platform can give Raven time to land Z below it. Check the path under the lip for intermediate floors. On a bend, measure the connected floor segments before committing to a dash jump. The [descending slash tests](../tests/sparring/rf-sparring-falling-slash.test.mjs) and [short chase tests](../tests/sparring/rf-sparring-short-chase.test.mjs) cover both approaches.
+* **Leaving high ground.** If protection will end first and there is no safe runway behind, brake before jumping vertically. Against an opponent below with enough MP or an available Awakening, start evaluating the retreat earlier. The [bend tests](../tests/sparring/sword-sparring-bend-feint.test.mjs) also check that fresh armor still leads to an attack.
+* **LK under pressure.** When GM is already rising into a launched LK, start preparing a break before jump X if the hit should supply the missing MP. A short release during the recovery from Critical Dive can bring the next payment closer to the threshold. The [break tests](../tests/sparring/lk-sparring-gm-break.test.mjs) check resource and timing limits.
 
 ### Trading during armor
 

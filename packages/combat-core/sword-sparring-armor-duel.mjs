@@ -33,7 +33,11 @@ export function createArmorDuel() {
     const gap=Math.hypot(dx,foe.z-self.z),face=dir===self.facing;
     const aligned=Math.abs(foe.z-self.z)<=45 || gap<=150;
     const moving=held.every(k=>navKeys.has(k));
-    const vulnerable=mine<=1.05 && theirs>mine+.12;
+    // A drop against a funded opponent needs more time to recover
+    // than a ground exchange. Keep the high route while it is safe.
+    const highGround=self.grounded && dy< -210 && gap<550;
+    const loaded=foe.mp>=100 || (foe.awakening?.orbs>0 && !foe.awakening.remaining);
+    const vulnerable=mine<=(highGround && loaded && foe.grounded?1.5:1.05) && theirs>mine+.12;
     const caution=mine<.5 && theirs>=mine && gap>320;
     const risk=vulnerable || caution || (self.hp<self.hpMax*.14 && mine<theirs-.45);
     const attack=!self.canNotAttackTime && !self.buffControls?.attackBlock;
@@ -100,6 +104,13 @@ export function createArmorDuel() {
           return [key(away)];
         }
         return previous.includes(key(away))?[]:[key(away)];
+      }
+      // At a high lip, a forward jump carries the landing into the
+      // pursuer's range. Brake the walk first so Up starts a vertical
+      // feint without renewing a buffered dash over the lower lane.
+      if (back && highGround && jump) {
+        if (self.state==='RSI_WALK' || previous.includes('UP')) return [];
+        return ['UP'];
       }
       if (jump && !previous.includes('UP') && gap<550) return [forward,'UP'];
       return null;

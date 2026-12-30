@@ -3,7 +3,7 @@ import {createGmBendRetreat,createGmBendReturn} from './gm-sparring-bend-retreat
 import {createGmHighPass} from './gm-sparring-frozen-pickup.mjs';
 import {gmPaidCrossing} from './gm-sparring-paid-crossing.mjs';
 import {createArmorLift} from './lk-sparring-armor-lift.mjs';
-import {createLkFrozenCoreCross} from './lk-sparring-frozen-core-cross.mjs';
+import {createFrozenCoreCross} from './sword-sparring-frozen-core-cross.mjs';
 import {createGmBlueDescent} from './gm-sparring-blue-descent.mjs';
 import {createLkBlueDescent} from './lk-sparring-blue-descent.mjs';
 import {lkFrozenAirFinish} from './lk-sparring-frozen-air-finish.mjs';
@@ -83,7 +83,7 @@ import {createLkRavenLedgeReturn} from './lk-sparring-raven-ledge-return.mjs';
 import {coverBackslide,createSlideExit} from './lk-sparring-backslide.mjs';
 import {createLkBreakTiming} from './lk-sparring-break-timing.mjs';
 import {createGmJabBreak,retapGmBreak} from './gm-sparring-break-timing.mjs';
-import {createRavenGuardCross,createRavenTurnCatch,rollThroughRavenSlash} from './lk-sparring-raven-read.mjs';
+import {createArmoredDashCross,createRavenGuardCross,createRavenTurnCatch,rollThroughRavenSlash} from './lk-sparring-raven-read.mjs';
 import {createLkRisingGuardCatch,lkCutClimb} from './lk-sparring-rising-guard-catch.mjs';
 import {swordRavenCastEscape} from './sword-sparring-rf-cast.mjs';
 import {shelfDefenseKeys} from './sparring-shelf-defense.mjs';
@@ -2464,7 +2464,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
   const lakeDrop=createSwordLakeDrop();
   const slideExit=lord?createSlideExit():null;
   const armorLift=lord?createArmorLift():null;
-  const frozenCoreCross=lord?createLkFrozenCoreCross():null;
+  const frozenCoreCross=createFrozenCoreCross();
   const blueDescent=!lord?createGmBlueDescent():null;
   const blueDrop=lord?createLkBlueDescent():null;
   const wallRecovery=lord?createWallRecovery():null;
@@ -2530,6 +2530,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
   const guardClimb = lord ? createLkGuardClimb() : null;
   const guardReturn = lord ? createLkGuardReturn() : null;
   const chargeHop = lord ? createLkChargeHop() : null;
+  const dashCross=lord ? createArmoredDashCross() : null;
   const ravenGuardCross=lord ? createRavenGuardCross() : null;
   const risingGuardCatch=lord ? createLkRisingGuardCatch() : null;
   const ravenTurnCatch=lord ? createRavenTurnCatch() : null;
@@ -2544,6 +2545,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     vitalityEntry?.reset();
     drillHops?.reset();
     drillClimb?.reset();
+    dashCross?.reset();
     ravenGuardCross?.reset();
     risingGuardCatch?.reset();
     ravenTurnCatch?.reset();
@@ -2640,7 +2642,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     lakeDrop?.reset();
     slideExit?.reset();
     armorLift?.reset();
-    frozenCoreCross?.reset();
+    frozenCoreCross.reset();
     blueDescent?.reset();
     blueDrop?.reset();
     wallRecovery?.reset();
@@ -6848,7 +6850,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     held=risingGuardCatch?.keys(self,opponent,map,frame,previous,held)??held;
     if (lord) held=lkCutClimb(self,opponent,map,previous,held,SKILL_SLOT_KEYS[slotFor(self,'ironBody')])??held;
     held=blueDrop?.keys(self,opponent,map,frame,previous,held)??held;
-    held=frozenCoreCross?.keys(self,opponent,map,frame,previous,held)??held;
+    held=frozenCoreCross.keys(self,opponent,map,frame,previous,held)??held;
     if (lord) held=lkFrozenAirFinish(self,opponent,map,previous,held,cast)??held;
     held=armorLift?.keys(self,opponent,map,frame,previous,events)??held;
     held=bladeReset?.keys(self,opponent,map,frame,previous,held,events,cast)??held;
@@ -6856,6 +6858,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     held=gmShelf?.keys(self,opponent,map,frame,previous,held,events)??held;
     held=vitalityEntry?.keys(self,opponent,map,frame,previous,held,events)??held;
     if (lord) held=lkRedRoll(self,opponent,map,held,events,cast)??held;
+    held=dashCross?.keys(self,opponent,map,frame,previous,held)??held;
     held=armorDuel.keys(self,opponent,map,frame,previous,held,cast,approach,events)??held;
     const pressed=held.filter(key=>!previous.includes(key));
     const released=previous.filter(key=>!held.includes(key));

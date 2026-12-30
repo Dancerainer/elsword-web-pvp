@@ -5909,11 +5909,21 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
           opponent.stats?.physicalDefence<=365 && opponent.stats?.magicDefence<=295 &&
           opponent.stats?.damageReduction<=.42 && !opponent.buffs?.some(b=>b.templateId===230) &&
           escaping?.canCharge && !escaping.active && !escaping.pendingDown && !escaping.noDetonation &&
-          !opponent.buffControls?.manaBreakBlock && escaping.charge>=escaping.minimumCharge*(heavyCrash ? .85 : .9) &&
+          !opponent.buffControls?.manaBreakBlock && opponent.hitStop>=6/60 &&
+          distance<=110 && Math.abs(height)<8 && Math.abs(dz)<20) {
+        const nearlyFunded=escaping.charge>=escaping.minimumCharge*(heavyCrash ? .85 : .9) &&
           opponent.mp>=escaping.minimumCharge-5 && opponent.mp<=escaping.minimumCharge-.1 &&
-          opponent.hitStop>=6/60 && distance<=110 && Math.abs(height)<8 && Math.abs(dz)<20 &&
-          hasFlatRunway(self,map,self.lineId,300))
-        weaponFinish=attackKey([weaponCrash],self.manaBreak.minimumCharge);
+          hasFlatRunway(self,map,self.lineId,300);
+        // Against a wall the core can finish after Weapon Crash before
+        // a funded but half-charged break reaches the next impact.
+        const floor=map?.lines?.find(l=>l.lineId===self.lineId);
+        const corner=self.core.level>=4 && opponent.hp<=10000 &&
+          opponent.mp>=escaping.minimumCharge && escaping.charge<=escaping.minimumCharge*.6 &&
+          normalFloor(floor) && floor[direction>0?'nextLine':'beforeLine']===-1 &&
+          Math.abs(floor.start[1]-floor.end[1])<8 &&
+          Math.abs(floor[direction>0?'end':'start'][0]-opponent.x)<35;
+        if (nearlyFunded || corner) weaponFinish=attackKey([weaponCrash],self.manaBreak.minimumCharge);
+      }
       // Four noncritical Power Assault hits deal about 13.1k in this
       // matchup. Keep LK on the lip for ZZX and the jump down instead.
       if (finisher && confirmedZzx && self.state==='RSI_COMBO_ZZX' && self.grounded &&

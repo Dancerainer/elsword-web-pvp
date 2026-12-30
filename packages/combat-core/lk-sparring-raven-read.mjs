@@ -147,3 +147,45 @@ export function createRavenGuardCross() {
   }
   return {keys,reset};
 }
+
+export function createArmoredDashCross() {
+  let crossing;
+  function reset() {crossing=null;return null;}
+  // A full Core can interrupt the stop with its aura. With Iron Body
+  // already running, keep the orb and cross the committed dash slash.
+  function keys(self,foe,map,frame,previous,held) {
+    if (!crossing && (!held.includes('AWAKEN') || foe.state!=='RSI_DASH_COMBO_Z')) return null;
+    const dir=crossing?.sign??self.facing;
+    if (foe.professionId!=='RF' || !self.superArmor || self.skillId!=null ||
+        self.hitStop || self.worldStop || self.inputLock || self.buffControls?.inputBlock ||
+        self.buffControls?.attackBlock || self.hp<=self.hpMax*.25 ||
+        !foe.grounded || foe.facing!==-dir || !vulnerable(foe) || foe.worldStop ||
+        foe.hp<=0 || !foe.awakening?.full || foe.awakening.remaining<1 ||
+        foe.core?.phase!=='idle' || !foe.core.level || Math.abs(self.z-foe.z)>25) return reset();
+    const gap=(foe.x-self.x)*dir,rise=self.y-foe.y;
+    const forward=dir>0?'RIGHT':'LEFT',back=dir>0?'LEFT':'RIGHT';
+    if (!crossing) {
+      if (self.state!=='RSI_WALK' || self.lineId!==foe.lineId || !self.grounded ||
+          foe.state!=='RSI_DASH_COMBO_Z' || foe.animationTime<.17 || foe.animationTime>.38 ||
+          self.vx*dir<610 || self.canNotJumpTime>0 || self.buffControls?.jumpBlock ||
+          !previous.includes(forward) || previous.includes('UP') || gap<50 || gap>92 ||
+          rise<5 || rise>38 || !runway(self,foe,map) ||
+          !self.buffs?.some(b=>b.templateId===18 && b.finalizers?.some(f=>f.kind==='time' && f.remaining>.85)) ||
+          surfaceBelow(map,foe.x+dir*100,foe.y+350,foe.z,25)?.lineId!==foe.lineId) return null;
+      crossing={frame,sign:dir,target:foe.id,line:foe.lineId};
+      return [forward,'UP'];
+    }
+    if (crossing.target!==foe.id || crossing.line!==foe.lineId || frame-crossing.frame>25 ||
+        !['RSI_JUMP_UP','RSI_JUMP_DOWN'].includes(self.state) || gap>110 || gap< -115 ||
+        !['RSI_DASH_COMBO_Z','RSI_WALK','RSI_WAIT'].includes(foe.state)) return reset();
+    if (rise>180) crossing.drop=true;
+    if (!crossing.drop) return self.vy>0?[forward]:reset();
+    if (gap< -68) crossing.turn=true;
+    if (!crossing.turn) return [forward,'DOWN'];
+    if (self.facing===dir) return [back,'DOWN'];
+    reset();
+    return gap< -32 && self.vy<0 && rise<290 && !self.canNotAttackTime &&
+      !previous.includes('Z')?[back,'DOWN','Z']:null;
+  }
+  return {keys,reset};
+}

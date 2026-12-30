@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createSparringAI} from '../../packages/combat-core/sparring.mjs';
-import {createLkFrozenCoreCross} from '../../packages/combat-core/lk-sparring-frozen-core-cross.mjs';
+import {createFrozenCoreCross} from '../../packages/combat-core/sword-sparring-frozen-core-cross.mjs';
 import {arena,packet} from './openers-fixture.mjs';
 
 // Let RF summon the Core, then freeze his incoming dash. The live
@@ -23,7 +23,7 @@ function prepare(side,gap) {
     sim.drainEvents();
     if (lk.state==='RSI_WAIT' && lk.awakening.remaining>0) {
       assert.ok(rf.core.level>0 && rf.state==='RSI_DASH' && rf.worldStop>.5);
-      const response=patch=>createLkFrozenCoreCross().keys(lk,{...rf,...patch},map,t,[]);
+      const response=patch=>createFrozenCoreCross().keys(lk,{...rf,...patch},map,t,[]);
       assert.deepEqual(response({}),[side>0?'RIGHT':'LEFT']);
       for (const patch of [{facing:side},{core:{level:0,phase:'idle'}},{grounded:false},
         {worldStop:.25},{superArmor:true},{lineId:null},{sourceStopQueues:null}])

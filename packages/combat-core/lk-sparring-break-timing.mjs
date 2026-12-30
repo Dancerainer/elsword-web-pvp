@@ -139,7 +139,28 @@ export function createLkBreakTiming() {
       !gauge.charge && !gauge.active && !gauge.pendingDown && !gauge.holdIntent?.x && !gauge.holdIntent?.z;
   }
 
+  // Critical Dive's second hit stops the charge clock but not the
+  // initial hold. Against an awakened GM with Power Break available,
+  // five stop ticks leave time for a fresh hold before the jab after
+  // Power Break. Never interrupt a charged or emergency break.
+  function retapAfterDive(self,foe) {
+    const m=self.manaBreak,gap=(self.x-foe.x)*foe.facing;
+    return self.professionId==='LK' && self.state==='RSI_DAMAGE_BIG_BACK' &&
+      foe.skillId===28036 && foe.state==='ESI_SA_SGM_CRITICAL_DIVE_HIT' &&
+      foe.animationTime>1.1 && foe.awakening?.remaining>2 && foe.mp>=40 &&
+      !(foe.cooldowns?.[28203]>0) && foe.loadout?.some(s=>s?.skillId===28203) &&
+      self.hitStop>4/60 && self.hitStop<=5/60 && !self.worldStop && !foe.worldStop &&
+      self.hp>self.hpMax*.40 && self.mp>=m.minimumCharge+35 &&
+      self.grounded && foe.grounded && self.lineId!=null && self.lineId===foe.lineId &&
+      self.facing===foe.facing && gap>0 && gap<=105 && Math.abs(self.y-foe.y)<15 &&
+      Math.abs(self.z-foe.z)<25 && !self.superArmor && !self.invincible &&
+      !(self.forceInvincible>0) && !self.knockdown?.activated && !self.buffControls?.manaBreakBlock &&
+      !m.active && !m.charge && !m.pendingDown && !m.noDetonation && !m.holdIntent?.x &&
+      m.holdIntent?.z>=.5;
+  }
+
   function release(self,foe,frame,map) {
+    if (foe.professionId==='GM') return retapAfterDive(self,foe);
     if (retapRavenReturn(self,foe) || rearmOnApproach(self,foe,map)) return true;
     const gauge=self.manaBreak;
     if (self.professionId!=='LK' || foe.professionId!=='RF' ||
@@ -231,10 +252,42 @@ export function createLkBreakTiming() {
       (foe.state==='RSI_WAIT' || foe.state==='RSI_JUMP_UP' || foe.state==='RSI_JUMP_COMBO_X');
   }
 
+  // A rising GM can catch LK with jump X before either knight lands.
+  // Start the intent timer on the approach. Waiting for impact leaves
+  // the gauge short on the next skill or dash ZZ.
+  function braceGmChase(self,foe) {
+    const m=self.manaBreak;
+    if (self.professionId!=='LK' || self.grounded || foe.grounded || foe.skillId!=null ||
+        self.lastTouchLineId==null || self.lastTouchLineId!==foe.lastTouchLineId ||
+        self.hitStop || foe.hitStop || foe.worldStop || Math.abs(self.z-foe.z)>25 ||
+        self.invincible || self.forceInvincible>0 || self.superArmor || self.knockdown?.activated ||
+        self.buffControls?.manaBreakBlock || m.noDetonation || m.pendingDown || m.active ||
+        m.charge || m.holdIntent?.x || self.mp<m.minimumCharge) return false;
+    const gap=(self.x-foe.x)*foe.facing, rise=self.y-foe.y;
+    if (gap<30 || gap>115 || foe.state!=='RSI_JUMP_UP' && foe.state!=='RSI_JUMP_COMBO_X') return false;
+    if (self.worldStop>0) {
+      // Protect Vitality when caught from behind. Carry the hold through
+      // the spike only while GM's Awakening still locks out movement.
+      if (self.state!=='RSI_JUMP_DOWN' || self.wayOfSword?.state!==2 ||
+          self.sourceStopQueues?.world?.at(-1)?.sourceId!==foe.id ||
+          self.worldStop<=.15 || self.facing!==foe.facing || !(foe.awakening?.remaining>0)) return false;
+      if (m.holdIntent?.z>0) return rise>=20 && rise<=130;
+      return foe.state==='RSI_JUMP_UP' && rise>=100 && rise<=130 && foe.vy>=900 && foe.vy<=1300;
+    }
+    // Near the apex of a launch, the spike can supply the last few
+    // MP of the healthy reserve. Require GM to be closing from below.
+    const reserve=self.mpMax*.60;
+    return self.state==='RSI_DAMAGE_AIR_UP' && self.facing===-foe.facing &&
+      self.hp>self.hpMax*.55 && self.mp>=reserve-6 && self.mp<reserve && !m.holdIntent?.z &&
+      foe.state==='RSI_JUMP_UP' && foe.vx*foe.facing>=400 && foe.vy-self.vy>700 &&
+      self.vy>0 && self.vy<=200 && rise>=140 && rise<=160;
+  }
+
   // Weapon Crash or the launched Core can supply the last six MP
   // needed to start a healthy hold. Waiting for the damage event
   // misses the preceding sword hit by a few charge ticks.
   function anticipateCrash(self,foe) {
+    if (foe.professionId==='GM') return braceGmChase(self,foe);
     if (self.worldStop>0) return braceFrozenDash(self,foe) || braceForAwakening(self,foe);
     const threshold=self.mpMax*.6, gap=(self.x-foe.x)*foe.facing;
     if (foe.professionId!=='RF' || foe.skillId!==24204 || !self.grounded || !foe.grounded ||
