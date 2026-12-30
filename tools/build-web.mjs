@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import {desktopPreloads} from './desktop-preloads.mjs';
 import {webStyles} from './web-styles.mjs';
 import {mkdir, readFile, readdir, unlink, writeFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -6,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 await import('./validation/build-lobby-config-v45.mjs');
 await mkdir(`${root}dist`, { recursive: true });
+await desktopPreloads();
 await build({entryPoints:[path.join(root,'apps/server/offline-practice.mjs')],outfile:path.join(root,'dist/offline-practice.mjs'),platform:'node',format:'esm',bundle:true,target:'node24',minifyWhitespace:true});
 const outputDir = path.join(root, 'dist');
 const previousChunks = (await readdir(outputDir, {withFileTypes: true}))

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import {desktopPreloads} from './desktop-preloads.mjs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {readFile,writeFile,mkdir,readdir,lstat,copyFile} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
@@ -40,7 +41,15 @@ export async function packageDesktop({clientRoot,electronRoot,destination,root=R
   }
   await tree(electronRoot);
   for(const name of Object.keys(runtimeContract.files))if(name!=='resources/default_app.asar'&&!files[name==='electron.exe'?DESKTOP_EXECUTABLE:name])throw Error('Missing runtime file: '+name);
-  for(const file of ['package.json','main.cjs','policy.cjs','network.cjs','preload.cjs','game-preload.cjs','index.html','launcher.js','launcher.css'])await copy(path.join(root,'apps/desktop',file),'resources/app/'+file);
+  for(const file of ['package.json','main.cjs','policy.cjs','network.cjs','index.html','launcher.js','launcher.css'])await copy(path.join(root,'apps/desktop',file),'resources/app/'+file);
+  const appRoot = path.join(destination,'resources/app');
+  await desktopPreloads(root,appRoot);
+  for (const name of ['preload.cjs','game-preload.cjs']) {
+    const file = path.join(appRoot,name);
+    files['resources/app/'+name] = await hash(file);
+    totalBytes += (await lstat(file)).size;
+  }
+  await copy(path.join(root,'apps/web/locales/ui.json'),'resources/app/ui.json');
   // Preserve the canonical published content manifest byte identity so future
   // bounded updates work. The legacy Node/bat files remain inert inside content;
   // the desktop entry point never launches them or discovers their localhost port.

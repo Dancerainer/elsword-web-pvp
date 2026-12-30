@@ -1,6 +1,9 @@
+import {startLanguage} from './language.mjs';
 import {appendOfflineGuide} from './offline-guide.mjs';
 import {createPagesApi} from './pages-api.mjs';
 import {skills, battle} from 'pages:settings';
+
+startLanguage();
 
 function trackDownloads() {
   const received = new Map(), sw = navigator.serviceWorker;

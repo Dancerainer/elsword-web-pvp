@@ -12,6 +12,9 @@ const privateFile = /(?:^|\/)(?:\.env(?:\..+)?|server-config\.json|dev-account\.
 const userDirectory = /\b[a-z]:[\\/]+Users[\\/]+[^\\/\s"']+|(?:^|["'\s])\/(?:home|Users)\/[^/\s]+\//im;
 const privateKey = /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/;
 const visibleSource = /^(?:apps|packages|config)\/|\.(?:md|txt|html)$/i;
+// Only structured translation tables may contain localized copy. Keys, executable
+// code, documentation and all other public files retain the English source rule.
+const localeFile = /^apps\/web\/locales\/(?:languages|ui|terms|skills|names|descriptions|effects)\.json$/;
 const han = /\p{Script=Han}/u;
 const visibleText = text => text.replace(/\\u([0-9a-f]{4})|\\u\{([0-9a-f]{1,6})\}/gi, (literal, short, long) => {
   const code = Number.parseInt(short ?? long, 16);
@@ -36,6 +39,16 @@ for (const path of paths) {
   const text = await readFile(file, 'utf8');
   if (userDirectory.test(text)) violations.push(`${path} contains an absolute home directory`);
   if (privateKey.test(text)) violations.push(`${path} contains a private key`);
+  if (localeFile.test(path)) {
+    const table = JSON.parse(text);
+    for (const [key, values] of Object.entries(table)) {
+      const valid = path.endsWith('/languages.json')
+        ? ['en','ko','zh-CN','ja'].includes(key) && typeof values === 'string'
+        : Array.isArray(values) && values.length === 3 && values.every(v => typeof v === 'string' && v.trim());
+      if (han.test(visibleText(key)) || !valid) violations.push(path + ' has an invalid translation entry for ' + key);
+    }
+    continue;
+  }
   if (han.test(text) || visibleSource.test(path) && han.test(visibleText(text))) violations.push(`${path} contains Chinese text`);
 }
 
@@ -43,5 +56,5 @@ if (violations.length) {
   console.error(violations.join('\n'));
   process.exitCode = 1;
 } else {
-  console.log(`Checked ${paths.length} tracked paths for private files, local home directories, keys and English display text.`);
+  console.log(`Checked ${paths.length} tracked paths for private files, local home directories, keys and isolated translation tables.`);
 }

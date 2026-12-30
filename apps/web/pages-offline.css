@@ -37,9 +37,11 @@
 }
 /* Only the recovery panel should offer actions or announce a failed launch. */
 #app:has(> .lobby-entry-error) :is(#startup, .workbench .offline-guide, .load-error) { display: none }
-@media (max-width: 1120px) {
+.download-short { display: none }
+@media (max-width: 1240px) {
   .workbench-header .offline-guide { font-size: 11px; gap: 8px }
-  .workbench-header .offline-guide .offline-detail { display: none }
+  .workbench-header .download-full { display: none }
+  .workbench-header .download-short { display: inline }
 }
 @media (max-width: 900px) {
   .lobby-shell .workbench-header { gap: 8px }
@@ -48,5 +50,6 @@
 }
 @media (max-width: 560px) {
   .lobby-shell .workbench-header strong { display: none }
-  .match-loading-content .offline-detail { display: none }
+  .match-loading-content .download-full { display: none }
+  .match-loading-content .download-short { display: inline }
 }

@@ -45,6 +45,18 @@ try {
   }
   await lobby();
   console.log('Lobby ready in ' + (Date.now() - start) + ' ms');
+  const language = page.locator('#language-picker');
+  assert.equal(await language.locator('option').count(), 4);
+  const opponent = page.locator('[data-action=sparring-opponent]');
+  const selectedOpponent = await opponent.inputValue();
+  const firstLabel = await launch.innerText();
+  for (const code of ['ko','zh-CN','ja','en']) {
+    await language.selectOption(code);
+    assert.equal(await page.locator('html').getAttribute('lang'), code);
+    assert.equal(await opponent.inputValue(), selectedOpponent);
+    assert.equal((await launch.innerText()) === firstLabel, code === 'en');
+    assert.equal(await page.locator('[data-feedback]').count(), 1);
+  }
   const portraits = page.locator('.online-lobby button[data-profession-id]');
   assert.equal(await portraits.count(), 12);
   assert.equal(await page.locator('.online-lobby button[data-profession-id]:disabled').count(), 9);
@@ -82,7 +94,16 @@ try {
     assert.deepEqual(await state.jsonValue(), {player, rival, map:stage});
     console.log(player + ' vs ' + rival + ' at ' + stage + ' ready in ' + (Date.now() - before) + ' ms');
     assert.equal(await page.locator('a[data-offline-client]:visible, a[data-feedback]:visible').count(), 0);
-    await page.locator('#lobby').click();
+    const frame = await page.evaluate(() => window.webPvpWorkbench.renderSnapshot().frame);
+    const back = page.locator('#lobby');
+    const original = await back.innerText();
+    await language.selectOption(stage === roof ? 'ko' : 'ja');
+    assert.notEqual(await back.innerText(), original);
+    await page.waitForFunction(before => window.webPvpWorkbench.renderSnapshot().frame > before, frame);
+    await back.click();
+    await page.waitForSelector('button[data-action=sparring]');
+    assert.equal(await language.inputValue(), stage === roof ? 'ko' : 'ja');
+    await language.selectOption('en');
     await lobby();
   }
   assert.deepEqual(failures, []);

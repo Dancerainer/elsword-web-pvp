@@ -6,6 +6,10 @@ web pvp is a browser-based reconstruction of arena combat from the North America
 
 [Open the 1v1 practice lobby](https://dancerainer.github.io/elsword-web-pvp/) on a computer with a keyboard and WebGL 2. Choose Lord Knight (LK), Reckless Fist (RF) or Grand Master (GM), pick an AI opponent and select Wally’s Castle Rooftop or Wally’s Castle Center. The other nine portraits are disabled. Both fighters use their class costumes.
 
+Choose **English**, **Korean**, **Simplified Chinese** or **Japanese** in the language menu at the top right. You can switch during a match without reloading. The browser remembers your choice when local storage is available. The [Windows desktop client](https://github.com/Dancerainer/elsword-web-pvp/releases/latest) has the same menu in its top bar, starting at the server selection screen.
+
+The [class and map glossary](docs/I18N_NAMES.md) and [skill glossary](docs/I18N_SKILLS.md) explain which names we could verify with regional publishers. Skill summaries are project translations. Switch to English to review the original descriptions. Names entered by players, key codes and combat values stay unchanged.
+
 Use **Skill setup** and **Key bindings** to customize your fighter. Preferences stay in this browser. The lobby starts loading the battle engine, selected fighters and arena in the background. Change either fighter or map to redirect the queue. You can start immediately or wait for **Battle resources ready**. The browser reuses verified files across matches when storage is available. If your browser requests reduced data usage, loading waits for you to start. Allow service workers and use a current browser. Gameplay runs locally without an account or a game server.
 
 [Send feedback or report a bug](https://docs.google.com/forms/d/e/1FAIpQLSeEGxYqDK1gMJlkl_F1KJbBeBFEuHdgsMGzW2dlnx0l3YcGVw/viewform?hl=en) about AI sparring, a class or the game in general. Only the issue type is required. You can include a screenshot link and a contact email if you like.

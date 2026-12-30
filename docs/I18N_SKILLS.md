@@ -1,0 +1,17 @@
+# Skill names in the language selector
+
+[The skill name table](../apps/web/locales/skills.json) covers all 318 IDs in the [English display catalog](../packages/localization/skill-text.json). Each entry lists the Korean, Simplified Chinese and Japanese names, in that order. The 239 English keys preserve the original spelling, including the misspelled enhanced `Explsive Fist` label. Strip color tags and the bracketed enhancement marker, then collapse whitespace before lookup. The word “Enhanced” in a passive name such as Enhanced Agility belongs to the name.
+
+Eight `#<skill ID>` keys distinguish Elesis from Elsword where both share an English name. Prefer a matching ID key when an ID is available. For example, Elsword and Elesis have separate regional names for Spiral Blast. This display table has no role in choosing combat actions, costs or effects.
+
+## Evidence and limits
+
+The North American build supplies the skill identities. Regional publishers sometimes changed class trees, skill names or effects after 2016. The links below document terminology. A modern balance change in those references does not change the simulation.
+
+| Language | Publisher references used for matching names | Additional coverage |
+| --- | --- | --- |
+| Korean | [Nexon balance notes](https://elsword.nexon.com/News/Notice/View?n4ArticleSN=148303) and [Nexon couple guide](https://elsword.nexon.com/Info/Guide/View?n4ArticleSN=36) | [Player-maintained skill index on Nexon](https://m.elsword.nexon.com/community/strategy/90742) for period spellings and retired skills |
+| Simplified Chinese | Official character and system guides for [Elsword](https://els.ztgame.com/game/m_00c-1582-0018e-796354.shtml?ms=396&mt=398), [Raven](https://els.ztgame.com/game/m_000-1582-001a2-798686.shtml?mf=418&ms=414&mt=415), [Elesis](https://els.ztgame.com/game/m_000-1582-001cf-877583.shtml?ms=457&mt=463), [Add](https://els.ztgame.com/game/m_000-1582-001d4-878322.shtml?mf=468&ms=464&mt=465) | Earlier Chinese display overlays, community regional names and project translations for missing or ambiguous entries |
+| Japanese | [Skill adjustments](https://jp.elsword.com/information/view/15547), [balance changes](https://jp.elsword.com/Information/View/14725?category=Information) and [earlier skill revisions](https://jp.elsword.com/Information/View/1162) | [Season 3 community skill trees](https://wikiwiki.jp/ersword/) for historical names, including passives and hyper actives |
+
+The project does not claim official approval or verified 2016 regional wording throughout. Examples of secondary sources include the Japanese Season 3 [Lord Knight](https://wikiwiki.jp/ersword/%E3%82%A8%E3%83%AB%E3%82%B9/%E3%82%BD%E3%83%BC%E3%83%89%E3%83%8A%E3%82%A4%E3%83%88/%E3%83%AD%E3%83%BC%E3%83%89%E3%83%8A%E3%82%A4%E3%83%88/%E3%82%B7%E3%83%BC%E3%82%BA%E3%83%B33) and [Reckless Fist](https://wikiwiki.jp/ersword/%E3%83%AC%E3%82%A4%E3%83%B4%E3%83%B3/%E3%82%AA%E3%83%BC%E3%83%90%E3%83%BC%E3%83%86%E3%82%A4%E3%82%AB%E3%83%BC/%E3%83%AC%E3%83%83%E3%82%AF%E3%83%AC%E3%82%B9%E3%83%95%E3%82%A3%E3%82%B9%E3%83%88/%E3%82%B7%E3%83%BC%E3%82%BA%E3%83%B33) tables. Where regional wording could not be established, the project supplies a translation. The Chinese titles for older skills such as Sonic Assault and Shade Scratch are examples. Descriptive summaries are project text based on the local English skill declarations and project-specific exceptions.

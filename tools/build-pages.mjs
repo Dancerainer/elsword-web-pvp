@@ -1,3 +1,4 @@
+import languages from '../apps/web/locales/languages.json' with {type:'json'};
 import {build, transform} from 'esbuild';
 import {readFile, writeFile, mkdir, rm} from 'node:fs/promises';
 import path from 'node:path';
@@ -42,8 +43,8 @@ export async function bundlePages(registry) {
         SPARRING_PROFESSIONS.map(id => [id, metadata.professions[id]]))}), loader:'json'
     }));
   }}];
-  const base = {plugins, bundle:true, target:'es2022', minify:true, preserveSymlinks:true, legalComments:'eof'};
-  const styles = await Promise.all([...webStyles, 'pages-offline.css'].map(name => readFile(web(name), 'utf8')));
+  const base = {plugins, bundle:true, charset:'utf8', target:'es2022', minify:true, preserveSymlinks:true, legalComments:'eof'};
+  const styles = await Promise.all([...webStyles, 'pages-offline.css', 'language.css'].map(name => readFile(web(name), 'utf8')));
   const {code} = await transform(styles.join('\n'), {loader:'css', minify:true});
   const style = 'app-' + sha256(code).slice(0, 16) + '.css';
   await writeFile(path.join(outdir, style), code);
@@ -67,7 +68,7 @@ export async function bundlePages(registry) {
   const guide = links => `<div class="offline-guide">
 <span class="offline-help">Trouble loading? Try the full offline client.</span>
 ${links}
-<span>Download <b>Desktop client</b><span class="offline-detail"> (Windows x64), extract the ZIP</span> and select <b>Offline practice</b>.</span>
+<span class="download-guide"><span class="download-full">Download Desktop client (Windows x64), extract the ZIP and select Offline practice.</span><span class="download-short">Download Desktop client and select Offline practice.</span></span>
 </div>`;
   const html = `<!doctype html>
 <html lang="en"><head>
@@ -84,6 +85,7 @@ ${links}
 </head><body>
 <template id="offline-guide">${guide(release)}</template>
 <template id="lobby-guide">${guide(`<span class="lobby-links">${release} ${feedback}</span>`)}</template>
+<select id="language-picker" aria-label="Language" translate="no"><option value="" selected disabled>Language</option>${Object.entries(languages).map(([code,name]) => '<option lang="' + code + '" value="' + code + '">' + name + '</option>').join('')}</select>
 <div id="app"><div id="startup"><span role="status">Opening AI Sparring…</span><noscript>Enable JavaScript to play in your browser.</noscript>${guide(release)}</div></div>
 <script type="module" src="./${boot}" onerror="document.querySelector('#startup [role=status]').textContent='Could not load AI Sparring. Reload to retry.'"></script></body></html>\n`;
   await writeFile(path.join(outdir, 'index.html'), html);

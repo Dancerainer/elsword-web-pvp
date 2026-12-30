@@ -23,6 +23,18 @@ function log(message) { try { fs.appendFileSync(logFile, new Date().toISOString(
 
 let window, game, local, controller, startup, closing = false, confirming = false;
 let state = { phase:'starting', title:'Starting', message:'Checking the client version.', busy:true, hasGame:false };
+const preloadRoot = app.isPackaged ? __dirname : path.resolve(__dirname,'../../runtime/desktop-preloads');
+const languageFile = path.join(DATA,'language.json');
+const supported = new Set(['en','ko','zh-CN','ja']);
+let language = 'en';
+try {
+  const saved = JSON.parse(fs.readFileSync(languageFile,'utf8'));
+  if (supported.has(saved)) language = saved;
+} catch { /* First run or an unreadable preference. */ }
+const strings = require(app.isPackaged ? './ui.json' : '../web/locales/ui.json');
+function localized(text) {
+  return strings[text]?.[['ko','zh-CN','ja'].indexOf(language)] ?? text;
+}
 const preferenceFile=path.join(DATA,'preferred-server.json');
 function preferredServer(){
   try{return manualServerOrigin(JSON.parse(fs.readFileSync(preferenceFile,'utf8')).origin);}
@@ -60,8 +72,8 @@ async function confirmAction(message, button) {
   if (confirming || closing) return false;
   confirming = true;
   try {
-    const result = await dialog.showMessageBox(window, { type:'question', title:'web pvp client', message,
-      buttons:[button,'Cancel'], defaultId:1, cancelId:1, noLink:true });
+    const result = await dialog.showMessageBox(window, { type:'question', title:'web pvp client', message:localized(message),
+      buttons:[localized(button),localized('Cancel')], defaultId:1, cancelId:1, noLink:true });
     return result.response === 0;
   } finally { confirming = false; }
 }
@@ -111,11 +123,12 @@ async function openGame() {
   scopedSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
   scopedSession.setPermissionCheckHandler(()=>false);
   const origin = 'http://127.0.0.1:' + local.server.address().port;
-  const view = new WebContentsView({ webPreferences:{ preload:path.join(__dirname,'game-preload.cjs'),
+  const view = new WebContentsView({ webPreferences:{ preload:path.join(preloadRoot,'game-preload.cjs'),
     partition:activePartition, sandbox:true, contextIsolation:true, nodeIntegration:false, backgroundThrottling:false } });
   game = view; window.contentView.addChildView(view); layout();
   const contents = view.webContents;
   configureKeys(contents);
+  contents.on('dom-ready', () => contents.send('display:language',language));
   contents.setWindowOpenHandler(() => ({action:'deny'}));
   contents.on('will-navigate', (event,url) => {
     if(url===origin+'/offline'&&activePartition!=='persist:offline-practice'){
@@ -251,7 +264,7 @@ else {
   app.on('second-instance', (_event,_argv,_cwd,data) => {
     if (!window) return;
     if (window.isMinimized()) window.restore(); window.show(); window.focus();
-    if (data?.contentRoot !== ROOT) void dialog.showMessageBox(window,{type:'info',title:'Client already running',message:'A client from another folder is already running. Close its window before starting this copy.',detail:app.isPackaged?path.dirname(process.execPath):ROOT});
+    if (data?.contentRoot !== ROOT) void dialog.showMessageBox(window,{type:'info',title:localized('Client already running'),message:localized('A client from another folder is already running. Close its window before starting this copy.'),detail:app.isPackaged?path.dirname(process.execPath):ROOT});
   });
   app.on('before-quit', event => { event.preventDefault(); void shutdown(); });
   app.on('window-all-closed', () => app.quit());
@@ -271,8 +284,19 @@ else {
     } catch (error) { log('Program icon unavailable: '+error.message); }
     window = new BrowserWindow({title:'web pvp client',icon:programIcon,width:1340,height:850,minWidth:960,minHeight:600,
       show:false,backgroundColor:'#11151d',autoHideMenuBar:true,
-      webPreferences:{preload:path.join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+      webPreferences:{preload:path.join(preloadRoot,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
     configureKeys(window.webContents);
+    window.webContents.on('dom-ready', () => window.webContents.send('display:language',language));
+    ipcMain.on('launcher:language', (event,code) => {
+      if (!shellSender(event,window.webContents,shellPath) || !supported.has(code)) return;
+      language = code;
+      try { fs.writeFileSync(languageFile,JSON.stringify(code)); }
+      catch { log('Unable to save the language preference.'); }
+      if (game && !game.webContents.isDestroyed()) {
+        game.webContents.send('display:language',code);
+        game.webContents.focus();
+      }
+    });
     window.webContents.setWindowOpenHandler(() => ({action:'deny'}));
     window.webContents.on('will-navigate', event => event.preventDefault());
     const gameSession = session.fromPartition('persist:game');
