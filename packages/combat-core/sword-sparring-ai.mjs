@@ -13,6 +13,7 @@ import {createBendFeint} from './sword-sparring-bend-feint.mjs';
 import {createGmStairReturn} from './sparring-paid-escape.mjs';
 import {createGmRollIntercept} from './gm-sparring-roll-intercept.mjs';
 import {gmRedPressure} from './gm-sparring-red-pressure.mjs';
+import {createLkDrillHops} from './lk-sparring-drill-hops.mjs';
 import {lkRedRoll} from './lk-sparring-red-roll.mjs';
 import {createLkBladeReset} from './lk-sparring-blade-reset.mjs';
 import {createLkDrillClimb,lkHopFallingDrill} from './lk-sparring-drill-climb.mjs';
@@ -2365,6 +2366,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
   const lord = professionId === 'LK';
   const swordFlow=createSwordFlow(lord,cast);
   const bladeReset=lord?createLkBladeReset():null;
+  const drillHops=lord ? createLkDrillHops() : null;
   const drillClimb=lord ? createLkDrillClimb() : null;
   const turnSlash = lord ? createLkTurnSlash(slotFor) : null;
   const redJabExit = lord ? null : createGmRedJabExit();
@@ -2529,6 +2531,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
 
   function reset() {
     bladeReset?.reset();
+    drillHops?.reset();
     drillClimb?.reset();
     ravenGuardCross?.reset();
     risingGuardCatch?.reset();
@@ -6836,6 +6839,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     if (lord) held=lkFrozenAirFinish(self,opponent,map,previous,held,cast)??held;
     held=armorLift?.keys(self,opponent,map,frame,previous,events)??held;
     held=bladeReset?.keys(self,opponent,map,frame,previous,held,events,cast)??held;
+    held=drillHops?.keys(self,opponent,map,frame,previous,held)??held;
     if (lord) held=lkRedRoll(self,opponent,map,held,events,cast)??held;
     const pressed=held.filter(key=>!previous.includes(key));
     const released=previous.filter(key=>!held.includes(key));

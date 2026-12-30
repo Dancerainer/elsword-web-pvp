@@ -9,7 +9,7 @@ import {createOpeners} from './sparring-openers.mjs';
 import {createPressure} from './sparring-pressure.mjs';
 
 export {createSparringInputRecorder} from './sparring-input-replay.mjs';
-export const SPARRING_POLICY_VERSION = 'class-sparring-v5.510';
+export const SPARRING_POLICY_VERSION = 'class-sparring-v5.511';
 
 function requireSparringProfession(id) {
   if (!SPARRING_PROFESSIONS.includes(id)) throw new RangeError('AI sparring supports LK, RF and GM');
