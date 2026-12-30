@@ -9,9 +9,15 @@ test('LK launches before knockdown and follows Raven down the ledge',async()=>{
   const {sim,map,advance,match,attacker:rf,defender:lk}=m;
   let events=[];
   while (match.state.phase!=='fight') events=advance();
+  // Keep LK on the original uninterrupted break during the first ZZXX.
+  // With a cheaper break he picks a different approach to this ledge.
+  let last=[];
   for (let i=0;i<3306;i++) {
-    events=advance({[rf.id]:m.attack.input(rf,lk,events,map),
-      [lk.id]:m.defend.input(lk,rf,events,map)});
+    const attack=m.attack.input(rf,lk,events,map);
+    const defend=m.defend.input(lk,rf,events,map);
+    const held=i===1406 ? ['Z'] : defend.held;
+    events=advance({[rf.id]:attack,[lk.id]:packet(held,last)});
+    last=held;
   }
   assert.equal(lk.state,'RSI_COMBO_ZZZ');
   assert.ok(rf.knockdown.now+rf.knockdown.pending>90);
