@@ -1,3 +1,4 @@
+import {createSlopeContest} from './sparring-slope-contest.mjs';
 import {springRoute} from './gm-sparring-spring-escape.mjs';
 import {protection,retreatArc} from './sparring-armor-standoff.mjs';
 import {clearDropDeck,normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
@@ -134,8 +135,9 @@ function passBelow(plan,self,foe,frame,previous) {
 }
 
 export function createPressure({skillAvailability}) {
+  const slope=createSlopeContest();
   let cut, escape, retry, wait, last, lastHit, turn;
-  function reset() { cut=escape=null;retry=wait=turn=0;last=lastHit=-Infinity; }
+  function reset() { slope.reset();cut=escape=null;retry=wait=turn=0;last=lastHit=-Infinity; }
   reset();
   function follow(self,foe,frame,previous,held) {
     const age=frame-cut.start;
@@ -179,6 +181,9 @@ export function createPressure({skillAvailability}) {
       !self.buffControls?.dashBlock && !self.buffControls?.attackBlock && dz<42;
     // Shadow Step is a live escape. Read the exit before chasing its old direction.
     wait=free && !foe.state.startsWith('RSI_SHADOW_STEP') && still(self) && !held.length && Math.abs(self.vx)<3 ? wait+1 : 0;
+    const rush=slope.keys(self,foe,map,frame,previous,held,wait,
+      skill=>reserveCast(self,skill,skillAvailability,previous));
+    if (rush!==null) return rush;
     if (escape) {
       const move=opener===null && held.every(movement) && passBelow(escape,self,foe,frame,previous);
       if (move) return move;

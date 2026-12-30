@@ -19,7 +19,7 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.500
+## Sparring behavior in 5.501
 
 The directions below assume the fighter faces right. Reverse left and right when facing left.
 
@@ -27,6 +27,14 @@ The directions below assume the fighter faces right. Reverse left and right when
 * **Closing distance.** On a clear lane the AI can use a short jump slash (`8Z2` or `82Z`) or a longer approach (`8664Z2` or `66846Z2`). A landing attack depends on actual contact. RF checks for a wall before carrying an opponent with `66ZX`. LK can use a dash push, a longer X string or Mortal Blow when the opponent is in reach and enough MP remains for a Mana Break.
 * **Armor.** The AI compares remaining armor time and health before trading. Against expiring armor it can cover the last frames with a special or extend its own protection with an armored attack. If only the opponent has lasting armor, the AI looks for a retreat.
 * **Way of the Sword.** LK and GM favor X attacks on eligible approaches to build Vitality or Gale. They can follow confirmed heavy hits with a low-cost cancel, protect a confirmed screen-stop pickup, and use X to conserve an active blue gauge. They consider Mana Break earlier while blue is active. When blue expires they allow a red cycle. In the current simulation an incoming hit can drain LK's active Vitality, while GM's active Gale does not lose points from that hit.
+
+### Armor on slopes and pressure at a bend
+
+When both knights have armor, a short slope between two ledges can still be a running lane. LK and GM check the floor links, remaining armor, HP and break reserve. A favorable trade can start with a single dash Z. On a close uphill exchange, GM can answer with short jabs and use Critical Dive against longer armor when enough MP remains for a break. At a disadvantage they can leave the edge if the lower deck provides a clear landing and room to run.
+
+On an outside bend, a fighter can reverse a dash jump during the opponent's knockdown to reach a higher ledge. The controller checks the two endpoints in depth as well as height. When the opponent is already above, the AI can follow a connected lower curve into range before choosing an attack. See the [slope and bend scenarios](../tests/sparring/sparring-slope-contest.test.mjs).
+
+At a downhill lip, RF can meet a close descending dash jump with an early `82Z`, land, and continue into `ZZXX`. Against a rising slope, GM can switch from the second dash jump Z to X to keep a grounded opponent standing for the next string. The [RF lip](../tests/sparring/rf-sparring-lip-catch.test.mjs) and [GM crest](../tests/sparring/gm-sparring-slope-confirm.test.mjs) tests check these timings against repeated escape inputs.
 
 ### Catching across a change of height
 

@@ -1,6 +1,8 @@
 import {normalFloor,joinedFloor} from './sparring-lane-navigation.mjs';
 
 const forward=dir=>dir>0?'RIGHT':'LEFT';
+const strikeFor=route=>route==='lip'?'RSI_JUMP_COMBO_Z':
+  route==='crest'?'RSI_DASH_JUMP_COMBO_Z':'RSI_DASH_COMBO_X';
 
 function frozen(self,foe) {
   return self.awakening?.remaining>0 && !self.worldStop && !self.hitStop && !self.inputLock &&
@@ -19,6 +21,21 @@ function approach(self,foe,map) {
   const ramp=map?.lines?.find(l=>l.lineId===self.lineId);
   if (!normalFloor(ramp) || Math.abs(ramp.start[2]-ramp.end[2])>20) return null;
   const grade=dir*(ramp.end[1]-ramp.start[1])/(ramp.end[0]-ramp.start[0]);
+  // A descending knight just beyond a flat lip is already in reach
+  // on the first rising slash. At greater height the landing jab can
+  // hit too soon for the second slash to continue the stagger.
+  if (Math.abs(grade)<.01 && self.state==='RSI_WAIT' && !self.canNotJumpTime &&
+      !self.buffControls?.jumpBlock && foe.professionId==='LK' && !foe.grounded &&
+      foe.state==='RSI_DASH_JUMP' && foe.vx*dir>0 && foe.vy<0 && foe.worldStop*60>=20 &&
+      gap>=60 && gap<=115 && rise>=160 && rise<=191) {
+    const slope=joinedFloor(map,ramp,dir);
+    const edge=(dir>0?ramp.end:ramp.start)[0];
+    if (slope && slope.lineId===foe.lastTouchLineId && (edge-self.x)*dir<=35 &&
+        Math.abs(slope.start[2]-slope.end[2])<=20) {
+      const downhill=dir*(slope.start[1]-slope.end[1])/(slope.end[0]-slope.start[0]);
+      if (downhill>=.1 && downhill<=.4) return 'lip';
+    }
+  }
   if (Math.abs(grade)>.4 || Math.abs(grade)<.1) return null;
   const deck=joinedFloor(map,ramp,dir);
   if (!deck || Math.abs(deck.end[1]-deck.start[1])>4 || Math.abs(deck.end[2]-deck.start[2])>15) return null;
@@ -37,7 +54,7 @@ export function createRampCatch() {
   function reset() {plan=null;return null;}
   function confirmed(self,foe,tick,events) {
     if (!plan?.swing || plan.target!==foe.id || tick!==plan.tick+1) return false;
-    const strike=plan.route==='crest'?'RSI_DASH_JUMP_COMBO_Z':'RSI_DASH_COMBO_X';
+    const strike=strikeFor(plan.route);
     if (self.state!==strike || !events.some(e=>e.type==='hit' && e.actorId===self.id &&
         e.targetId===foe.id && e.origin?.state===strike && e.amount>0 && !e.countered && !e.guarded))
       return false;
@@ -53,8 +70,16 @@ export function createRampCatch() {
           foe.invincible || foe.forceInvincible>0 || foe.superArmor || foe.manaBreak?.pendingDown ||
           foe.knockdown?.activated || gap<0 || gap>485 || Math.abs(foe.z-self.z)>25) return reset();
       p.tick=tick;
-      const air=p.route==='crest',strike=air?'RSI_DASH_JUMP_COMBO_Z':'RSI_DASH_COMBO_X';
+      const air=p.route!=='downhill',strike=strikeFor(p.route);
       if (self.state===strike && (p.hit || frozen(self,foe) || self.hitStop)) return air?['DOWN']:[];
+      if (p.route==='lip') {
+        // The jab reaches a falling target several frames after landing.
+        const jab=p.hit && self.grounded && self.state==='RSI_JUMP_LANDING' && gap<=130 &&
+          foe.state==='RSI_DAMAGE_AIR_SMALL' && foe.vy<0 && foe.y-self.y<=235 &&
+          !self.canNotAttackTime && !previous.includes('Z');
+        reset();
+        return jab ? ['Z'] : null;
+      }
       if (!p.hit || !self.grounded || !['RSI_WAIT','RSI_DASH_JUMP_LANDING'].includes(self.state) ||
           !foe.state.startsWith('RSI_DAMAGE_') || gap>370 || Math.abs(foe.y-self.y)>110) return reset();
       return self.canNotAttackTime || previous.includes('Z') ? [] : ['Z'];
@@ -69,6 +94,14 @@ export function createRampCatch() {
     }
     plan.tick=tick;
     const f=forward(plan.dir),gap=(foe.x-self.x)*plan.dir;
+    if (plan.route==='lip') {
+      if (tick-plan.start>5 || gap<35 || gap>140 || self.buffControls?.jumpBlock) return reset();
+      if (self.grounded && !self.canNotJumpTime && ['RSI_WAIT','RSI_WALK'].includes(self.state))
+        return [f,'UP'];
+      if (self.state!=='RSI_JUMP_UP' || self.vy<=0 || previous.includes('Z')) return reset();
+      plan.swing=tick;
+      return ['DOWN','Z'];
+    }
     if (plan.jump!=null) {
       // Approach the crest with momentum, then brake the instant the
       // first slash is accepted. Leave the grounded confirm to the combo.

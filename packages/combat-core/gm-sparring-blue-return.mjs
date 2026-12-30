@@ -1,15 +1,37 @@
-import {normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
+import {joinedFloor,normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
+
+// Finishing dash jump ZZZ knocks a grounded target down. At the crest,
+// follow the second hit with X while still airborne. The flat deck leaves
+// room to walk into ZZZZ and cut the launch with a falling X.
+function crestConfirm(self,foe,map,previous,held) {
+  if (self.state!=='ESI_DASH_JUMP_COMBO_ZZ' || !held.includes('Z') || previous.includes('X') ||
+      self.wayOfSword?.state!==1 || self.vy>=0 || foe.facing!==self.facing || !foe.grounded ||
+      foe.state!=='RSI_DAMAGE_SMALL_BACK' || foe.animationTime>.05 || foe.hitStop ||
+      foe.worldStop || foe.lineId!==self.lastTouchLineId || foe.knockdown?.now>20) return null;
+  const dir=self.facing,gap=(foe.x-self.x)*dir,height=self.y-foe.y;
+  if (gap<60 || gap>100 || height<65 || height>105) return null;
+  const ramp=map.lines.find(l=>l.lineId===foe.lineId);
+  if (!normalFloor(ramp)) return null;
+  const crest=ramp[dir>0?'end':'start'],base=ramp[dir>0?'start':'end'];
+  if (crest[1]<=base[1] || Math.abs(crest[0]-foe.x)>30) return null;
+  const deck=joinedFloor(map,ramp,dir);
+  if (deck && Math.abs(deck.end[1]-deck.start[1])<5 && deck.end[0]-deck.start[0]>=400)
+    return ['X'];
+  return null;
+}
 
 // The first hit from neutral sets the gauge direction. Once GM has
 // already banked red, throwing X at a falling opponent earns very little.
 export function gmBlueReturn(self,foe,map,previous,held) {
-  if (foe.professionId!=='RF' || !self.grounded || self.lineId==null ||
+  if (foe.professionId!=='RF' ||
       self.skillId!=null || self.hitStop || self.worldStop || self.inputLock ||
       self.buffControls?.inputBlock || self.buffControls?.attackBlock ||
       self.manaBreak?.pendingDown || self.hp<=0 || foe.hp<=0 || foe.skillId!=null ||
       foe.superArmor || foe.invincible || foe.forceInvincible>0 ||
       foe.knockdown?.activated || foe.manaBreak?.active || foe.manaBreak?.pendingDown ||
       Math.abs(self.z-foe.z)>20 || !map?.lines) return null;
+  if (!self.grounded) return crestConfirm(self,foe,map,previous,held);
+  if (self.lineId==null) return null;
   const face=self.facing,dx=(foe.x-self.x)*face,height=foe.y-self.y;
   const floor=map.lines.find(l=>l.lineId===self.lineId);
   if (!normalFloor(floor)) return null;
