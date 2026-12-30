@@ -25,9 +25,15 @@ test('RF reaches the low falling LK on a refill and a higher runner on a fresh s
       records.push(active);
     }
     if(active) active.inputs.push(x);
-    prior=y.held;
+    // Replay the late defensive press during the first freeze. The
+    // current LK breaks on ZZXX and never sets up the second approach.
+    // The live early hold has its own air-refill regression.
+    const wait=active && !active.higher && !active.hits.length && frozen &&
+      rf.state==='RSI_DASH_JUMP_COMBO_Z' && lk.state==='RSI_JUMP_DOWN';
+    const defense=packet(wait?y.held.filter(k=>k!=='Z'):y.held,prior);
+    prior=defense.held;
     previous=x.held;
-    events=advance({[rf.id]:x,[lk.id]:y});
+    events=advance({[rf.id]:x,[lk.id]:defense});
     for(const e of events) {
       if(e.actorId===rf.id && ['reawakenCoreRefill','awakeningStarted'].includes(e.type))
         previousStop=e.type;

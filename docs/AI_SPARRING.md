@@ -19,13 +19,14 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.509
+## Sparring behavior in 5.510
 
 ### What changed in this build
 
 * **RF after a Mana Break.** When LK pays for a break on a high platform and RF is at the wall below, RF checks Iron Body, Awakening, headroom and the next landing. If Iron Body is on cooldown, RF can reverse a dash jump onto an intermediate shelf, jump again and catch a descending LK with Z. A held Down speeds up the landing before Z, ZZ.
 * **RF against an armored chase.** If Iron Body is ready, RF can cross underneath on a long clear floor. Short dash jumps use Up immediately after the downward input. After crossing, RF lets the jump rise to clear the low attack lane. With two suitable shelves at the far wall, RF can climb and reverse overhead while the armor runs down.
 * **RF during a screen stop.** A low falling target and a runner on the next shelf need different jump timing. RF checks who caused the freeze and the floor beyond the catch before committing to dash jump Z. The follow-up uses normal attacks. These checks also apply to an Awakening that refills the core.
+* **LK defending Vitality.** If RF freezes a falling LK and commits to a rising dash jump Z from the same floor, LK can begin the break input before the first hit. The [airborne break test](../tests/sparring/lk-sparring-air-refill.test.mjs) varies the distance and the timing of the landing jab. Delaying the jab can raise the cost even when LK escapes on the same attack.
 * **LK and GM after blue.** At low health LK can confirm a landing Z into a 15 MP Roll to complete Destruction, then turn for dash Z. GM can walk after Critical Dive and use ZZ, falling X and a landing jab across a ledge. The route needs an overlapping lower floor and room to continue.
 * **RF under pressure.** RF can start a hold during the second hit of Critical Dive with a single break available. With high health and enough MP for two breaks, RF can also keep Z held when a rising GM crosses a falling slash. A delayed jab can increase the cost of this choice.
 

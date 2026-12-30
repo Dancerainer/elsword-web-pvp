@@ -14,6 +14,24 @@ export function tappedJumpSlash(rf,lk,previous,input) {
   return packet(clash?[]:input.held,previous);
 }
 
+// Preserve the vertical takeoff from the earlier core-refill exchange.
+// The current RF pursues the falling target and wins the first touch,
+// so two later shelf and Vitality checks would never see their setup.
+export function replayVerticalRefill() {
+  let pending=false,previous=[],used=false;
+  return (rf,foe,events,input)=>{
+    if (!used && events.some(e=>e.type==='reawakenCoreRefill' && e.actorId===rf.id)) pending=true;
+    const jump=pending && rf.state==='RSI_WAIT' && rf.grounded &&
+      foe.state==='RSI_JUMP_DOWN' && foe.worldStop>0 &&
+      foe.sourceStopQueues?.world?.at(-1)?.sourceId===rf.id &&
+      input.held.length===1 && input.held[0]===(rf.facing>0?'RIGHT':'LEFT');
+    if (jump) {pending=false;used=true;}
+    const next=packet(jump?['UP']:input.held,previous);
+    previous=next.held;
+    return next;
+  };
+}
+
 // Restore one earlier tap when GM jumps up under a falling Raven.
 // Holding Z here now breaks on the fourth jab and ends the round
 // before the later Gale and frozen descent challenges are reached.

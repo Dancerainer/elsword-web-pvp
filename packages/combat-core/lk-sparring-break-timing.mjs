@@ -165,6 +165,19 @@ export function createLkBreakTiming() {
     if (self.mp<m.minimumCharge || (hp>.25 && self.wayOfSword?.state!==2 &&
         self.mp<self.mpMax*(hp>.55 ? .60 : .45))) return false;
     const gap=(self.x-foe.x)*foe.facing,rise=self.y-foe.y;
+    // A rising dash slash can reach a suspended knight before the
+    // Awakening stop expires. Start the hold on the committed swing.
+    // Waiting for damage can leave ZZXX just below the break threshold.
+    if (foe.state==='RSI_DASH_JUMP_COMBO_Z') {
+      const holding=m.holdIntent?.z>0;
+      return self.wayOfSword?.state===2 && self.worldStop>.20 && !self.hitStop &&
+        self.lastTouchLineId!=null && self.lastTouchLineId===foe.lastTouchLineId &&
+        self.facing===-foe.facing && !foe.grounded && foe.skillId==null &&
+        foe.awakening?.remaining>0 && !foe.worldStop && !foe.hitStop &&
+        foe.vx*foe.facing>=500 && foe.vy>100 && foe.vy<550 &&
+        gap>=(holding?95:155) && gap<=245 && rise>=-20 && rise<=55 &&
+        foe.animationTime>=.04 && foe.animationTime<=(holding ? .14 : .08);
+    }
     if (gap<=0 || gap>145) return false;
     if (foe.state==='RSI_HYPER_MODE')
       return foe.grounded && rise>=105 && rise<=235 && foe.animationTime>=.75;

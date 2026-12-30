@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {opening,packet,replayVerticalRefill} from './rf-sparring-recovery-fixture.mjs';
 import {createFallingSlash} from '../../packages/combat-core/rf-sparring-falling-slash.mjs';
 import {createCommandContacts} from './confirmed-inputs.mjs';
 
@@ -8,11 +8,12 @@ for (const job of ['GM','LK']) test('RF drops through a shelf to catch a retreat
   const knight=job==='LK';
   const {map,sim,match,advance,attacker:rf,defender:foe,attack,defend,policy}=
     await opening('sander-garpai-rock-pvp',knight?20111:20812,knight?['RF','LK']:['GM','RF'],knight?0:1,1,!knight);
+  const replay=replayVerticalRefill();
   let events=[],prior=[],frame=0;
   while (match.state.phase!=='fight') events=advance();
   for (;frame<6000 && match.state.phase==='fight';frame++) {
     const x=attack.input(rf,foe,events,map),y=defend.input(foe,rf,events,map);
-    events=advance({[rf.id]:x,[foe.id]:y});
+    events=advance({[rf.id]:knight?replay(rf,foe,events,x):x,[foe.id]:y});
     prior=y.held;
     if (rf.grounded && foe.grounded && rf.y-foe.y>220 && foe.facing===rf.facing &&
         events.some(e=>e.type==='worldStop' && e.actorId===rf.id)) break;

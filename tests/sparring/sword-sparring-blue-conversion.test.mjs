@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {opening,packet,replayVerticalRefill} from './rf-sparring-recovery-fixture.mjs';
 import {spendBlueOnConfirm} from '../../packages/combat-core/sword-sparring-flow.mjs';
 
 for (const [hero,scene,seed,pair,reverse,slot,id] of [
@@ -9,11 +9,12 @@ for (const [hero,scene,seed,pair,reverse,slot,id] of [
 ]) test(hero+' converts a third jab on a long lane with blue active and keeps a break',async()=>{
   const {sim,map,match,attacker:a,defender:b,advance,policy,attack,defend}=
     await opening(scene,seed,pair,1,1,reverse);
-  const lord=hero==='LK';
+  const lord=hero==='LK',replay=replayVerticalRefill();
   let e=[],prior=[],previous=[],ready,blue=false;
   while (match.state.phase!=='fight') e=advance();
   for (let t=0;t<4900 && match.state.phase==='fight';t++) {
-    const action=attack.input(a,b,e,map),defense=defend.input(b,a,e,map);
+    const action=attack.input(a,b,e,map),input=defend.input(b,a,e,map);
+    const defense=lord?replay(b,a,e,input):input;
     if (a.wayOfSword.state===2) blue=true;
     const third=lord?'RSI_COMBO_ZZZ':'ESI_COMBO_ZZZ';
     const active=sim.skillAvailability(a.id,slot);
