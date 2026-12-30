@@ -62,9 +62,11 @@ export async function bundlePages(registry) {
   }}]);
   await build({...base, entryPoints:[web('pages-worker.js')], format:'iife', outfile:path.join(outdir,'worker.js')});
   // The initial link must work even if the CSS, entry module or worker fails.
-  const guide = `<div class="offline-guide">
+  const release = `<a data-offline-client href="https://github.com/Dancerainer/elsword-web-pvp/releases/latest" target="_blank" rel="noopener noreferrer">Latest release ↗</a>`;
+  const feedback = `<a data-feedback href="https://docs.google.com/forms/d/e/1FAIpQLSeEGxYqDK1gMJlkl_F1KJbBeBFEuHdgsMGzW2dlnx0l3YcGVw/viewform?hl=en" target="_blank" rel="noopener noreferrer">Feedback ↗</a>`;
+  const guide = links => `<div class="offline-guide">
 <span class="offline-help">Trouble loading? Try the full offline client.</span>
-<a data-offline-client href="https://github.com/Dancerainer/elsword-web-pvp/releases/latest" target="_blank" rel="noopener noreferrer">Latest release ↗</a>
+${links}
 <span>Download <b>Desktop client</b><span class="offline-detail"> (Windows x64), extract the ZIP</span> and select <b>Offline practice</b>.</span>
 </div>`;
   const html = `<!doctype html>
@@ -80,8 +82,9 @@ export async function bundlePages(registry) {
 </style>
 <noscript><style>#startup [role=status]{display:none}</style></noscript>
 </head><body>
-<template id="offline-guide">${guide}</template>
-<div id="app"><div id="startup"><span role="status">Opening AI Sparring…</span><noscript>Enable JavaScript to play in your browser.</noscript>${guide}</div></div>
+<template id="offline-guide">${guide(release)}</template>
+<template id="lobby-guide">${guide(`<span class="lobby-links">${release} ${feedback}</span>`)}</template>
+<div id="app"><div id="startup"><span role="status">Opening AI Sparring…</span><noscript>Enable JavaScript to play in your browser.</noscript>${guide(release)}</div></div>
 <script type="module" src="./${boot}" onerror="document.querySelector('#startup [role=status]').textContent='Could not load AI Sparring. Reload to retry.'"></script></body></html>\n`;
   await writeFile(path.join(outdir, 'index.html'), html);
   console.log('Built AI Sparring in runtime/pages');

@@ -8,6 +8,8 @@ web pvp is a browser-based reconstruction of arena combat from the North America
 
 Use **Skill setup** and **Key bindings** to customize your fighter. Preferences stay in this browser. The lobby starts loading the battle engine, selected fighters and arena in the background. Change either fighter or map to redirect the queue. You can start immediately or wait for **Battle resources ready**. The browser reuses verified files across matches when storage is available. If your browser requests reduced data usage, loading waits for you to start. Allow service workers and use a current browser. Gameplay runs locally without an account or a game server.
 
+[Send feedback or report a bug](https://docs.google.com/forms/d/e/1FAIpQLSeEGxYqDK1gMJlkl_F1KJbBeBFEuHdgsMGzW2dlnx0l3YcGVw/viewform?hl=en) about AI sparring, a class or the game in general. Only the issue type is required. You can include a screenshot link and a contact email if you like.
+
 To build the static site, run `pnpm install --frozen-lockfile` and `pnpm run build:pages` with Node.js 24 and tar. This verifies the same published runtime as the desktop client. Serve `runtime/pages/` over HTTPS or localhost. The [Pages workflow](.github/workflows/pages.yml) publishes only that generated directory on relevant changes to main. The regular client retains the full roster and map pool.
 
 The [preload profile](contracts/pages-preload-v11.json) records the files requested during three default mirror matches in the browser. Other skill assets and sounds remain available on demand. To refresh these grouping hints after a runtime change, run `node tools/measure-pages-preload.mjs <site-url>` with Chrome installed or `CHROME_PATH` set. Rebuild to apply them.

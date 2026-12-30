@@ -35,9 +35,15 @@ try {
       return proof?.mode === 'lobby' && !proof.transitioning && !proof.onlineConnected &&
         document.querySelector('button[data-action=sparring]')?.disabled === false;
     }, null, {timeout:90000});
+    const header = page.locator('.workbench-header');
+    await checkGuide(header);
+    const feedback = header.locator('a[data-offline-client] + a[data-feedback]');
+    assert.ok(await feedback.isVisible());
+    assert.equal(await feedback.getAttribute('href'), 'https://docs.google.com/forms/d/e/1FAIpQLSeEGxYqDK1gMJlkl_F1KJbBeBFEuHdgsMGzW2dlnx0l3YcGVw/viewform?hl=en');
+    assert.equal(await feedback.getAttribute('target'), '_blank');
+    assert.equal(await feedback.getAttribute('rel'), 'noopener noreferrer');
   }
   await lobby();
-  await checkGuide(page.locator('.workbench-header'));
   console.log('Lobby ready in ' + (Date.now() - start) + ' ms');
   const portraits = page.locator('.online-lobby button[data-profession-id]');
   assert.equal(await portraits.count(), 12);
@@ -75,7 +81,7 @@ try {
     }, null, {timeout:240000});
     assert.deepEqual(await state.jsonValue(), {player, rival, map:stage});
     console.log(player + ' vs ' + rival + ' at ' + stage + ' ready in ' + (Date.now() - before) + ' ms');
-    assert.equal(await page.locator('a[data-offline-client]:visible').count(), 0);
+    assert.equal(await page.locator('a[data-offline-client]:visible, a[data-feedback]:visible').count(), 0);
     await page.locator('#lobby').click();
     await lobby();
   }
@@ -90,10 +96,12 @@ try {
       const panel = blocked.locator(javaScriptEnabled ? '.lobby-entry-error' : '#startup');
       await panel.waitFor({state:'visible'});
       await checkGuide(panel);
+      assert.equal(await panel.locator('a[data-feedback]').count(), 0);
     } finally {
       await blocked.close();
     }
   }
+  console.log('Lobby feedback verified on entry and after both matches');
   console.log('Offline client links verified in the lobby, on entry and on startup failures');
 } finally {
   await browser.close();

@@ -50,7 +50,7 @@ export async function startLobbyShell({document=globalThis.document,window=globa
   workbench.querySelector('#logout').hidden=true;
   const note=workbench.querySelector('.version-note');
   note.hidden=true;
-  appendOfflineGuide(workbench.querySelector('.workbench-header'));
+  appendOfflineGuide(workbench.querySelector('.workbench-header'),'lobby-guide');
   status.textContent='Loading setup…';
   background.fetchPriority='low';
  }
