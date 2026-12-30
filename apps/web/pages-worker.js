@@ -28,11 +28,12 @@ const packURL = hash => new URL('packs/' + hash + '.bin', scope).href;
 const transfers = new Map();
 // Count only the response bytes delivered for this tab. The engine's
 // percentage records initialization stages and can stay still during I/O.
-async function readTransfer(response, hash, clientId) {
+async function readTransfer(response, hash, clientId, progress) {
   const client = clientId && await self.clients.get(clientId);
   if (!client || !response.body) return response.arrayBuffer();
   let received = 0, last = 0;
   function report() {
+    progress?.(received);
     client.postMessage({kind:'sparring-bytes', hash, received});
     last = performance.now();
   }
@@ -47,12 +48,12 @@ async function readTransfer(response, hash, clientId) {
   return new Response(stream).arrayBuffer();
 }
 
-async function download(hash, url, clientId, priority) {
+async function download(hash, url, clientId, priority, progress) {
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetch(url, {priority, cache:attempt ? 'reload' : 'force-cache'});
       if (!response.ok) throw Error('HTTP ' + response.status + ' for pack ' + hash);
-      const data = await readTransfer(response, hash, clientId);
+      const data = await readTransfer(response, hash, clientId, progress);
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
       if (Array.from(digest, n => n.toString(16).padStart(2, '0')).join('') !== hash)
         throw Error('Corrupt resource pack ' + hash);
@@ -64,7 +65,7 @@ async function download(hash, url, clientId, priority) {
   }
 }
 
-async function loadPack(hash, clientId, priority) {
+async function loadPack(hash, clientId, priority, progress) {
   const url = packURL(hash);
   let cache;
   try {
@@ -72,13 +73,13 @@ async function loadPack(hash, clientId, priority) {
     const cached = await cache.match(url);
     if (cached) return await cached.blob();
   } catch { /* Use the HTTP cache if site storage is restricted. */ }
-  const blob = await download(hash, url, clientId, priority);
+  const blob = await download(hash, url, clientId, priority, progress);
   if (cache) await cache.put(url, new Response(blob)).catch(() => {});
   return blob;
 }
 
-function part(hash, clientId, priority) {
-  if (!transfers.has(hash)) transfers.set(hash, loadPack(hash, clientId, priority).finally(() => transfers.delete(hash)));
+function part(hash, clientId, priority, progress) {
+  if (!transfers.has(hash)) transfers.set(hash, loadPack(hash, clientId, priority, progress).finally(() => transfers.delete(hash)));
   return transfers.get(hash);
 }
 
@@ -109,7 +110,7 @@ self.addEventListener('message', event => {
   if (!parts.length) return;
   if (!jobs.has(client.id)) jobs.set(client.id, createWarmQueue({
     cached:cachedParts,
-    load:hash => part(hash, client.id, 'low'),
+    load:(hash, progress) => part(hash, client.id, 'low', progress),
     report:state => client.postMessage({kind:'sparring-progress', ...state})
   }));
   const job = jobs.get(client.id);

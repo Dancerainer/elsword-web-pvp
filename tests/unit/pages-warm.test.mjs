@@ -72,3 +72,14 @@ test('load only opening cues, selected models and playable stage files ahead of 
   assert.equal(openingSound('audio/pvp/Fight.ogg'), true);
   assert.equal(openingSound('audio/RavenVoice_ArcEnemy.ogg'), false);
 });
+
+test('show streaming progress without counting retried bytes as completed', async () => {
+  const states = [];
+  const job = createWarmQueue({
+    cached:async () => new Set(['shared']), report:state => states.push(state),
+    async load(hash, progress) { progress(50); progress(20); progress(100); }
+  });
+  await job.set(1, [['shared',10],['body',100]]);
+  assert.deepEqual(states.map(s => s.available),[10,60,30,110,110,110]);
+  assert.deepEqual(states.filter(s => s.state === 'ready'),[{state:'ready',id:1,total:110,available:110}]);
+});

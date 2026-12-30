@@ -15,8 +15,11 @@ function trackDownloads() {
     if (state === 'partial') status('partial','Remaining files will load on entry');
     else if (state === 'ready' && moduleReady) status('ready','Battle resources ready');
     else if (state === 'ready') status('loading','Loading battle engine…');
-    else if (total) status('loading','Preloading · ' + (available / 1e6).toFixed(1) +
-      ' / ' + (total / 1e6).toFixed(1) + ' MB');
+    else if (total) {
+      const done = available < 1e6 ? Math.ceil(available / 1000) + ' KB' : (available / 1e6).toFixed(2) + ' MB';
+      status('loading', available ? 'Preloading · ' + done + ' / ' + (total / 1e6).toFixed(2) + ' MB'
+        : 'Starting download · ' + (total / 1e6).toFixed(2) + ' MB');
+    }
   }
   function start() {
     if (!current) return;

@@ -40,16 +40,27 @@ export function createWarmQueue({load, cached, report, slots = 3}) {
         if (known.has(hash)) available += bytes;
         else queue.push([hash, bytes]);
       }
-      const update = state => report({state, id:job.id, available, total});
+      // Keep in-flight bytes separate from verified completions. A retry
+      // replaces the partial count for its own part, never adding it twice.
+      const partial = new Map();
+      const update = state => report({state, id:job.id, total,
+        available:available + [...partial.values()].reduce((sum, n) => sum + n, 0)});
       update('loading');
       async function worker() {
         while (job === next && cursor < queue.length) {
           const [hash, bytes] = queue[cursor++];
           try {
-            await load(hash);
+            await load(hash, received => {
+              if (job !== next) return;
+              partial.set(hash, Math.min(bytes, received));
+              update('loading');
+            });
             available += bytes;
-            if (job === next) update('loading');
           } catch { failed = true; }
+          finally {
+            partial.delete(hash);
+            if (job === next) update('loading');
+          }
         }
       }
       await Promise.all(Array.from({length:slots}, worker));
