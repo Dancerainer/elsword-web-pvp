@@ -1,0 +1,95 @@
+import {normalFloor,joinedFloor} from './sparring-lane-navigation.mjs';
+
+const forward=dir=>dir>0?'RIGHT':'LEFT';
+
+function frozen(self,foe) {
+  return self.awakening?.remaining>0 && !self.worldStop && !self.hitStop && !self.inputLock &&
+    !self.buffControls?.inputBlock && !self.buffControls?.attackBlock && !self.canNotAttackTime &&
+    self.skillId==null && foe.worldStop>0 && foe.sourceStopQueues?.world?.at(-1)?.sourceId===self.id &&
+    !foe.invincible && !foe.forceInvincible && !foe.superArmor && !foe.manaBreak?.pendingDown &&
+    !foe.knockdown?.activated && foe.skillId==null && Math.abs(foe.z-self.z)<=20;
+}
+
+// Stop time must pay for two direction edges, the approach and the
+// remaining startup. A shelf above the opponent is not a downhill lane.
+function approach(self,foe,map) {
+  if (!self.grounded || !['RSI_WAIT','RSI_WALK','RSI_DASH'].includes(self.state) ||
+      self.buffControls?.dashBlock || !['LK','GM'].includes(foe.professionId)) return null;
+  const dir=self.facing,gap=(foe.x-self.x)*dir,rise=foe.y-self.y;
+  const ramp=map?.lines?.find(l=>l.lineId===self.lineId);
+  if (!normalFloor(ramp) || Math.abs(ramp.start[2]-ramp.end[2])>20) return null;
+  const grade=dir*(ramp.end[1]-ramp.start[1])/(ramp.end[0]-ramp.start[0]);
+  if (Math.abs(grade)>.4 || Math.abs(grade)<.1) return null;
+  const deck=joinedFloor(map,ramp,dir);
+  if (!deck || Math.abs(deck.end[1]-deck.start[1])>4 || Math.abs(deck.end[2]-deck.start[2])>15) return null;
+  const frames=foe.worldStop*60-(self.state==='RSI_DASH'?0:4);
+  if (grade<0 && foe.grounded && deck.lineId===foe.lineId &&
+      ['RSI_WAIT','RSI_WALK'].includes(foe.state) && gap>=475 && gap<=645 &&
+      rise<=-30 && rise>=-145 && frames>=12+(gap-450)/12) return 'downhill';
+  if (grade>0 && !foe.grounded && foe.state==='RSI_DASH_JUMP' && deck.lineId===foe.lastTouchLineId &&
+      foe.vx*dir<0 && foe.vy>0 && !self.canNotJumpTime && !self.buffControls?.jumpBlock &&
+      gap>=435 && gap<=550 && rise>=195 && rise<=260 && frames>=15+(gap-420)/12) return 'crest';
+  return null;
+}
+
+export function createRampCatch() {
+  let plan;
+  function reset() {plan=null;return null;}
+  function confirmed(self,foe,tick,events) {
+    if (!plan?.swing || plan.target!==foe.id || tick!==plan.tick+1) return false;
+    const strike=plan.route==='crest'?'RSI_DASH_JUMP_COMBO_Z':'RSI_DASH_COMBO_X';
+    if (self.state!==strike || !events.some(e=>e.type==='hit' && e.actorId===self.id &&
+        e.targetId===foe.id && e.origin?.state===strike && e.amount>0 && !e.countered && !e.guarded))
+      return false;
+    plan.hit=true;
+    return true;
+  }
+  function keys(self,foe,map,tick,previous,awaiting) {
+    if (plan?.swing) {
+      const p=plan,gap=(foe.x-self.x)*p.dir;
+      if (tick!==p.tick+1 || tick-p.swing>44 || p.target!==foe.id || self.facing!==p.dir ||
+          self.hp<=0 || foe.hp<=0 || self.worldStop || self.inputLock || self.skillId!=null ||
+          foe.skillId!=null || self.buffControls?.inputBlock || self.buffControls?.attackBlock ||
+          foe.invincible || foe.forceInvincible>0 || foe.superArmor || foe.manaBreak?.pendingDown ||
+          foe.knockdown?.activated || gap<0 || gap>485 || Math.abs(foe.z-self.z)>25) return reset();
+      p.tick=tick;
+      const air=p.route==='crest',strike=air?'RSI_DASH_JUMP_COMBO_Z':'RSI_DASH_COMBO_X';
+      if (self.state===strike && (p.hit || frozen(self,foe) || self.hitStop)) return air?['DOWN']:[];
+      if (!p.hit || !self.grounded || !['RSI_WAIT','RSI_DASH_JUMP_LANDING'].includes(self.state) ||
+          !foe.state.startsWith('RSI_DAMAGE_') || gap>370 || Math.abs(foe.y-self.y)>110) return reset();
+      return self.canNotAttackTime || previous.includes('Z') ? [] : ['Z'];
+    }
+    if (!awaiting || !frozen(self,foe)) return reset();
+    if (plan && (plan.tick!==tick-1 || plan.target!==foe.id || plan.serial!==foe.stateSerial ||
+        plan.dir!==self.facing)) return reset();
+    if (!plan) {
+      const route=approach(self,foe,map);
+      if (!route) return null;
+      plan={route,target:foe.id,serial:foe.stateSerial,dir:self.facing,start:tick};
+    }
+    plan.tick=tick;
+    const f=forward(plan.dir),gap=(foe.x-self.x)*plan.dir;
+    if (plan.jump!=null) {
+      // Approach the crest with momentum, then brake the instant the
+      // first slash is accepted. Leave the grounded confirm to the combo.
+      if (self.state!=='RSI_DASH_JUMP' || tick-plan.jump>7 || gap<230) return reset();
+      if (foe.y-self.y>65) return [f];
+      plan.swing=tick;
+      return ['Z'];
+    }
+    if (!self.grounded || self.buffControls?.dashBlock || tick-plan.start>24 ||
+        !['RSI_WAIT','RSI_WALK','RSI_DASH'].includes(self.state) || gap<325) return reset();
+    if (self.state!=='RSI_DASH') return previous.includes(f)?[]:[f];
+    if (plan.route==='downhill') {
+      if (foe.worldStop*60<10 || !foe.grounded) return reset();
+      if (gap>450) return [f];
+      plan.swing=tick;
+      return ['X'];
+    }
+    if (self.canNotJumpTime || self.buffControls?.jumpBlock || foe.worldStop*60<14) return reset();
+    if (gap>420) return [f];
+    plan.jump=tick;
+    return [f,'UP'];
+  }
+  return {keys,reset,confirmed};
+}

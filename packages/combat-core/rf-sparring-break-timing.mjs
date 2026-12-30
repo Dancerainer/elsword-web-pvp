@@ -60,6 +60,25 @@ export function retapRfBreak(self,foe,map) {
 
   const held=Math.round((gauge.holdIntent?.z??0)*60);
   const gap=(self.x-foe.x)*foe.facing;
+  // An uphill Z pickup can leave the first hold just short of paying
+  // on dash X. Restart before any charge is earned so the following
+  // air X costs about one bar, with room for a slightly faster chase.
+  if (foe.professionId==='LK' && held===30 && foe.state==='RSI_COMBO_Z' && foe.skillId==null &&
+      foe.animationTime>=.25 && foe.animationTime<=.29 && !foe.hitStop && !foe.worldStop &&
+      !(foe.awakening?.remaining>0) && foe.wayOfSword?.state===-1 && foe.mp<90 &&
+      self.state==='RSI_DAMAGE_SMALL_FRONT' && self.grounded && foe.grounded &&
+      self.lineId!=null && self.lineId===foe.lineId && self.facing!==foe.facing &&
+      self.mp>=gauge.minimumCharge*2 && self.knockdown?.now>=self.knockdown.max*.35 &&
+      self.knockdown.now<=self.knockdown.max*.5 && gap>=60 && gap<=90 &&
+      self.y-foe.y>=15 && self.y-foe.y<=35) {
+    const ramp=map?.lines?.find(line=>line.lineId===self.lineId);
+    if (normalFloor(ramp)) {
+      const crest=foe.facing>0 ? ramp.end : ramp.start;
+      const room=(crest[0]-self.x)*foe.facing;
+      if (room>=220 && room<=300 && crest[1]-self.y>=65 && crest[1]-self.y<=100 &&
+          Math.abs(crest[2]-self.z)<=25) return true;
+    }
+  }
   // At a wall, Armor Break can feed three jabs and dash X. Restart
   // early enough to cover the faster jab cadence as well.
   if (foe.professionId==='LK' && held===6 && foe.skillId===21204 &&

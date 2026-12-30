@@ -19,7 +19,7 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.499
+## Sparring behavior in 5.500
 
 The directions below assume the fighter faces right. Reverse left and right when facing left.
 
@@ -27,6 +27,18 @@ The directions below assume the fighter faces right. Reverse left and right when
 * **Closing distance.** On a clear lane the AI can use a short jump slash (`8Z2` or `82Z`) or a longer approach (`8664Z2` or `66846Z2`). A landing attack depends on actual contact. RF checks for a wall before carrying an opponent with `66ZX`. LK can use a dash push, a longer X string or Mortal Blow when the opponent is in reach and enough MP remains for a Mana Break.
 * **Armor.** The AI compares remaining armor time and health before trading. Against expiring armor it can cover the last frames with a special or extend its own protection with an armored attack. If only the opponent has lasting armor, the AI looks for a retreat.
 * **Way of the Sword.** LK and GM favor X attacks on eligible approaches to build Vitality or Gale. They can follow confirmed heavy hits with a low-cost cancel, protect a confirmed screen-stop pickup, and use X to conserve an active blue gauge. They consider Mana Break earlier while blue is active. When blue expires they allow a red cycle. In the current simulation an incoming hit can drain LK's active Vitality, while GM's active Gale does not lose points from that hit.
+
+### Catching across a change of height
+
+RF compares the remaining Awakening stop with the approach and attack startup. On a connected downhill lane, RF can dash into `66X` and follow with `ZZXX`. Against a rising dash jump over the crest, RF can use `668Z`, brake in the air and jab on landing. A confirmed hit ends the earlier defensive response so RF can save Mega Drill. If a platform separates the fighters, the downhill route is unavailable.
+
+RF can turn for a jab when LK crosses a ledge during a stop, then follow the launch onto the lower floor. When a launch rises toward a higher platform, RF checks clearance and adjusts the dive. LK can use `ZZZ → 66X → 82X` near a drop to clear accumulated knockdown and continue below.
+
+LK can cross above Raven's Core with a reverse dash jump and turn into the attack. GM can open with a single X against a frozen slash on a slope, or intercept a fall with dash X before switching to the Z string. These routes give the swords a chance to build their blue gauge without committing to a full spin. A defender with an available hit-stun escape can still interrupt a follow-up.
+
+On a healthy, well-funded uphill defense against LK, RF can release and restart an early Mana Break hold before it starts charging. The timing leaves a margin for a faster follow-up.
+
+The [slope](../tests/sparring/rf-sparring-ramp-catch.test.mjs), [lower wall](../tests/sparring/rf-sparring-lower-wall.test.mjs), [raised landing](../tests/sparring/rf-sparring-raised-landing.test.mjs), [LK ledge](../tests/sparring/lk-sparring-late-launch.test.mjs), [Vitality](../tests/sparring/lk-sparring-blue-return.test.mjs), [Gale](../tests/sparring/gm-sparring-blue-return.test.mjs) and [uphill Mana Break](../tests/sparring/rf-sparring-uphill-break.test.mjs) tests cover specific simulation cases.
 
 ### Short freezes, ledges and Mana Break
 

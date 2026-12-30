@@ -53,7 +53,10 @@ import {createSwitchbackExit} from './sparring-switchback.mjs';
 import {createBreakRetap} from './sparring-break-retap.mjs';
 import {createWakeupMobility} from './sparring-wakeup-mobility.mjs';
 import {createCrossingJump} from './sparring-crossing-jump.mjs';
+import {createRampCatch} from './rf-sparring-ramp-catch.mjs';
+import {createLowerWallCatch,turnAtFrozenLip} from './rf-sparring-lower-wall.mjs';
 import {createUpperReturn} from './rf-sparring-upper-return.mjs';
+import {createRaisedLanding} from './rf-sparring-raised-landing.mjs';
 import {createRavenShelfCarry} from './rf-sparring-shelf-carry.mjs';
 import {createFrozenLanding} from './rf-sparring-frozen-step-catch.mjs';
 import {createRavenStopLanding,uphillStopRush} from './rf-sparring-awakening-landing.mjs';
@@ -2679,7 +2682,10 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
   const burstRetreat=createRavenBurstRetreat();
   const burstLanding=createRavenBurstLanding();
   const springCounter=createRavenSpringCounter();
+  const frozenRamp=createRampCatch();
+  const lowerWallCatch=createLowerWallCatch();
   const upperReturn=createUpperReturn();
+  const raisedLanding=createRaisedLanding();
   const shelfCarry=createRavenShelfCarry();
   const frozenLanding=createFrozenLanding();
   const stopLanding=createRavenStopLanding();
@@ -2825,7 +2831,10 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
     burstRetreat.reset();
     burstLanding.reset();
     springCounter.reset();
+    frozenRamp.reset();
+    lowerWallCatch.reset();
     upperReturn.reset();
+    raisedLanding.reset();
     shelfCarry.reset();
     frozenLanding.reset();
     stopLanding.reset();
@@ -6492,9 +6501,14 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
       guardReply.observe(self,events,tick);
       // The sword was interrupted. Do not spend the newly built
       // break reserve on a counter to the previous exchange.
-      if (swordApproach.confirmed(self,opponent,tick,events)) incomingPressure=0;
+      if (swordApproach.confirmed(self,opponent,tick,events) ||
+          frozenRamp.confirmed(self,opponent,tick,events)) incomingPressure=0;
       const keys=choose(self,opponent,events,map);
+      const rampKeys=frozenRamp.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
+      if (rampKeys) return packet(rampKeys);
       if (awaitingAwakeningCatch && opponent.worldStop>0) {
+        const turn=turnAtFrozenLip(self,opponent,map,previous);
+        if (turn) return packet(turn);
         const run=uphillStopRush(self,opponent,map,previous);
         if (run) return packet(run);
       }
@@ -6538,8 +6552,12 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
             return packet(self.state==='RSI_WALK' && self.vx*dir>0 && previous.includes(forward)?[]:[forward]);
         }
       }
+      const lowerKeys=lowerWallCatch.keys(self,opponent,map,tick,previous,events);
+      if (lowerKeys!==null) return packet(lowerKeys);
       const reboundKeys=upperReturn.keys(self,opponent,map,tick,events,previous);
       if (reboundKeys!==null)return packet(reboundKeys);
+      const raisedKeys=raisedLanding.keys(self,opponent,map,tick,events,previous);
+      if (raisedKeys!==null)return packet(raisedKeys);
       const carry=shelfCarry.keys(self,opponent,map,tick,events,previous);
       if (carry!==null)return packet(carry);
       // A dash-jump landing resumes the dash first. Keep the Up edge
