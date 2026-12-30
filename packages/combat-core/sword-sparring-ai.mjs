@@ -119,7 +119,7 @@ import {createSwordSparringAirCatch,frozenRampJab} from './sword-sparring-air-ca
 import {createLkSpringCarry} from './lk-sparring-spring-carry.mjs';
 import {createLkFallingPickup,createSwordSparringDrop} from './sword-sparring-drop.mjs';
 import {createGmDodgePickup} from './gm-sparring-dodge-pickup.mjs';
-import {createGmDodgeAfterPaidRoll,createGmFundedDropHold,gmCanCutLateWeaponCrash,gmCanDodgeRisingJavelin,gmCanDodgeMegaDrill,gmCanHopAwayBeforeRavenRollEnds,gmJumpDuringShadowStep,gmCanHopBeforeMegaDrill,gmCanSteerAfterDrillHop,gmCanJumpOverFundedDrill,gmCanDodgeUpperRavenAwakening} from './gm-sparring-rf-defense.mjs';
+import {createGmDrillRetreat,createGmDodgeAfterPaidRoll,createGmFundedDropHold,gmCanCutLateWeaponCrash,gmCanDodgeRisingJavelin,gmCanDodgeMegaDrill,gmCanHopAwayBeforeRavenRollEnds,gmJumpDuringShadowStep,gmCanHopBeforeMegaDrill,gmCanSteerAfterDrillHop,gmCanJumpOverFundedDrill,gmCanDodgeUpperRavenAwakening} from './gm-sparring-rf-defense.mjs';
 import {canInterceptPaidRavenDrop,createLkPaidPursuitRetreat,lkCanArmorRavenPursuit,lkCatchReturningDrop} from './lk-paid-pursuit-retreat.mjs';
 import {createLkRavenLandingRoll} from './lk-sparring-raven-landing-roll.mjs';
 import {lkPaidDrillRoll} from './lk-sparring-paid-drill.mjs';
@@ -2420,6 +2420,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
   const armorStandoff = createSparringArmorStandoff();
   const armorShift=createArmorFootwork();
   const armorPace=createArmorPace();
+  const drillRetreat=lord?null:createGmDrillRetreat();
   const armorDuel=createArmorDuel();
   const armorJump = createArmorJumpFeint();
   const springRetreat = lord ? createSpringRetreat() : null;
@@ -2568,6 +2569,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     armorStandoff.reset();
     armorShift.reset();
     armorPace.reset();
+    drillRetreat?.reset();
     armorDuel.reset();
     armorJump.reset();
     springRetreat?.reset();
@@ -6859,6 +6861,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     held=vitalityEntry?.keys(self,opponent,map,frame,previous,held,events)??held;
     if (lord) held=lkRedRoll(self,opponent,map,held,events,cast)??held;
     held=dashCross?.keys(self,opponent,map,frame,previous,held)??held;
+    held=drillRetreat?.keys(self,opponent,map,frame,previous,held)??held;
     held=armorDuel.keys(self,opponent,map,frame,previous,held,cast,approach,events)??held;
     const pressed=held.filter(key=>!previous.includes(key));
     const released=previous.filter(key=>!held.includes(key));

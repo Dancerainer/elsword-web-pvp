@@ -1,10 +1,50 @@
-import {normalFloor} from './sparring-lane-navigation.mjs';
+import {normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
+import {openScreenTarget} from './sparring-screen-pickup.mjs';
 
 // Strong Iron Body is usable even in hit stun. Do not buffer a second
 // hit until the landing confirms that GM has left the burst unarmed.
 export function createRfGmFreeze() {
-  let plan;
-  function reset() {plan=null;return null;}
+  let plan,closing;
+  function reset() {plan=null;closing=null;return null;}
+
+  // Early contact at the apex can knock GM onto a shelf above RF.
+  // Keep running while she clears its edge. During the five startup
+  // frames she needs to drop into the rising X over the same floor.
+  function approach(self,foe,map,tick,request,canOpen) {
+    if (!request && !closing) return null;
+    if (foe.professionId!=='GM' || foe.state!=='RSI_DASH_JUMP' || foe.grounded ||
+        self.state!=='RSI_DASH' || !self.grounded || self.lineId==null ||
+        self.facing===foe.facing ||
+        self.skillId!=null || self.worldStop || self.inputLock || self.hitStop ||
+        self.buffControls?.dashBlock || self.buffControls?.jumpBlock || self.buffControls?.inputBlock ||
+        !(self.awakening?.orbs>0) || self.awakening.remaining>0 || !openScreenTarget(foe) ||
+        Math.abs(self.z-foe.z)>20 || foe.vx*self.facing>=-550 || !map?.lines) return reset();
+    const dir=self.facing,gap=(foe.x-self.x)*dir,rise=foe.y-self.y;
+    if (!closing) {
+      if (gap<465 || gap>570 || rise<265 || rise>325 || foe.vy<=0 || foe.vy>1250) return null;
+      const shelf=surfaceBelow(map,foe.x+dir*130,foe.y+60,foe.z,20);
+      if (!normalFloor(shelf) || ![shelf.lineId,self.lineId].includes(foe.lastTouchLineId) ||
+          Math.abs(shelf.start[1]-self.y-240)>10 ||
+          Math.abs(shelf.end[1]-shelf.start[1])>8 ||
+          surfaceBelow(map,foe.x-dir*180,self.y+320,self.z,20)?.lineId!==self.lineId)
+        return null;
+      closing={id:foe.id,serial:foe.stateSerial,dir,start:tick,previous:tick-1};
+    }
+    if (closing.id!==foe.id || closing.serial!==foe.stateSerial || dir!==closing.dir ||
+        tick!==closing.previous+1 || tick-closing.start>16 || gap<80 || gap>575 ||
+        rise<180 || rise>370) return reset();
+    closing.previous=tick;
+    const landing=foe.x+foe.vx*5/60;
+    if (canOpen && foe.vy<=-750 && rise<=305 && (landing-self.x)*dir>=15 &&
+        (landing-self.x)*dir<=135 &&
+        surfaceBelow(map,landing,self.y+320,foe.z,20)?.lineId===self.lineId) {
+      closing=null;
+      return ['AWAKEN'];
+    }
+    if (gap<145 || foe.vy< -1250) return reset();
+    return [dir>0?'RIGHT':'LEFT'];
+  }
+
   function keys(self,foe,map,tick,previous,awaiting,held,events) {
     if (!plan && !awaiting) return null;
     if (foe.professionId!=='GM' || self.hp<=0 || foe.hp<=0 ||
@@ -53,5 +93,5 @@ export function createRfGmFreeze() {
     reset();
     return ['Z'];
   }
-  return {keys,reset};
+  return {keys,reset,approach};
 }

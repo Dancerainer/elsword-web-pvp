@@ -6557,6 +6557,8 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
       if (passage) return packet(passage);
       const floorRun=floorEscape.keys(self,opponent,map,tick,previous,paidWindow,keys);
       if (floorRun) return packet(floorRun);
+      const close=gmFreeze.approach(self,opponent,map,tick,allowOpening && keys.includes('AWAKEN'),allowOpening);
+      if (close) return packet(close);
       const gmPickup=gmFreeze.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch,keys,events);
       if (gmPickup) return packet(gmPickup);
       const shelfRise=shelfClimb.keys(self,opponent,map,tick,previous,paidWindow,keys,events);

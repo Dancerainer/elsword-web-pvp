@@ -12,11 +12,35 @@ function frozen(self,foe) {
     !foe.knockdown?.activated && foe.skillId==null && Math.abs(foe.z-self.z)<=20;
 }
 
+// At the foot of the ramp the transition may use several short
+// segments. Follow reciprocal links in the intended direction. A
+// projected height difference alone can also describe two shelves.
+function runnerLane(self,foe,map) {
+  if (self.state!=='RSI_WAIT' || self.canNotJumpTime || self.buffControls?.jumpBlock ||
+      foe.professionId!=='GM' || !foe.grounded || foe.state!=='RSI_DASH' ||
+      self.lineId===foe.lineId || foe.buffs?.some(b=>b.templateId===238)) return false;
+  const dir=Math.sign(foe.x-self.x),gap=Math.abs(foe.x-self.x),rise=foe.y-self.y;
+  if (gap<430 || gap>555 || rise< -145 || rise>90 || Math.abs(rise)<35 ||
+      foe.facing===dir || foe.vx*dir>=0 || foe.worldStop*60<14+Math.ceil((gap-315)/12)) return false;
+  let line=map?.lines?.find(l=>l.lineId===self.lineId);
+  while (normalFloor(line)) {
+    const run=line.end[0]-line.start[0],grade=(line.end[1]-line.start[1])*dir/run;
+    if (run<=0 || grade*rise<0 || Math.abs(grade)>.4 ||
+        Math.abs(line.start[2]-self.z)>20 || Math.abs(line.end[2]-self.z)>20) break;
+    const room=(line[dir>0?'end':'start'][0]-foe.x)*dir;
+    if (line.lineId===foe.lineId) return room>=240;
+    if (room>=0) break;
+    line=joinedFloor(map,line,dir);
+  }
+  return false;
+}
+
 // Stop time must pay for two direction edges, the approach and the
 // remaining startup. A shelf above the opponent is not a downhill lane.
 function approach(self,foe,map) {
   if (!self.grounded || !['RSI_WAIT','RSI_WALK','RSI_DASH'].includes(self.state) ||
       self.buffControls?.dashBlock || !['LK','GM'].includes(foe.professionId)) return null;
+  if (runnerLane(self,foe,map)) return 'runner';
   const dir=self.facing,gap=(foe.x-self.x)*dir,rise=foe.y-self.y;
   const ramp=map?.lines?.find(l=>l.lineId===self.lineId);
   if (!normalFloor(ramp) || Math.abs(ramp.start[2]-ramp.end[2])>20) return null;
@@ -112,7 +136,8 @@ export function createRampCatch() {
     if (!plan) {
       const route=approach(self,foe,map);
       if (!route) return null;
-      plan={route,target:foe.id,serial:foe.stateSerial,dir:self.facing,start:tick};
+      const dir=route==='runner'?Math.sign(foe.x-self.x):self.facing;
+      plan={route,target:foe.id,serial:foe.stateSerial,dir,start:tick};
     }
     plan.tick=tick;
     const f=forward(plan.dir),gap=(foe.x-self.x)*plan.dir;
@@ -126,6 +151,13 @@ export function createRampCatch() {
     }
     const descent=plan.route==='descent';
     if (plan.jump!=null) {
+      if (plan.route==='runner') {
+        if (self.state!=='RSI_DASH_JUMP' || tick-plan.jump>5 || gap<180 || foe.worldStop*60<7)
+          return reset();
+        if (foe.y-self.y>40) return [f];
+        plan.swing=tick;
+        return [f,'Z'];
+      }
       if (descent) {
         if (self.state!=='RSI_DASH_JUMP' || tick-plan.jump>8 || gap<165 || foe.worldStop*60<7)
           return reset();
@@ -141,7 +173,7 @@ export function createRampCatch() {
       return ['Z'];
     }
     if (!self.grounded || self.buffControls?.dashBlock || tick-plan.start>24 ||
-        !['RSI_WAIT','RSI_WALK','RSI_DASH'].includes(self.state) || gap<(descent?310:325)) return reset();
+        !['RSI_WAIT','RSI_WALK','RSI_DASH'].includes(self.state) || gap<(plan.route==='runner'?280:descent?310:325)) return reset();
     if (self.state!=='RSI_DASH') return previous.includes(f)?[]:[f];
     if (plan.route==='downhill') {
       if (foe.worldStop*60<10 || !foe.grounded) return reset();
@@ -150,7 +182,7 @@ export function createRampCatch() {
       return ['X'];
     }
     if (self.canNotJumpTime || self.buffControls?.jumpBlock || foe.worldStop*60<14) return reset();
-    if (gap>(descent?330:420)) return [f];
+    if (gap>(plan.route==='runner'?325:descent?330:420)) return [f];
     plan.jump=tick;
     return [f,'UP'];
   }

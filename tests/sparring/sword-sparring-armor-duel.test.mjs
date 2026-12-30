@@ -79,6 +79,63 @@ test('both swords keep attacking at point blank on adjoining depth lanes',async(
   assert.ok(contacts.some(h=>h.attack==='RSI_COMBO_XX'));
 });
 
+test('LK intercepts an armored escape on the way up to the next ledge',async()=>{
+  const {sim,map,match,advance,attack,defend,policy,attacker:lk,defender:gm}=
+    await opening('elder-druid-forest-stage-pvp',751319,['LK','GM'],0,1,true);
+  let events=[];
+  while (match.state.phase!=='fight') events=advance();
+  // Keep the low-health runner free to take the higher route. Follow
+  // the actual duel until both swords are facing away from each other.
+  const chase=()=>lk.superArmor && gm.superArmor && protection(lk)>protection(gm) &&
+    protection(gm)>2.5 && gm.hp<.14*gm.hpMax && gm.state==='ESSI_SWORD_WAIT' &&
+    lk.state==='RSI_DASH' && lk.vx<0 && gm.facing>0 && lk.x<gm.x && lk.lineId===gm.lineId;
+  for (let t=0;t<4900 && match.state.phase==='fight' && !chase();t++) {
+    events=advance({[lk.id]:attack.input(lk,gm,events,map),[gm.id]:defend.input(gm,lk,events,map)});
+  }
+  assert.ok(chase());
+  const initial=sim.snapshot(),round=match.snapshot(),before=events;
+  for (const shift of [0,-24,24]) {
+    if (shift) {
+      sim.restore(initial);
+      match.restore(round);
+      events=before;
+    }
+    const a=sim.actor(lk.id),b=sim.actor(gm.id);
+    const hunter=shift?policy(a):attack,runner=shift?policy(b):defend;
+    const floor=map.lines.find(l=>l.lineId===a.lineId);
+    const u=(a.x+shift-floor.start[0])/(floor.end[0]-floor.start[0]);
+    assert.ok(u>=0 && u<=1);
+    if (shift) [a.x,a.y,a.z]=floor.start.map((v,i)=>v+u*(floor.end[i]-v));
+    const start=a.y,mp=a.mp,hp=a.hp;
+    let paired=false,first,second;
+    for (let t=0;t<125 && !second;t++) {
+      const both=a.superArmor && b.superArmor;
+      if (!first && a.state==='RSI_DASH_JUMP' && b.state==='RSI_DASH_JUMP' &&
+          a.vx>b.vx && b.vx>0 && b.x-a.x>250) paired=true;
+      // A small change in separation can move the intercept from the
+      // climb to the runner's first landing on the higher floor.
+      const above=!a.grounded && a.y-start>200 && b.y-start>200;
+      const airborne=!b.grounded;
+      events=advance({[a.id]:hunter.input(a,b,events,map),[b.id]:runner.input(b,a,events,map)});
+      for (const e of events) {
+        assert.notEqual(e.type,'skillStarted');
+        if (e.type!=='hit' || e.amount<=0 || e.guarded || e.countered) continue;
+        assert.ok(both && e.actorId===a.id && e.targetId===b.id);
+        if (first) second=t;
+        else {
+          assert.ok(paired && above && (shift!==0 || airborne),JSON.stringify({shift,t,above,airborne,paired}));
+          assert.equal(e.origin?.state,'RSI_DASH_JUMP_COMBO_Z');
+          first=t;
+        }
+      }
+      if (shift && first) break;
+    }
+    const msg=JSON.stringify({shift,first,second,paired});
+    assert.ok(first<75 && a.mp>=mp && a.hp===hp,msg);
+    if (!shift) assert.ok(second<125,msg);
+  }
+});
+
 test('temporary command armor does not initiate a duel or spend reserved MP',()=>{
   const map={lines:[{lineId:1,start:[-1000,0,0],end:[1000,0,0],nativeFields:{LINE_TYPE:0}}]};
   const armor=seconds=>[{behaviors:[{kind:'superArmor'}],finalizers:[{kind:'time',remaining:seconds}]}];
@@ -104,6 +161,12 @@ test('temporary command armor does not initiate a duel or spend reserved MP',()=
     assert.deepEqual(decide(),[dir>0?'LEFT':'RIGHT']);
     assert.deepEqual(decide({mp:230}),['Q']);
     assert.deepEqual(decide({buffs:armor(3)}, {x:dir*670}),[side]);
+    const dash={state:'RSI_DASH',buffs:armor(4)};
+    const runner={state:'RSI_DASH_JUMP',grounded:false,lineId:null,lastTouchLineId:1,
+      x:dir*450,y:175,vx:dir*1200,vy:1500,buffs:armor(3)};
+    assert.deepEqual(decide(dash,runner),[side,'UP']);
+    assert.deepEqual(decide(dash,{...runner,lastTouchLineId:2}),[side]);
+    assert.deepEqual(decide({...dash,buffs:armor(.8)},runner),[dir>0?'LEFT':'RIGHT']);
     assert.equal(tried,2);
   }
 });

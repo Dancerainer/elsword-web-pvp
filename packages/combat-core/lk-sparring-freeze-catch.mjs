@@ -289,6 +289,27 @@ function setup(self,foe,map,previous) {
         [0,gap,gap+100].every(d=>surfaceBelow(map,self.x+dir*d,foe.y+25,self.z,25)===floor))
       return {vertical:true,cut:8,dir,landing:floor.lineId};
   }
+  // Against an incoming dash jump on a downhill slope, steering past
+  // the stopped body costs the rest of Awakening. Cut straight up and
+  // brake on the same tick so the landing jab beats GM to the ground.
+  // Leave enough of Strong Iron Body's cooldown for both Z and ZZ.
+  if (foe.professionId==='GM' && foe.state==='RSI_DASH_JUMP' && !previous.length &&
+      self.awakening?.remaining>0 && foe.facing===-self.facing && foe.vx*self.facing< -750 &&
+      foe.vy>900 && foe.lastTouchLineId===self.lineId && !foe.manaBreak?.active &&
+      !foe.knockdown?.activated && !foe.buffs?.some(b=>b.templateId===238) &&
+      !self.buffControls?.attackBlock && !self.buffControls?.jumpBlock &&
+      (foe.cooldowns?.[28218]>=.9 || !foe.loadout?.some(s=>s?.skillId===28218))) {
+    const dir=self.facing,gap=(foe.x-self.x)*dir,height=foe.y-self.y;
+    const stop=foe.sourceStopQueues?.world?.at(-1);
+    const floor=map.lines.find(l=>l.lineId===self.lineId);
+    if (stop?.sourceId===self.id && Math.min(foe.worldStop,stop.remaining)>=28/60 &&
+        gap>=60 && gap<=105 && height>=110 && height<=155 && normalFloor(floor)) {
+      const slope=(floor.start[1]-floor.end[1])*dir/(floor.end[0]-floor.start[0]);
+      if (slope>=.2 && slope<=.38 && Math.abs(floor.start[2]-floor.end[2])<=15 &&
+          [0,gap,gap+120].every(d=>surfaceBelow(map,self.x+d*dir,foe.y+35,self.z,20)===floor))
+        return {vertical:true,slash:true,brake:true,cut:1,dir,landing:self.lineId,target:foe.id};
+    }
+  }
   if (lowMirrorJab(self,foe,map,previous)) return {jab:true};
   const drop=dropSlash(self,foe,map,previous);
   if (drop) return drop;
@@ -590,6 +611,8 @@ export function createLkFreezeCatch() {
     }
     if (r.vertical && !r.swung) {
       if (foe.worldStop<.15 || self.canNotAttackTime>0) return reset();
+      if (r.brake && (foe.id!==r.target || foe.sourceStopQueues?.world?.at(-1)?.sourceId!==self.id ||
+          foe.state!=='RSI_DASH_JUMP' || self.facing!==r.dir || self.buffControls?.attackBlock)) return reset();
       if (r.edge && (foe.sourceStopQueues?.world?.at(-1)?.sourceId!==self.id ||
           foe.state!=='RSI_JUMP_UP' || self.buffControls?.jumpBlock)) return reset();
       if (!age) return ['UP'];
@@ -610,7 +633,7 @@ export function createLkFreezeCatch() {
         return [self.facing>0?'RIGHT':'LEFT','DOWN'];
       if (age<r.cut) return r.slash?[]:['DOWN'];
       r.swung=true;
-      return r.slash?['Z']:['DOWN','X'];
+      return r.brake?['DOWN','Z']:r.slash?['Z']:['DOWN','X'];
     }
     if (r.vertical && r.swung && foe.buffs?.some(b=>b.templateId===238)) return reset();
     if (r.swung) {
@@ -635,7 +658,7 @@ export function createLkFreezeCatch() {
         // touches down. Let the descent bring the feet into range.
         if (foe.y-self.y>275 || foe.vy>=0 || self.state==='RSI_JUMP_COMBO_Z')return [];
       }
-      if (!self.grounded && r.vertical && r.slash && age<r.cut+3) return [];
+      if (!self.grounded && r.vertical && r.slash && !r.brake && age<r.cut+3) return [];
       if (!self.grounded && r.follow && r.hit && (foe.x-self.x)*r.dir>100) return [k,'DOWN'];
       if (!self.grounded) return r.vertical?['DOWN']:[r.turn?r.reverse:k,'DOWN'];
       if (!r.hit || self.lineId!==r.landing ||

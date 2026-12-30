@@ -1,4 +1,4 @@
-import {normalFloor} from './sparring-lane-navigation.mjs';
+import {normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
 import {WEAPON_CRASH} from './sparring-break-standup.mjs';
 import {isStandupRolling} from './standup-policy.mjs';
 
@@ -155,6 +155,55 @@ export function createGmDodgeAfterPaidRoll() {
 
 // A late neutral jump still overlaps the first Drill pulse. Dodge is legal
 // before that pulse and carries GM through its contact window on a clear deck.
+// With no runway behind GM, turn the retreat into a dash jump onto a
+// higher shelf. Brake there and hop back toward the end of the drill.
+// Leave the air slash and landing confirm to the usual approach policy.
+export function createGmDrillRetreat() {
+  let plan;
+  function reset() { plan=null; }
+  function keys(self,rf,map,frame,previous,held) {
+    if (rf.professionId!=='RF' || rf.skillId!==24203 || rf.state!=='RSI_A_RF_MEGADRILL_BREAK' ||
+        !rf.superArmor || !rf.grounded || rf.hitStop || rf.worldStop || rf.hp<=0 ||
+        self.hp<=0 || self.superArmor || self.hitStop || self.worldStop || self.inputLock ||
+        self.canNotJumpTime>0 || self.skillId!=null || self.buffControls?.inputBlock ||
+        self.buffControls?.jumpBlock || self.buffControls?.dashBlock || self.state.startsWith('RSI_DAMAGE_') ||
+        self.manaBreak?.active || self.manaBreak?.pendingDown || Math.abs(rf.z-self.z)>35 ||
+        held.some(k=>!['RIGHT','LEFT','UP','DOWN'].includes(k))) return reset();
+    const dir=rf.facing, gap=(self.x-rf.x)*dir;
+    const away=dir>0?'RIGHT':'LEFT', toward=dir>0?'LEFT':'RIGHT';
+    if (!plan) {
+      if (self.facing!==dir || previous.includes(away) || previous.includes('UP') ||
+          !['RSI_WAIT','ESSI_SWORD_WAIT'].includes(self.state) || gap<265 || gap>485 ||
+          !(rf.animationTime>=.95 && rf.animationTime<=1.85)) return null;
+      const floor=flatFloor(self,rf,map);
+      if (!floor || room(self,floor,dir)<0 || room(self,floor,dir)>65) return null;
+      const at=d=>surfaceBelow(map,self.x+dir*d,self.y+355,self.z,25);
+      const deck=at(120);
+      if (!normalFloor(deck) || deck.start[1]-self.y<200 || deck.start[1]-self.y>265 ||
+          Math.abs(deck.end[1]-deck.start[1])>8 || Math.abs(deck.end[2]-deck.start[2])>25 ||
+          [250,385,495].some(d=>at(d)!==deck)) return null;
+      plan={start:frame,dir,foe:rf.id,floor:rf.lineId,top:deck.lineId};
+    }
+    const age=frame-plan.start;
+    if (age>53 || (age && plan.last!==frame-1) || plan.dir!==dir || plan.foe!==rf.id ||
+        plan.floor!==rf.lineId || gap<200) return reset();
+    plan.last=frame;
+    if (age<3) return age===1?[]:[away];
+    if (age===3) return self.state==='RSI_DASH'?[away,'UP']:reset();
+    if (!plan.landed) {
+      if (!self.grounded) return null;
+      if (self.lineId!==plan.top || gap<490 || !self.state.endsWith('_LANDING')) return reset();
+      plan.landed=frame;
+    }
+    const n=frame-plan.landed;
+    if (n<3) return [];
+    if (n===3) return previous.includes('UP')?reset():['UP'];
+    if (n>=19 || (n>5 && self.grounded) || gap<430 || self.vy<0) return reset();
+    return [toward];
+  }
+  return {keys,reset};
+}
+
 export function gmCanDodgeMegaDrill(self, rf, map) {
   if (rf.professionId !== 'RF' || rf.skillId !== 24203 || rf.animationTime < .07 || rf.animationTime > .14 ||
       Math.abs(rf.vx) > 185 || rf.facing !== -self.facing || self.superArmor ||

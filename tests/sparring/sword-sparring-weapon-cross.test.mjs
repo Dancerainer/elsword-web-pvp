@@ -5,7 +5,7 @@ import {createFrozenCoreCross} from '../../packages/combat-core/sword-sparring-f
 
 async function freeze(lord,run) {
   const m=await opening(run?.scene??'elder-wally-castle-center-stage4',run?.seed??(lord?22214:22915),
-    lord?['RF','LK']:['GM','RF'],lord?1:0,1,!!run);
+    lord?['RF','LK']:['GM','RF'],lord?1:0,1,run?.reverse??!!run);
   const {attacker:a,defender:b,attack,defend,map,advance,match,sim}=m;
   let events=[],last=[],walking=false;
   while (match.state.phase!=='fight') events=advance();
@@ -73,7 +73,7 @@ function play(m,offset,slot,phase,mode) {
       if (!hits.length) assert.ok(behind && ice);
       hits.push(e.origin?.state);
     }
-    if (m.run && hits.length===2) {
+    if (m.run && !m.run.slash && hits.length===2) {
       assert.equal(mode,'live');
       assert.deepEqual(hits,['RSI_COMBO_Z',a.professionId==='LK'?'RSI_COMBO_ZZ':'ESI_COMBO_ZZ']);
       return;
@@ -100,6 +100,15 @@ for (const name of ['LK','GM']) test(name+' turns above Weapon Crash and lands b
     play(m,0,slot,phase,'stop');
   }
   play(m,0,6,0,'front');
+});
+
+test('GM crosses a frozen Raven jab and confirms the back slash before either escape',async()=>{
+  const m=await freeze(false,{state:'RSI_COMBO_Z',reverse:false,slash:true});
+  assert.equal(m.attacker.facing,m.defender.facing);
+  for (const slot of [6,2]) for (const phase of [0,1]) {
+    for (const offset of [-20,-12,0,12,20]) play(m,offset,slot,phase,'live');
+    play(m,0,slot,phase,'stop');
+  }
 });
 
 for (const run of [

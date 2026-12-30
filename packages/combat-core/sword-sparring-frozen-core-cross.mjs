@@ -20,7 +20,7 @@ export function createFrozenCoreCross() {
     const dir=-foe.facing,gap=(foe.x-self.x)*dir,rise=self.y-foe.y;
     if (!plan) {
       const weapon=foe.state==='RSI_A_ROT_WEAPON_BREAK';
-      if (!weapon && (!['RSI_DASH','RSI_WALK'].includes(foe.state) || foe.skillId!=null)) return null;
+      if (!weapon && (!['RSI_DASH','RSI_WALK','RSI_COMBO_Z'].includes(foe.state) || foe.skillId!=null)) return null;
       const slash=gap<155;
       if ((self.state!=='ESSI_SWORD_WAIT' && self.state!=='RSI_WAIT') || !self.grounded ||
           previous.includes(key(dir)) || !(self.awakening?.remaining>0) ||

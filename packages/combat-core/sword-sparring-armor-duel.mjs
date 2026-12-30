@@ -44,6 +44,8 @@ export function createArmorDuel() {
     const jump=!self.canNotJumpTime && !self.buffControls?.jumpBlock;
     const near=aligned && dy>=-100 && dy<=135;
     const forward=key(dir);
+    const pursuit=!risk && mine>1.75 && theirs>1.25 && aligned && face &&
+      foe.state==='RSI_DASH_JUMP' && !foe.grounded && foe.vx*dir>650 && foe.skillId==null;
     // Holding the opposite direction through Dash End can re-arm
     // the old dash. Release it once before changing facing.
     if (moving && self.state==='RSI_DASH_END' &&
@@ -59,6 +61,10 @@ export function createArmorDuel() {
     if (air && moving && !risk && aligned) {
       const projected=gap+(foe.vx-self.vx)*dir*.07;
       const high=dy+(foe.vy-self.vy)*.07;
+      // Both a fast fall and the opening slash lose dash speed. Wait
+      // for the arcs to meet before swinging at the tip of the blade.
+      if (pursuit && self.state==='RSI_DASH_JUMP' && gap>165 && dy>=-180 &&
+          (gap>210 || self.vy>0 && Math.abs(high)>35)) return [forward];
       if (face && attack && !previous.includes('Z') && gap<=320 && projected>=-40 &&
           projected<=170 && high>=-155 && high<=145) return [forward,'Z'];
       if (dy< -135 && self.vy>-850 && gap<440 && !previous.includes('DOWN'))
@@ -114,6 +120,14 @@ export function createArmorDuel() {
       }
       if (jump && !previous.includes('UP') && gap<550) return [forward,'UP'];
       return null;
+    }
+    // Match a rising dash jump over connected ground. Starting from
+    // the lip is too late to swing at a runner bound for a higher lane.
+    if (pursuit && self.state==='RSI_DASH' && jump && !previous.includes('UP') &&
+        gap>=155 && gap<=650 && dy>50 && dy<=265 && foe.vy>900) {
+      const runway=retreatArc(map,self,dir);
+      if (runway?.reach>=gap+45 && runway.lines.has(map.lines.find(l=>l.lineId===foe.lastTouchLineId)))
+        return [forward,'UP'];
     }
     if (aligned && gap<285 && dy>135 && dy<395 && face && jump &&
         !previous.includes('UP') && !foe.skillId) return [forward,'UP'];
