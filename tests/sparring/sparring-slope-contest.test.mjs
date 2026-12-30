@@ -6,14 +6,65 @@ import {fixture,packet} from './openers-fixture.mjs';
 
 test('GM challenges a knight across linked ground without stacking a second armor skill',async()=>{
   const m=await opening('elder-druid-forest-stage-pvp',63892,['LK','GM'],1,1,true);
-  const {map,attacker:gm,defender:lk,advance,match}=m;
+  const {sim,map,advance,match}=m;
+  let {attacker:gm,defender:lk}=m;
   let events=[],dives=0,trades=0,max=0,idle=0,returns=0,linked=false;
   while (match.state.phase!=='fight') events=advance();
-  for (let t=0;t<3230;t++) {
+  const initial=sim.snapshot(),round=match.snapshot();
+  // The two live controllers now trade at their first armor overlap.
+  // Verify that GM connects across the seam and continues with commands.
+  const hits=[];
+  for (let i=0;i<1300 && hits.length<2;i++) {
     const x=m.attack.input(gm,lk,events,map),y=m.defend.input(lk,gm,events,map);
-    const overlap=gm.superArmor && lk.superArmor && t>3000;
+    const both=gm.superArmor && lk.superArmor;
+    const seam=gm.lineId!==lk.lineId && gm.grounded && lk.grounded;
+    events=advance({[gm.id]:x,[lk.id]:y});
+    if (!both) continue;
+    for (const e of events) if (e.actorId===gm.id) {
+      assert.notEqual(e.type,'skillStarted');
+      if (e.type==='hit' && e.amount>0 && e.targetId===lk.id && !e.guarded && !e.countered) {
+        if (!hits.length) assert.ok(seam);
+        hits.push(e.origin?.state);
+      }
+    }
+  }
+  assert.deepEqual(hits,['RSI_COMBO_Z','ESI_COMBO_ZZ']);
+
+  // That earlier trade changes the next chase. Exercise the slope
+  // controller separately on the same connected lines with funded GM
+  // armor expiring before LK's. Both actors still use map collision.
+  sim.restore(initial);
+  match.restore(round);
+  gm=sim.actor(gm.id);
+  lk=sim.actor(lk.id);
+  function place(p,id,x,facing,mp,hp,seconds) {
+    const {start,end}=map.lines.find(line=>line.lineId===id);
+    const u=(x-start[0])/(end[0]-start[0]);
+    assert.ok(u>=0 && u<=1);
+    const [,y,z]=start.map((v,i)=>v+(end[i]-v)*u);
+    Object.assign(p,{lineId:id,lastTouchLineId:id,x,y,z,facing,mp,hp,grounded:true});
+    sim.enter(p,'ESSI_SWORD_WAIT','armor exchange');
+    const armor=sim.grantBuff(p,p,18,5);
+    armor.finalizers.find(f=>f.kind==='time').remaining=seconds;
+  }
+  place(gm,16,8488,1,206,148000,2.5);
+  place(lk,17,8636,-1,70,172000,3.5);
+  sim.drainEvents();
+  const slope=createSlopeContest();
+  const cast=id=>{
+    const skill=sim.skillAvailability(gm.id,4);
+    return skill.skillId===id && skill.available?[skill.key]:null;
+  };
+  let last=[],prior=[];
+  for (let t=0;t<180;t++) {
+    const keys=slope.keys(gm,lk,map,t,last,[],idle+1,cast)??[];
+    const rush=t===7||t===9?['LEFT']:t===10?['LEFT','Z']:t===40?['Z']:[];
+    const x=packet(keys,last),y=packet(rush,prior);
+    last=keys;
+    prior=rush;
+    const overlap=gm.superArmor && lk.superArmor;
     if (overlap) {
-      idle=!x.held.length && gm.state==='ESSI_SWORD_WAIT' && !gm.inputLock && !gm.hitStop ? idle+1 : 0;
+      idle=!x.held.length && gm.state.endsWith('_WAIT') && !gm.inputLock && !gm.hitStop ? idle+1 : 0;
       max=Math.max(idle,max);
       if (!linked && x.held.includes('RIGHT') && gm.state==='ESSI_SWORD_WAIT' &&
           gm.lineId!==lk.lineId && gm.x<lk.x && gm.y<lk.y && !gm.invincible && !lk.invincible) {

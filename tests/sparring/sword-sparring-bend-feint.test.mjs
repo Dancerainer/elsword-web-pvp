@@ -13,32 +13,47 @@ function place(sim,map,actor,id,x,facing) {
 }
 
 for (const profession of ['GM','LK']) {
-  test(profession+' makes space on curved decks and preserves combat inputs',async()=>{
+  test(profession+' spaces on curves against armor and contests with protection',async()=>{
     const {sim,map,advance,match,attacker,defender,policy}=
       await opening('besma-besma-lake-pvpmap',87877,[profession,'LK'],0,1,true);
     while (match.state.phase!=='fight') advance();
     const initial=sim.snapshot();
     for (const [id,x,other,x2] of [[55,3764,41,3489],[43,4011,55,3650],
         [40,2971,43,3823],[38,2438,40,2947]]) {
-      for (const offset of [-12,0,12]) {
+      // On the crest and the outside drop, fresh armor now calls for a
+      // trade. Check the same retreat against a protected opponent alone.
+      const armorStates=id===40?[false]:id===43?[true]:[false,true];
+      for (const protectedSelf of armorStates) for (const offset of [-12,0,12]) {
+        const contest=protectedSelf && id!==43;
         sim.restore(initial);
         const p=sim.actor(attacker.id),q=sim.actor(defender.id),ai=policy(p);
         place(sim,map,p,id,x+offset,Math.sign(x2-x));
         place(sim,map,q,other,x2,Math.sign(x-x2));
         sim.grantBuff(q,q,18,5);
-        if (id!==40) sim.grantBuff(p,p,18,5);
+        if (protectedSelf) sim.grantBuff(p,p,18,5);
         let events=sim.drainEvents(),idle=0,peak=0,travel=0,closest=Infinity;
         const start={x:p.x,y:p.y,z:p.z};
-        for (let i=0;i<30;i++) {
+        let contact;
+        for (let i=0;i<(contest?60:30) && !contact;i++) {
           const input=ai.input(p,q,events,map);
           if (!input.held.length && p.state.includes('WAIT')) peak=Math.max(peak,++idle);
           else idle=0;
           sim.step(1/60,{[p.id]:input,[q.id]:packet([],[])},{snapshot:false});
           events=sim.drainEvents();
+          if (contest) for (const e of events) {
+            assert.notEqual(e.type,'skillStarted');
+            if (e.type==='hit' && e.actorId===p.id && e.targetId===q.id && e.amount>0 &&
+                !e.guarded && !e.countered) contact=e.origin?.state;
+          }
           travel=Math.max(travel,Math.hypot(p.x-start.x,p.y-start.y,p.z-start.z));
           closest=Math.min(closest,Math.hypot(p.x-q.x,p.z-q.z));
         }
-        const msg=JSON.stringify({profession,id,offset,peak,travel,closest});
+        const msg=JSON.stringify({profession,id,protectedSelf,offset,peak,travel,closest});
+        if (contest) {
+          assert.ok(p.superArmor && q.superArmor && peak<22 && travel>50,msg);
+          assert.ok(['RSI_COMBO_X','RSI_DASH_COMBO_X'].includes(contact),msg);
+          continue;
+        }
         assert.ok(peak<22 && travel>50 && closest>245,msg);
         assert.ok(p.y>start.y-40,msg);
       }

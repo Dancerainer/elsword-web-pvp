@@ -3,6 +3,35 @@ import assert from 'node:assert/strict';
 import {opening,packet,replayVerticalRefill} from './rf-sparring-recovery-fixture.mjs';
 import {spendBlueOnConfirm} from '../../packages/combat-core/sword-sparring-flow.mjs';
 
+// The mutual armor chase now preempts the later Gale exchange. Replay
+// only the two earlier standoffs and the direction changes they caused.
+// Each symbol is one frame of input from the previous simulated duel.
+// The last override ends more than 250 frames before the conversion.
+const buttons={
+  '-':[],4:['LEFT'],6:['RIGHT'],8:['UP'],2:['DOWN'],A:['RIGHT','UP'],Z:['LEFT','Z']
+};
+const standoffs=[
+  [1129,
+    '46-666666-4-4-----4----6-66666-4-----4---6-66666-44-44444444444Z666666666-'+
+    '---444444444444444444444444-4-444444444442-2------------------------------'+
+    '-------6-----6--------------------------6-',
+    '8-------------------------------------------------------------A-86-------6'+
+    '66666666-----------------------------------84222222222222222222222222-----'+
+    '-------------84222222222222222222222222---'],
+  [1350,'-','-'],
+  [1818,'--','4-'],
+  [2451,'44','4-'],
+  [2669,
+    '6-666666666-4-44444444444444-6-----6---4-4444-6-----6---4-4444-6-----6---4'+
+    '-4444-6-----6---4-4444-6-----6---4-4444-6-----6--4-444-6-----6---4-4444-6-'+
+    '----6--4-444-6-----6---4-4444-6-----6--4-4444-6-----6--4-444-6-----6---4-4'+
+    '4',
+    '6666666666666666666666666666-4-----4---6-6666-4-----4---6-6666-4-----4---6'+
+    '-6666-4-----4---6-6666-4-----4---6-666-4-----4---6-666-4-----4---6-666-4--'+
+    '---4---6-666-4-----4---6-666-4-----4---6-666-4-----4---6-666-4-----4---6-6'+
+    '6']
+];
+
 for (const [hero,scene,seed,pair,reverse,slot,id] of [
   ['LK','sander-garpai-rock-pvp',20111,['RF','LK'],false,3,21011],
   ['GM','elder-wally-castle-center-stage4',21513,['LK','GM'],true,4,28036]
@@ -13,12 +42,15 @@ for (const [hero,scene,seed,pair,reverse,slot,id] of [
   let e=[],prior=[],previous=[],ready,blue=false;
   while (match.state.phase!=='fight') e=advance();
   for (let t=0;t<4900 && match.state.phase==='fight';t++) {
-    const action=attack.input(a,b,e,map),input=defend.input(b,a,e,map);
+    const live=attack.input(a,b,e,map),input=defend.input(b,a,e,map);
     // Keep the original dash under GM's rising attack. The new 66X
     // intercept otherwise prevents the later Gale conversion entirely.
     const oldDash=!lord && a.state==='RSI_JUMP_UP' && b.state==='RSI_DASH' &&
       b.y>a.y && b.wayOfSword.state===0 && input.pressed.includes('X');
-    const defense=lord?replay(b,a,e,input):oldDash?packet([b.facing>0?'RIGHT':'LEFT'],prior):input;
+    const run=!lord && standoffs.find(([start,gm])=>t>=start && t<start+gm.length);
+    const action=lord?live:packet(run?buttons[run[1][t-run[0]]]:live.held,previous);
+    const dash=oldDash?[b.facing>0?'RIGHT':'LEFT']:input.held;
+    const defense=lord?replay(b,a,e,input):packet(run?buttons[run[2][t-run[0]]]:dash,prior);
     if (a.wayOfSword.state===2) blue=true;
     const third=lord?'RSI_COMBO_ZZZ':'ESI_COMBO_ZZZ';
     const active=sim.skillAvailability(a.id,slot);
