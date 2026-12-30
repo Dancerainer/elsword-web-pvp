@@ -1,5 +1,5 @@
 import {retapRavenReturn} from './lk-sparring-backslide.mjs';
-import {normalFloor} from './sparring-lane-navigation.mjs';
+import {normalFloor,surfaceBelow} from './sparring-lane-navigation.mjs';
 
 // Start only during Raven's own freeze, once the forward jump slash
 // has actually started. The intent timer can run during the stop.
@@ -28,6 +28,43 @@ export function braceFrozenDash(self,foe) {
   return gap>=(continuing?125:230) && gap<=315 && rise>=25 && rise<=80 &&
     foe.vx*foe.facing>=475 && foe.vy>100 && foe.vy<=625 &&
     foe.animationTime<=(continuing ? .13 : .025);
+}
+
+// Both routes leave enough time for a fresh hold before the same
+// payable hit. Never discard accrued charge or a low-health hold.
+function rearmOnApproach(self,foe,map) {
+  const gauge=self.manaBreak;
+  if (self.professionId!=='LK' || foe.professionId!=='RF' ||
+      self.hp<=self.hpMax*.55 || self.mp<Math.max(gauge.minimumCharge+35,self.mpMax*.6) ||
+      !self.grounded || self.lineId==null || !foe.grounded || self.lineId!==foe.lineId ||
+      foe.skillId!=null || self.facing!==-foe.facing || Math.abs(self.y-foe.y)>10 ||
+      Math.abs(self.z-foe.z)>20 || self.worldStop || foe.worldStop || foe.hitStop ||
+      self.invincible || self.forceInvincible>0 || self.superArmor || self.buffControls?.manaBreakBlock ||
+      self.knockdown?.activated || gauge.active || gauge.pendingDown || gauge.noDetonation ||
+      gauge.charge || gauge.holdIntent?.x) return false;
+  const dir=foe.facing,gap=(self.x-foe.x)*dir;
+  const held=Math.round((gauge.holdIntent?.z??0)*60);
+  // The Core stops charge while the intent clock keeps running. From
+  // dash Z range Raven takes about 41 ticks to reach the landing jab.
+  // Leave 37 more ticks to close, covering 30 intent and 47 charge ticks.
+  if (foe.state==='RSI_DASH') {
+    const speed=foe.vx*dir/60;
+    return held===30 && self.state==='RSI_DAMAGE_BIG_BACK' && self.wayOfSword?.state===2 &&
+      foe.awakening?.remaining>0 && foe.core?.phase==='attack' && self.hitStop>=.08 &&
+      self.hitStop<=.22 && speed>=12 && speed<=15 && Math.round((gap-95)/speed)===37;
+  }
+  // A shelf in the launch path shortens the next drop. If the first
+  // hold began on ZZX, its gauge cannot pay on the next ZZ. Move the
+  // window to the next heavy slash, before the launcher connects.
+  if (held!==18 || self.hitStop || self.state!=='RSI_DAMAGE_BIG_FRONT' ||
+      foe.state!=='RSI_COMBO_ZZXX' || foe.awakening?.remaining || foe.core?.phase!=='absent' ||
+      foe.animationTime<.11 || foe.animationTime>.16 || self.vx*dir<300 ||
+      self.knockdown?.now>=self.knockdown?.max*.5 || gap<120 || gap>165 || !map?.lines) return false;
+  const shelf=surfaceBelow(map,self.x+dir*220,self.y+275,self.z,20);
+  if (!shelf || !normalFloor(shelf) || Math.abs(shelf.start[1]-self.y-240)>10 ||
+      Math.abs(shelf.end[1]-shelf.start[1])>6) return false;
+  const lip=((dir>0?shelf.start:shelf.end)[0]-self.x)*dir;
+  return lip>=120 && lip<=185 && surfaceBelow(map,self.x+dir*320,self.y+275,self.z,20)===shelf;
 }
 
 // One release before charge starts shifts the payable window. Derive the
@@ -102,8 +139,8 @@ export function createLkBreakTiming() {
       !gauge.charge && !gauge.active && !gauge.pendingDown && !gauge.holdIntent?.x && !gauge.holdIntent?.z;
   }
 
-  function release(self,foe,frame) {
-    if (retapRavenReturn(self,foe)) return true;
+  function release(self,foe,frame,map) {
+    if (retapRavenReturn(self,foe) || rearmOnApproach(self,foe,map)) return true;
     const gauge=self.manaBreak;
     if (self.professionId!=='LK' || foe.professionId!=='RF' ||
         self.hp<self.hpMax*.65 || self.mp<gauge.minimumCharge+35 ||

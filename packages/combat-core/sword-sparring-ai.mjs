@@ -12,6 +12,8 @@ import {createSwordLakeDrop} from './gm-sparring-lake-drop.mjs';
 import {createBendFeint} from './sword-sparring-bend-feint.mjs';
 import {createGmStairReturn} from './sparring-paid-escape.mjs';
 import {createGmRollIntercept} from './gm-sparring-roll-intercept.mjs';
+import {createArmorDuel} from './sword-sparring-armor-duel.mjs';
+import {createGmShelfReturn} from './gm-sparring-shelf-return.mjs';
 import {createGmChainPressure} from './gm-sparring-chain-pressure.mjs';
 import {gmRedPressure} from './gm-sparring-red-pressure.mjs';
 import {createLkDrillHops} from './lk-sparring-drill-hops.mjs';
@@ -2368,6 +2370,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
   const lord = professionId === 'LK';
   const swordFlow=createSwordFlow(lord,cast);
   const bladeReset=lord?createLkBladeReset():null;
+  const gmShelf=lord ? null : createGmShelfReturn();
   const gmChain=lord ? null : createGmChainPressure();
   const vitalityEntry=lord ? createLkVitalityEntry() : null;
   const drillHops=lord ? createLkDrillHops() : null;
@@ -2417,6 +2420,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
   const armorStandoff = createSparringArmorStandoff();
   const armorShift=createArmorFootwork();
   const armorPace=createArmorPace();
+  const armorDuel=createArmorDuel();
   const armorJump = createArmorJumpFeint();
   const springRetreat = lord ? createSpringRetreat() : null;
   const standoffExit = lord ? createLkStandoffExit() : null;
@@ -2535,6 +2539,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
 
   function reset() {
     bladeReset?.reset();
+    gmShelf?.reset();
     gmChain?.reset();
     vitalityEntry?.reset();
     drillHops?.reset();
@@ -2561,6 +2566,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     armorStandoff.reset();
     armorShift.reset();
     armorPace.reset();
+    armorDuel.reset();
     armorJump.reset();
     springRetreat?.reset();
     standoffExit?.reset();
@@ -3448,7 +3454,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
       if (breakHeld && previous.includes('Z') &&
           (breakRetap.release(self,opponent,map,frame) ||
            retapWeaponCrashCore(self,opponent) || retapAirBreak(self,opponent,map) ||
-           (lord ? lkTiming.release(self,opponent,frame) : retapGmBreak(self,opponent,map)))) return [];
+           (lord ? lkTiming.release(self,opponent,frame,map) : retapGmBreak(self,opponent,map)))) return [];
       // Keep the hold decision armed for the next sample.
       if (lord && breakHeld && previous.includes('Z') && ravenBreakSerial != null &&
           ravenBreakSerial === opponent.stateSerial && lkCanRetapRavenBreak(self,opponent,map,gap)) {
@@ -6847,8 +6853,10 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     held=armorLift?.keys(self,opponent,map,frame,previous,events)??held;
     held=bladeReset?.keys(self,opponent,map,frame,previous,held,events,cast)??held;
     held=drillHops?.keys(self,opponent,map,frame,previous,held)??held;
+    held=gmShelf?.keys(self,opponent,map,frame,previous,held,events)??held;
     held=vitalityEntry?.keys(self,opponent,map,frame,previous,held,events)??held;
     if (lord) held=lkRedRoll(self,opponent,map,held,events,cast)??held;
+    held=armorDuel.keys(self,opponent,map,frame,previous,held,cast,approach,events)??held;
     const pressed=held.filter(key=>!previous.includes(key));
     const released=previous.filter(key=>!held.includes(key));
     previous=held;

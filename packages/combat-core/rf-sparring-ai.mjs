@@ -83,6 +83,7 @@ import {createSparringPaidRushEscape,paidDashReply} from './sparring-paid-rush.m
 import {canJumpPastKnightTurn,canStepThroughKnightDash,createRfLinkedExit,createSlopeArmorRetreat,paidKnightDescent} from './rf-sparring-slope-armor-retreat.mjs';
 import {createRfCrestEscape} from './rf-sparring-crest-escape.mjs';
 import {createRfRageExit} from './rf-sparring-rage-exit.mjs';
+import {createRfStandupPass} from './rf-sparring-standup-pass.mjs';
 import {createRfArmorAscent} from './rf-sparring-armor-ascent.mjs';
 import {createRfStandupSpacing,leapOverStandup} from './rf-sparring-standup-spacing.mjs';
 import {createRfWallEvasion} from './rf-sparring-wall-evasion.mjs';
@@ -2666,6 +2667,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
   const destructionCross=createDestructionCross();
   const slopeTurn=createRfSlopeTurn();
   const enduranceDropRun=createRfEnduranceDrop();
+  const standupPass=createRfStandupPass();
   const ledgeJump=createArmoredLedgeJump();
   const rearLedgeCatch=createRearLedgeCatch();
   const spikeLandingJab=createSpikeLandingJab();
@@ -2826,6 +2828,7 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
     destructionCross.reset();
     slopeTurn.reset();
     enduranceDropRun.reset();
+    standupPass.reset();
     ledgeJump.reset();
     rearLedgeCatch.reset();
     spikeLandingJab.reset();
@@ -6540,6 +6543,8 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
       if (swordApproach.confirmed(self,opponent,tick,events) ||
           frozenRamp.confirmed(self,opponent,tick,events)) incomingPressure=0;
       const keys=choose(self,opponent,events,map);
+      const passage=standupPass.keys(self,opponent,map,tick,previous);
+      if (passage) return packet(passage);
       const floorRun=floorEscape.keys(self,opponent,map,tick,previous,paidWindow,keys);
       if (floorRun) return packet(floorRun);
       const gmPickup=gmFreeze.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch,keys,events);

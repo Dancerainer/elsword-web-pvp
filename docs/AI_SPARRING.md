@@ -19,9 +19,17 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.512
+## Sparring behavior in 5.513
 
-### What changed in this build
+### Trading during armor
+
+* When two sword fighters have timed armor, they close the gap and challenge each other with dash commands, rising Z and short confirmed strings. On platforms, each fighter estimates where the other will be at contact. Brief protection from a single attack does not start a chase.
+* The fighter whose armor expires first can break off while still protected. At close range, Sonic Blade can cover the exit if it can reach the opponent and leave enough MP for a Mana Break. The [armor duel tests](../tests/sparring/sword-sparring-armor-duel.test.mjs) cover a rooftop chase, two-way pressure across a curved lane, and a skill stop near expiry.
+* **GM against LK.** A clear spring below the ledge can help GM escape the armored knight. From below the next step GM can tag the approach, dash jump onto the upper floor and fast-fall after the hit. Near the opposite edge GM checks the distance to the drop before choosing the fourth Z. The [shelf return test](../tests/sparring/gm-sparring-shelf-return.test.mjs) checks both transitions against repeated Roll and Iron Body inputs.
+* **RF against GM.** A cornered RF can use wake-up protection to hop below a descending armored opponent, then change direction above a lower shelf. The [wake-up test](../tests/sparring/rf-sparring-standup-pass.test.mjs) includes a second catch after GM gets up.
+* **LK against RF.** With healthy HP and enough MP, LK can release and press again before charge starts to move the payment closer to the break threshold. The [break timing tests](../tests/sparring/lk-sparring-return-window.test.mjs) use the geometry of an upper platform and the timing of Raven's approach after Shadow Step.
+
+### Frozen targets and Vitality
 
 * **RF turning during Awakening.** With the opponent on the shelf behind him, RF can turn before takeoff, wait for the lip to clear and land into Z, ZZ. On a longer, level approach he can spend the early part of the freeze running. LK in Vitality can start a Mana Break when RF commits to the jump slash. The [raised turn test](../tests/sparring/rf-sparring-raised-turn.test.mjs) varies the gap and the timing of Roll and Iron Body inputs.
 * **RF against GM.** RF follows a frozen dash jump Z with normal attacks on landing. If GM activates Strong Iron Body during hitstun, RF breaks off and opens space. The [armor response test](../tests/sparring/rf-sparring-gm-freeze.test.mjs) checks both outcomes.
