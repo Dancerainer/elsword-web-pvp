@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {opening,packet,saveLkBlueSkills} from './rf-sparring-recovery-fixture.mjs';
+import {walkingJumpOpening,packet,saveLkBlueSkills} from './rf-sparring-recovery-fixture.mjs';
 import {retapRavenReturn} from '../../packages/combat-core/lk-sparring-backslide.mjs';
 
 async function play(scene,seed,until) {
-  const m=await opening(scene,seed,['RF','LK'],0,1,true);
+  const m=await walkingJumpOpening(scene,seed,['RF','LK'],0,1,true);
   const {attacker:rf,defender:lk,match,advance,map}=m;
   if (scene==='elder-wally-castle-center-stage4') m.defend=saveLkBlueSkills(m,lk);
   let events=[];

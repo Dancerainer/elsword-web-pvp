@@ -6,10 +6,14 @@ import {normalFloor} from './sparring-lane-navigation.mjs';
 // Waiting for damage can miss ZZXX and pay for the next landing jab.
 export function braceFrozenDash(self,foe) {
   const gauge=self.manaBreak;
+  // A long run can leave only a few frozen frames at the slash.
+  // Protect active Vitality once the low swing is committed, even
+  // when LK has less than the usual reserve for a second break.
+  const late=self.wayOfSword?.state===2 && self.worldStop<=.25;
   if (self.professionId!=='LK' || foe.professionId!=='RF' || self.state!=='RSI_WALK' ||
       !self.grounded || self.lineId==null || self.lineId!==foe.lastTouchLineId ||
-      self.worldStop<=.25 || self.sourceStopQueues?.world?.at(-1)?.sourceId!==foe.id ||
-      self.hp<self.hpMax*.65 || self.mp<Math.max(gauge.minimumCharge,self.mpMax*.60) ||
+      self.worldStop<=(late ? .075 : .25) || self.sourceStopQueues?.world?.at(-1)?.sourceId!==foe.id ||
+      self.hp<self.hpMax*.65 || self.mp<(late?gauge.minimumCharge:Math.max(gauge.minimumCharge,self.mpMax*.60)) ||
       self.superArmor || self.invincible || self.forceInvincible>0 || self.knockdown?.activated ||
       self.hitStop || self.skillId!=null || self.buffControls?.manaBreakBlock ||
       gauge.active || gauge.pendingDown || gauge.noDetonation || gauge.charge || gauge.holdIntent?.x ||
@@ -18,6 +22,9 @@ export function braceFrozenDash(self,foe) {
       self.facing!==-foe.facing || Math.abs(self.z-foe.z)>25) return false;
   const gap=(self.x-foe.x)*foe.facing,rise=foe.y-self.y;
   const continuing=gauge.holdIntent?.z>0;
+  if (late) return gap>=(continuing?105:165) && gap<=285 && rise>=55 && rise<=115 &&
+    foe.vx*foe.facing>=475 && foe.vy>100 && foe.vy<=500 &&
+    foe.animationTime>=.04 && foe.animationTime<=(continuing ? .14 : .075);
   return gap>=(continuing?125:230) && gap<=315 && rise>=25 && rise<=80 &&
     foe.vx*foe.facing>=475 && foe.vy>100 && foe.vy<=625 &&
     foe.animationTime<=(continuing ? .13 : .025);

@@ -117,3 +117,27 @@ export function saveLkBlueSkills({sim,policy},lk) {
     return skill;
   });
 }
+
+// Replay the earlier walking jump for tests of later defenses. On the
+// raised dash approach the new RF lands on the upper floor, preventing
+// the exchange that used to set up those tests. Keep both controllers
+// live and change only the four steps and the diagonal takeoff.
+export async function walkingJumpOpening(...args) {
+  const match=await opening(...args),live=match.attack;
+  let replayed=false,steps=[],previous=[];
+  match.attack={...live,input(rf,lk,events,map) {
+    const current=live.input(rf,lk,events,map);
+    if (!replayed && lk.professionId==='LK' && rf.state==='RSI_WAIT' &&
+        lk.state==='RSI_DASH' && rf.grounded && lk.grounded && lk.worldStop>0 &&
+        lk.sourceStopQueues?.world?.at(-1)?.sourceId===rf.id && rf.facing===lk.facing &&
+        lk.y-rf.y>220 && (rf.x-lk.x)*rf.facing>300) {
+      const dir=rf.facing>0?'LEFT':'RIGHT';
+      steps=[[dir],[dir],[dir],[dir],[dir,'UP']];
+      replayed=true;
+    }
+    const input=packet(steps.shift()??current.held,previous);
+    previous=input.held;
+    return input;
+  }};
+  return match;
+}

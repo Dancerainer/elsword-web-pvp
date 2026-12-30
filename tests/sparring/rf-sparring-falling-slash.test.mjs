@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {opening,packet,saveLkBlueSkills} from './rf-sparring-recovery-fixture.mjs';
+import {opening,walkingJumpOpening,packet,saveLkBlueSkills} from './rf-sparring-recovery-fixture.mjs';
 import {createFallingSlash} from '../../packages/combat-core/rf-sparring-falling-slash.mjs';
 import {createCommandContacts} from './confirmed-inputs.mjs';
 
 for (const job of ['GM','LK']) test('RF catches grounded '+job+' below a shelf before thaw',async()=>{
   const knight=job==='LK';
-  const m=knight ? await opening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true) :
+  const m=knight ? await walkingJumpOpening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true) :
     await opening('elder-wally-castle-center-stage4',22915,['GM','RF'],1,1,true);
   const {sim,map,advance,match,attacker:rf,defender:opponent}=m;
   if (knight) m.defend=saveLkBlueSkills(m,opponent);

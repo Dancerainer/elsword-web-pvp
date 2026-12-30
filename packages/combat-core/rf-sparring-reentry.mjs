@@ -35,6 +35,21 @@ function risingApproach(self,foe,map) {
     surfaceBelow(map,foe.x-dir*170,foe.y+30,self.z,16)===shelf;
 }
 
+// On a long deck a ground dash can arrive after the stop expires.
+// Leave a short dash jump for the final approach. Check both the
+// takeoff and the landing lane before committing to the chase.
+function levelApproach(self,foe,map) {
+  if (!self.grounded || self.state!=='RSI_WAIT' || self.canNotJumpTime>0 ||
+      !foe.grounded || foe.state!=='RSI_WALK' || self.lineId==null ||
+      self.lineId!==foe.lineId || foe.facing===self.facing ||
+      foe.vx*self.facing>=0 || Math.abs(foe.y-self.y)>8) return false;
+  const dir=self.facing,gap=(foe.x-self.x)*dir;
+  if (gap<475 || gap>605 || foe.worldStop*60<Math.ceil((gap-335)/13)+15) return false;
+  const line=map.lines.find(l=>l.lineId===self.lineId);
+  return flat(line) && (line[dir>0?'end':'start'][0]-foe.x)*dir>255 &&
+    [310,170,20].every(d=>surfaceBelow(map,foe.x-dir*d,self.y+135,self.z,18)===line);
+}
+
 export function createRfLowChase() {
   let plan;
   function reset() {plan=null;return null;}
@@ -49,34 +64,34 @@ export function createRfLowChase() {
     const frozen=foe.worldStop>0 && foe.sourceStopQueues?.world?.at(-1)?.sourceId===self.id;
     if (!plan) {
       if (!frozen || self.hitStop || !self.awakening?.remaining) return null;
-      const rise=risingApproach(self,foe,map);
-      if (!rise && !lowApproach(self,foe,map)) return null;
-      plan={rise,base:self.lineId,deck:rise?foe.lineId:self.lineId,dir:self.facing,id:foe.id,start:tick,last:tick-1};
+      const rise=risingApproach(self,foe,map),level=levelApproach(self,foe,map);
+      if (!rise && !level && !lowApproach(self,foe,map)) return null;
+      plan={rise,level,base:self.lineId,deck:rise?foe.lineId:self.lineId,dir:self.facing,id:foe.id,start:tick,last:tick-1};
     }
     const p=plan,forward=horizontal(p.dir),gap=(foe.x-self.x)*p.dir;
-    if (tick!==p.last+1 || tick-p.start>41 || foe.id!==p.id || gap<0 || gap>(p.rise?590:380) ||
+    if (tick!==p.last+1 || tick-p.start>(p.level?54:41) || foe.id!==p.id || gap<0 || gap>(p.level?605:p.rise?590:380) ||
         self.facing!==p.dir || (self.grounded && self.lineId!==(p.slash==null?p.base:p.deck))) return reset();
     p.last=tick;
     if (p.slash!=null) {
       if (!frozen && !foe.state.startsWith('RSI_DAMAGE_SMALL_')) return reset();
       if (self.state==='RSI_DASH_JUMP_COMBO_Z' && !self.grounded)
-        return frozen && tick-p.slash<=3 ? [forward] : ['DOWN'];
-      const jab=!frozen && gap<260 && self.grounded && self.state==='RSI_DASH_JUMP_LANDING' &&
+        return !p.level && frozen && tick-p.slash<=3 ? [forward] : ['DOWN'];
+      const jab=!frozen && gap<(p.level?285:260) && self.grounded && self.state==='RSI_DASH_JUMP_LANDING' &&
         !self.canNotAttackTime && !previous.includes('Z');
       reset();
       return jab ? ['Z'] : null;
     }
     if (!frozen || foe.worldStop*60<7) return reset();
-    if (p.rise ? foe.lineId!==p.deck || !foe.grounded : foe.grounded || foe.state!=='RSI_JUMP_DOWN') return reset();
+    if ((p.rise || p.level) ? foe.lineId!==p.deck || !foe.grounded : foe.grounded || foe.state!=='RSI_JUMP_DOWN') return reset();
     if (self.grounded) {
-      if (tick-p.start>12) return reset();
-      if (self.state==='RSI_DASH') return gap<=(p.rise?480:285) ? [forward,'UP'] : [forward];
+      if (tick-p.start>(p.level?26:12)) return reset();
+      if (self.state==='RSI_DASH') return gap<=(p.level?305:p.rise?480:285) ? [forward,'UP'] : [forward];
       if (self.state==='RSI_WAIT' || self.state==='RSI_WALK')
         return previous.includes(forward)?[]:[forward];
       return reset();
     }
     if (self.state!=='RSI_DASH_JUMP' || self.vy<=0) return reset();
-    if (foe.y-self.y>(p.rise?30:75)) return [forward];
+    if (foe.y-self.y>(p.level?-25:p.rise?30:75)) return [forward];
     if (self.canNotAttackTime || previous.includes('Z')) return reset();
     p.slash=tick;
     return [forward,'Z'];
@@ -306,6 +321,83 @@ export function createRfShelfClimb(combatProfile) {
       return [horizontal(-p.dir)];
     }
     return (p.aim-self.x)*p.dir>70 ? [toward] : [];
+  }
+  return {keys,reset};
+}
+
+// On a raised target, turn before takeoff. If the target shelf already
+// overlaps RF, a walking jump clears its edge. Otherwise the dash jump
+// must carry RF far enough across the lip to land after the slash.
+function raisedTurn(self,foe,map) {
+  if (!self.grounded || self.state!=='RSI_WAIT' || self.lineId==null ||
+      foe.lineId==null || !foe.grounded || self.lineId===foe.lineId ||
+      self.canNotJumpTime>0 || foe.worldStop*60<29 ||
+      Math.abs(self.vx)>3 || Math.abs(foe.y-self.y-240)>12) return null;
+  const dir=Math.sign(foe.x-self.x),gap=Math.abs(foe.x-self.x);
+  if (self.facing!==-dir || gap<95 || gap>415) return null;
+  const floor=map.lines.find(l=>l.lineId===self.lineId);
+  const deck=map.lines.find(l=>l.lineId===foe.lineId);
+  if (!flat(floor) || !flat(deck)) return null;
+  const inside=dir>0?'start':'end',outside=dir>0?'end':'start';
+  const runway=(floor[outside][0]-self.x)*dir,edge=deck[inside][0];
+  const approach=(edge-self.x)*dir,depth=(foe.x-edge)*dir;
+  const space=(deck[outside][0]-foe.x)*dir;
+  if (surfaceBelow(map,foe.x,foe.y+20,self.z,18)!==deck) return null;
+  if (foe.state==='RSI_WALK' && foe.facing===dir && foe.vx*dir>0 &&
+      gap<=185 && approach<=-12 && runway>=16 && space>190)
+    return {dir,dash:false};
+  if (foe.state==='RSI_DASH' && foe.facing===-dir && foe.vx*dir< -400 &&
+      !self.buffControls?.dashBlock && gap>=320 && runway>230 &&
+      approach>=175 && approach<=260 && depth>=78 && depth<=175 && space>=330)
+    return {dir,dash:true};
+  return null;
+}
+
+export function createRfRaisedTurn() {
+  let plan;
+  function reset() {plan=null;return null;}
+  function keys(self,foe,map,tick,previous,awaiting) {
+    if (!plan && !awaiting) return null;
+    if (!map?.lines || foe.professionId!=='LK' || self.hp<=0 || foe.hp<=0 ||
+        !self.awakening?.remaining || self.inputLock || self.worldStop || self.hitStop ||
+        self.buffControls?.inputBlock || self.buffControls?.attackBlock || self.buffControls?.jumpBlock ||
+        self.skillId!=null || foe.skillId!=null || foe.superArmor || foe.invincible ||
+        foe.forceInvincible>0 || foe.knockdown?.activated || foe.manaBreak?.pendingDown ||
+        self.manaBreak?.pendingDown || Math.abs(self.z-foe.z)>18 || !foe.grounded) return reset();
+    const frozen=foe.worldStop>0 && foe.sourceStopQueues?.world?.at(-1)?.sourceId===self.id;
+    if (!plan) {
+      if (!frozen || previous.includes('UP')) return null;
+      const route=raisedTurn(self,foe,map);
+      if (!route || previous.includes(horizontal(route.dir))) return null;
+      plan={...route,start:tick,last:tick-1,target:foe.id,map,base:self.lineId,deck:foe.lineId};
+    }
+    const p=plan,forward=horizontal(p.dir),gap=(foe.x-self.x)*p.dir;
+    if (tick!==p.last+1 || tick-p.start>40 || p.map!==map || p.target!==foe.id ||
+        foe.lineId!==p.deck || gap<20 || gap>425 ||
+        (tick>p.start && self.facing!==p.dir)) return reset();
+    p.last=tick;
+    if (p.slash) {
+      if (!frozen && !foe.state.startsWith('RSI_DAMAGE_SMALL_')) return reset();
+      if (!self.grounded && self.state===(p.dash?'RSI_DASH_JUMP_COMBO_Z':'RSI_JUMP_COMBO_Z'))
+        return p.dash && frozen?[forward,'DOWN']:['DOWN'];
+      const jab=!frozen && self.grounded && self.lineId===p.deck && gap<225 &&
+        self.state===(p.dash?'RSI_DASH_JUMP_LANDING':'RSI_JUMP_LANDING') &&
+        !self.canNotAttackTime && !previous.includes('Z');
+      reset();
+      return jab?['Z']:null;
+    }
+    if (!frozen || foe.worldStop*60<8 || foe.state!==(p.dash?'RSI_DASH':'RSI_WALK')) return reset();
+    if (self.grounded) {
+      if (self.lineId!==p.base || tick-p.start>6 || self.canNotJumpTime>0) return reset();
+      if (self.state===(p.dash?'RSI_DASH':'RSI_WALK')) return [forward,'UP'];
+      if (self.state==='RSI_WAIT' || self.state==='RSI_WALK') return previous.includes(forward)?[]:[forward];
+      return reset();
+    }
+    if (self.state!==(p.dash?'RSI_DASH_JUMP':'RSI_JUMP_UP') || self.vy<=0) return reset();
+    if (foe.y-self.y>(p.dash?5:145)) return [forward];
+    if (self.canNotAttackTime || previous.includes('Z')) return reset();
+    p.slash=true;
+    return p.dash?[forward,'Z']:['Z'];
   }
   return {keys,reset};
 }

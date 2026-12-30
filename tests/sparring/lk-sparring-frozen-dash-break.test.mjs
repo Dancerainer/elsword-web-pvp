@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {walkingJumpOpening,packet} from './rf-sparring-recovery-fixture.mjs';
 import {createLkBreakTiming} from '../../packages/combat-core/lk-sparring-break-timing.mjs';
 
 test('LK braces during a frozen running jump slash and breaks on ZZXX before the falling jab',async()=>{
   const {map,sim,match,advance,attack,defend,attacker:rf,defender:lk,policy}=
-    await opening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true);
+    await walkingJumpOpening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true);
   let events=[],start;
   while(match.state.phase!=='fight') events=advance();
   for(let tick=0;tick<4600 && match.state.phase==='fight';tick++) {

@@ -10,10 +10,22 @@ function descent(self,foe,map) {
   if (self.state!=='RSI_WAIT' || !self.grounded || !foe.grounded ||
       !map?.lines || self.lineId===foe.lineId || Math.abs(self.y-foe.y-240)>8) return null;
   const dir=self.facing,gap=(foe.x-self.x)*dir;
-  if (gap<350 || gap>620) return null;
+  if (gap<295 || gap>620) return null;
   const ledge=map.lines.find(l=>l.lineId===self.lineId);
   const floor=map.lines.find(l=>l.lineId===foe.lineId);
   if (!level(ledge) || !level(floor)) return null;
+  // On a short shelf over a continuous lane, step toward the lip
+  // before dropping. Going straight down can make the air slash
+  // fall short. Jumping back up clears the frozen target entirely.
+  if (foe.professionId==='LK' && foe.facing===-dir && foe.state==='RSI_DASH' &&
+      foe.vx*dir< -400 && gap<=390 && foe.worldStop*60>=27) {
+    const edge=dir>0?'end':'start',room=(ledge[edge][0]-self.x)*dir;
+    if (room>=85 && room<=155 && gap-room<=275 && gap-room>=155 &&
+        ledge.end[0]-ledge.start[0]<360 && (floor[edge][0]-foe.x)*dir>280 &&
+        [self.x,ledge[edge][0],foe.x].every(x=>surfaceBelow(map,x,self.y-25,self.z,20)===floor))
+      return {dir,base:self.lineId,lower:foe.lineId,target:foe.id,through:true,room};
+  }
+  if (gap<350) return null;
   // The opponent is facing away on a second shelf. Drop through the
   // current floor within dash-jump reach. Running to its end can take
   // longer than the freeze, even when the target is already in view.
@@ -82,7 +94,7 @@ export function createFallingSlash() {
     if (!ice || foe.worldStop*60<6) return reset();
     if (self.grounded && self.lineId===p.base) {
       if (self.state==='RSI_DASH') {
-        if (p.through && gap<345) return [forward,'DOWN'];
+        if (p.through && gap<(p.room?285:345)) return [forward,'DOWN'];
         if (p.near!=null && gap<=300 && (p.near-self.x)*p.dir<=150) return [forward,'DOWN'];
         return [forward];
       }

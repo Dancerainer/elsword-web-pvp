@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {opening,packet,saveLkBlueSkills} from './rf-sparring-recovery-fixture.mjs';
+import {walkingJumpOpening,packet,saveLkBlueSkills} from './rf-sparring-recovery-fixture.mjs';
 
 test('LK stops at ZZ and clears high knockdown against a wall before Raven can escape',async()=>{
   const {map,sim,match,advance,attack,attacker,defender,policy}=
-    await opening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true);
+    await walkingJumpOpening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true);
   const defend=saveLkBlueSkills({sim,policy},defender);
   let events=[];
   while(match.state.phase!=='fight') events=advance();

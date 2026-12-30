@@ -14,7 +14,11 @@ for (const [hero,scene,seed,pair,reverse,slot,id] of [
   while (match.state.phase!=='fight') e=advance();
   for (let t=0;t<4900 && match.state.phase==='fight';t++) {
     const action=attack.input(a,b,e,map),input=defend.input(b,a,e,map);
-    const defense=lord?replay(b,a,e,input):input;
+    // Keep the original dash under GM's rising attack. The new 66X
+    // intercept otherwise prevents the later Gale conversion entirely.
+    const oldDash=!lord && a.state==='RSI_JUMP_UP' && b.state==='RSI_DASH' &&
+      b.y>a.y && b.wayOfSword.state===0 && input.pressed.includes('X');
+    const defense=lord?replay(b,a,e,input):oldDash?packet([b.facing>0?'RIGHT':'LEFT'],prior):input;
     if (a.wayOfSword.state===2) blue=true;
     const third=lord?'RSI_COMBO_ZZZ':'ESI_COMBO_ZZZ';
     const active=sim.skillAvailability(a.id,slot);

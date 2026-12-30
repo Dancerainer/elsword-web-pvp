@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {walkingJumpOpening,packet} from './rf-sparring-recovery-fixture.mjs';
 
 const lift='RSI_DASH_COMBO_X',spike='RSI_JUMP_COMBO_X';
 
 test('LK launches before knockdown and follows Raven down the ledge',async()=>{
-  const m=await opening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true);
+  const m=await walkingJumpOpening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true);
   const {sim,map,advance,match,attacker:rf,defender:lk}=m;
   let events=[];
   while (match.state.phase!=='fight') events=advance();

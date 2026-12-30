@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {walkingJumpOpening,packet} from './rf-sparring-recovery-fixture.mjs';
 import {lkRedRoll} from '../../packages/combat-core/lk-sparring-red-roll.mjs';
 
 test('LK converts a descending jab into Destruction and catches Raven from behind',async()=>{
   const {sim,map,match,advance,attack,defend,attacker:rf,defender:lk,policy}=
-    await opening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true);
+    await walkingJumpOpening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true);
   let events=[],before,blue=false,earlyBreak=false,converted=false,paid,repelled=false;
   while (match.state.phase!=='fight') events=advance();
   for (let i=0;i<7600 && match.state.phase==='fight';i++) {

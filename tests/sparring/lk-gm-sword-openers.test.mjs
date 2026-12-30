@@ -38,7 +38,12 @@ for(const [stage,seed,pair,reverse,from,expected] of scenarios) {
         const live=strikes.length>0;
         const x=stop && live ? packet([],prev) : attack.input(a,b,events,map);
         const press=t%2===phase;
-        const y=live ? packet(press?[escape.key]:[],prior) : defend.input(b,a,events,map);
+        let y=live ? packet(press?[escape.key]:[],prior) : defend.input(b,a,events,map);
+        // Replay LK's original dash across the lip. The new 66X intercept
+        // wins this clash before GM can demonstrate her rising opener.
+        if (!live && a.professionId==='GM' && a.state==='RSI_JUMP_UP' &&
+            b.state==='RSI_DASH' && b.y>a.y && y.pressed.includes('X'))
+          y=packet([b.facing>0?'RIGHT':'LEFT'],prior);
         if(live && press)attempts++;
         if(live && sim.skillAvailability(b.id,slot).available)exposed=true;
         events=advance({[a.id]:x,[b.id]:y});

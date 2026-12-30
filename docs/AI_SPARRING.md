@@ -19,9 +19,16 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.511
+## Sparring behavior in 5.512
 
 ### What changed in this build
+
+* **RF turning during Awakening.** With the opponent on the shelf behind him, RF can turn before takeoff, wait for the lip to clear and land into Z, ZZ. On a longer, level approach he can spend the early part of the freeze running. LK in Vitality can start a Mana Break when RF commits to the jump slash. The [raised turn test](../tests/sparring/rf-sparring-raised-turn.test.mjs) varies the gap and the timing of Roll and Iron Body inputs.
+* **RF against GM.** RF follows a frozen dash jump Z with normal attacks on landing. If GM activates Strong Iron Body during hitstun, RF breaks off and opens space. The [armor response test](../tests/sparring/rf-sparring-gm-freeze.test.mjs) checks both outcomes.
+* **GM at a short wall.** After a confirmed ZZZ in Gale, GM can use X to reduce knockdown and restart with Z when there is too little room to chase. The [wall test](../tests/sparring/gm-sparring-chain-pressure.test.mjs) checks the transition against repeated defensive inputs.
+* **LK above a rising GM.** LK can intercept the approach with dash X, drop after the launch and time jump X over the lower platform. The [Vitality entry test](../tests/sparring/lk-sparring-vitality-entry.test.mjs) checks the landing attack against both a normal approach and continued forward movement.
+
+### Other approaches and recovery choices
 
 * **RF after a Mana Break.** When LK pays for a break on a high platform and RF is at the wall below, RF checks Iron Body, Awakening, headroom and the next landing. If Iron Body is on cooldown, RF can reverse a dash jump onto an intermediate shelf, jump again and catch a descending LK with Z. A held Down speeds up the landing before Z, ZZ.
 * **RF against an armored chase.** If Iron Body is ready, RF can cross underneath on a long clear floor. Short dash jumps use Up immediately after the downward input. After crossing, RF lets the jump rise to clear the low attack lane. With two suitable shelves at the far wall, RF can climb and reverse overhead while the armor runs down.

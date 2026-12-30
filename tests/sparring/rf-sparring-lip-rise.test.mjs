@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {opening,packet} from './rf-sparring-recovery-fixture.mjs';
+import {walkingJumpOpening,packet} from './rf-sparring-recovery-fixture.mjs';
 import {createCommandContacts} from './confirmed-inputs.mjs';
 import {createRfLipRise} from '../../packages/combat-core/rf-sparring-lip-rise.mjs';
 
 test('RF turns after takeoff and catches the frozen jumper on the spanning deck',async()=>{
   const {attacker:rf,defender:lk,sim,match,map,attack,defend,advance}=
-    await opening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true);
+    await walkingJumpOpening('sander-garpai-rock-pvp',20111,['RF','LK'],0,1,true);
   let events=[],before,origin,prior,enemyPrior,previous=[],other=[],first,landing;
   const attacks=[],command=createCommandContacts();
   while (match.state.phase!=='fight') events=advance();

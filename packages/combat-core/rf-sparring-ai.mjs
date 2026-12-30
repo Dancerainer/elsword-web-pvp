@@ -57,8 +57,9 @@ import {createCrossingJump} from './sparring-crossing-jump.mjs';
 import {createRampCatch} from './rf-sparring-ramp-catch.mjs';
 import {createGuardBait} from './rf-sparring-guard-bait.mjs';
 import {createLedgeStop} from './rf-sparring-ledge-stop.mjs';
+import {createRfGmFreeze} from './rf-sparring-gm-freeze.mjs';
 import {createRfFrozenRise} from './rf-sparring-frozen-rise.mjs';
-import {createRfFloorEscape,createRfLowChase,createRfShelfClimb} from './rf-sparring-reentry.mjs';
+import {createRfFloorEscape,createRfLowChase,createRfRaisedTurn,createRfShelfClimb} from './rf-sparring-reentry.mjs';
 import {createRfLipRise} from './rf-sparring-lip-rise.mjs';
 import {createFallingSlash} from './rf-sparring-falling-slash.mjs';
 import {lakeStep} from './rf-sparring-lake-move.mjs';
@@ -2698,6 +2699,8 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
   const floorEscape=createRfFloorEscape(combatProfile);
   const shelfClimb=createRfShelfClimb(combatProfile);
   const lowChase=createRfLowChase();
+  const raisedTurn=createRfRaisedTurn();
+  const gmFreeze=createRfGmFreeze();
   const lipRise=createRfLipRise();
   const frozenRise=createRfFrozenRise();
   const lowerWallCatch=createLowerWallCatch();
@@ -2856,6 +2859,8 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
     floorEscape.reset();
     shelfClimb.reset();
     lowChase.reset();
+    raisedTurn.reset();
+    gmFreeze.reset();
     lipRise.reset();
     frozenRise.reset();
     lowerWallCatch.reset();
@@ -6537,8 +6542,15 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
       const keys=choose(self,opponent,events,map);
       const floorRun=floorEscape.keys(self,opponent,map,tick,previous,paidWindow,keys);
       if (floorRun) return packet(floorRun);
+      const gmPickup=gmFreeze.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch,keys,events);
+      if (gmPickup) return packet(gmPickup);
       const shelfRise=shelfClimb.keys(self,opponent,map,tick,previous,paidWindow,keys,events);
       if (shelfRise) return packet(shelfRise);
+      const turn=raisedTurn.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
+      if (turn) {
+        if (self.grounded && turn.includes('Z')) incomingPressure=0;
+        return packet(turn);
+      }
       const chase=lowChase.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
       if (chase) {
         if (self.grounded && chase.includes('Z')) incomingPressure=0;
