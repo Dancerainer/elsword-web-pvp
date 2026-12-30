@@ -43,7 +43,7 @@ export async function bundlePages(registry) {
     }));
   }}];
   const base = {plugins, bundle:true, target:'es2022', minify:true, preserveSymlinks:true, legalComments:'eof'};
-  const styles = await Promise.all(webStyles.map(name => readFile(web(name), 'utf8')));
+  const styles = await Promise.all([...webStyles, 'pages-offline.css'].map(name => readFile(web(name), 'utf8')));
   const {code} = await transform(styles.join('\n'), {loader:'css', minify:true});
   const style = 'app-' + sha256(code).slice(0, 16) + '.css';
   await writeFile(path.join(outdir, style), code);
@@ -61,15 +61,28 @@ export async function bundlePages(registry) {
     builder.onResolve({filter:/\/game\.mjs$/}, () => ({path:'./' + battle, external:true}));
   }}]);
   await build({...base, entryPoints:[web('pages-worker.js')], format:'iife', outfile:path.join(outdir,'worker.js')});
+  // The initial link must work even if the CSS, entry module or worker fails.
+  const guide = `<div class="offline-guide">
+<span class="offline-help">Trouble loading? Try the full offline client.</span>
+<a data-offline-client href="https://github.com/Dancerainer/elsword-web-pvp/releases/latest" target="_blank" rel="noopener noreferrer">Latest release ↗</a>
+<span>Download <b>Desktop client</b><span class="offline-detail"> (Windows x64), extract the ZIP</span> and select <b>Offline practice</b>.</span>
+</div>`;
   const html = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AI Sparring · Web PvP</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./${style}">
-<style>#startup{display:grid;place-content:center;height:100dvh;background:#111924;color:#e3edf8;font:600 16px system-ui}</style>
-</head><body><div id="app"><div id="startup" role="status">Opening AI Sparring…</div></div>
-<script type="module" src="./${boot}"></script></body></html>\n`;
+<style>
+#startup{display:grid;place-content:center;height:100dvh;background:#111924;color:#e3edf8;font:600 16px system-ui;text-align:center}
+#startup .offline-guide{display:grid;justify-items:center;gap:6px;margin:20px;color:#d6e4ef;font:14px/1.5 system-ui}
+#startup a{color:#80d8ff}
+</style>
+<noscript><style>#startup [role=status]{display:none}</style></noscript>
+</head><body>
+<template id="offline-guide">${guide}</template>
+<div id="app"><div id="startup"><span role="status">Opening AI Sparring…</span><noscript>Enable JavaScript to play in your browser.</noscript>${guide}</div></div>
+<script type="module" src="./${boot}" onerror="document.querySelector('#startup [role=status]').textContent='Could not load AI Sparring. Reload to retry.'"></script></body></html>\n`;
   await writeFile(path.join(outdir, 'index.html'), html);
   console.log('Built AI Sparring in runtime/pages');
 }

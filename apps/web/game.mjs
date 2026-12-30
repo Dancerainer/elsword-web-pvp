@@ -77,6 +77,7 @@ import {createOnlineClient} from './online-client.mjs';
 import {createOpeningPoseHandoff} from './opening-pose-handoff.mjs';
 import {createOnlineLobby} from './online-lobby.mjs';
 import {createInterfaceAudio} from './interface-audio.mjs';
+import {appendOfflineGuide} from './offline-guide.mjs';
 import {createMatchEntry} from './match-entry.mjs';
 import {createResultPresentation} from './result-presentation.mjs';
 import {createPvpHud} from './pvp-hud.mjs';
@@ -837,7 +838,9 @@ async function returnToLightLobby(){
     returnFlight=null;
     if(!battleRetired){active=true;paused=wasPaused;configurationLocked=wasLocked;mode=previousMode;updateModeControls();}
     const panel=document.createElement('section');panel.className='lobby-entry-error';panel.setAttribute('role','alert');
-    panel.textContent='Failed to return to lobby: '+error.message;document.querySelector('#app').append(panel);
+    panel.textContent='Failed to return to lobby: '+error.message;
+    if(bootSession.sparringOnly)appendOfflineGuide(panel);
+    document.querySelector('#app').append(panel);
     returnFlight=null;return false;
   });return returnFlight;
 }
@@ -1560,7 +1563,9 @@ try {
     const detail=document.createElement('small');detail.textContent=proof.stage+': '+proof.message;
     const reload=document.createElement('button');reload.textContent='Reload';reload.onclick=()=>location.reload();
     const logout=document.createElement('button');logout.textContent=$('#logout').textContent;logout.onclick=()=>$('#logout').click();
-    panel.append(message,detail,reload);if(!bootSession.sparringOnly)panel.append(logout);$('.viewport').append(panel);
+    panel.append(message,detail,reload);
+    if(bootSession.sparringOnly)appendOfflineGuide(panel);else panel.append(logout);
+    $('.viewport').append(panel);
   }});
   engine.runRenderLoop(frameSupervisor.wrap(stage=>{const now=performance.now();
     stage('input-clock');

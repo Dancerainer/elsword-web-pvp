@@ -1,3 +1,4 @@
+import {appendOfflineGuide} from './offline-guide.mjs';
 import {assetUrl} from './asset-urls.mjs';
 const characterForProfession={LK:'elsword',IS:'elsword',RS:'elsword',RF:'raven',BM:'raven',VC:'raven',GM:'elesis',BH:'elesis',CA:'elesis',LP:'add',MM:'add',DE:'add'};
 /** Presentation admission uses actual preparation, its server acknowledgement,
@@ -12,7 +13,9 @@ export function createMatchEntry({host,onReturn,offline=false}) {
   back.type='button';back.textContent=offline?'Return to lobby':'Return to matchmaking';back.hidden=true;back.onclick=()=>onReturn?.();
   const poster=document.createElement('div');poster.className='match-loading-poster';
   const top=document.createElement('div'),bottom=document.createElement('div');top.className='match-loading-team match-loading-red';bottom.className='match-loading-team match-loading-blue';
-  content.className='match-loading-content';content.append(title,message,hint,back);poster.append(top,content,bottom);root.append(poster);host.append(root);
+  content.className='match-loading-content';content.append(title,message,hint,back);
+  appendOfflineGuide(content);
+  poster.append(top,content,bottom);root.append(poster);host.append(root);
   const nodes=new Map();let localId=null;
   let match=null,localReady=false,entered=false,ended=false;
   const current=value=>match!==null&&match===value;

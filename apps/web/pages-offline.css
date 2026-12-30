@@ -1,0 +1,51 @@
+.offline-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  font: 12px/1.45 system-ui, sans-serif;
+  color: #263f55;
+  letter-spacing: normal;
+}
+.offline-guide a {
+  color: #00608c;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  pointer-events: auto;
+}
+.offline-guide a:hover { color: #003858 }
+.offline-guide a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px }
+.workbench-header .offline-guide { flex-direction: row; align-items: center; gap: 12px }
+.workbench-header .offline-guide a { white-space: nowrap }
+.workbench-header .offline-guide .offline-help { display: none }
+.workbench.entry-loading .workbench-header .offline-guide { visibility: hidden }
+.match-loading-content .offline-guide {
+  padding-top: 1.4cqw;
+  border-top: 1px solid #7f9db577;
+  font-size: clamp(11px, 1.4cqw, 14px);
+}
+.lobby-entry-error { z-index: 5000; overflow-wrap: anywhere; max-height: 72dvh; overflow: auto; box-sizing: border-box }
+.lobby-entry-error .offline-guide, .battle-runtime-error .offline-guide {
+  margin-top: 16px;
+  padding: 12px;
+  background: #f8fcff;
+  border-left: 3px solid #1684ad;
+  font-size: 14px;
+  text-align: left;
+}
+/* Only the recovery panel should offer actions or announce a failed launch. */
+#app:has(> .lobby-entry-error) :is(#startup, .workbench .offline-guide, .load-error) { display: none }
+@media (max-width: 1020px) {
+  .workbench-header .offline-guide { font-size: 11px; gap: 8px }
+  .workbench-header .offline-guide .offline-detail { display: none }
+}
+@media (max-width: 820px) {
+  .lobby-shell .workbench-header { gap: 8px }
+  .lobby-shell .workbench-header .workbench-mode { display: none }
+  .workbench-header .offline-guide { flex-direction: column; gap: 1px; line-height: 1.2 }
+}
+@media (max-width: 560px) {
+  .lobby-shell .workbench-header strong { display: none }
+  .match-loading-content .offline-detail { display: none }
+}

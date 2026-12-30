@@ -13,6 +13,7 @@ import {createInterfaceAudio} from './interface-audio.mjs';
 import {createAudioGestureGate} from './audio-preferences.mjs';
 import {createBattleAudioControls} from './battle-audio.mjs';
 import {createSkillBarSizeControl} from './skill-bar-size.mjs';
+import {appendOfflineGuide} from './offline-guide.mjs';
 import {createMatchEntry} from './match-entry.mjs';
 import {createLobbyHandoffRelease} from './lobby-handoff.mjs';
 import {createResultReceipt} from './result-receipt.mjs';
@@ -47,6 +48,9 @@ export async function startLobbyShell({document=globalThis.document,window=globa
  if(sparringOnly){
   workbench.querySelector('.workbench-mode').textContent='Practice lobby';
   workbench.querySelector('#logout').hidden=true;
+  const note=workbench.querySelector('.version-note');
+  note.hidden=true;
+  appendOfflineGuide(workbench.querySelector('.workbench-header'));
   status.textContent='Loading setup…';
   background.fetchPriority='low';
  }
@@ -109,7 +113,7 @@ export async function startLobbyShell({document=globalThis.document,window=globa
    // recoverable reload action without replaying another import/session lease.
    const alert=document.createElement('section');alert.className='lobby-entry-error';alert.setAttribute('role','alert');
    const text=document.createElement('p');text.textContent='Failed to load combat assets: '+error.message;
-   const reload=document.createElement('button');reload.textContent='Return to lobby';reload.onclick=()=>window.location.reload();alert.append(text,reload);app.append(alert);return false;
+   const reload=document.createElement('button');reload.textContent='Return to lobby';reload.onclick=()=>window.location.reload();alert.append(text,reload);appendOfflineGuide(alert);app.append(alert);return false;
   });return transitionPromise;
  }
  const online=createOnlineClient({fetch:request,iceServers:session.rtcIceServers??[],peerMode:session.peerMode??'hybrid',

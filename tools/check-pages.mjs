@@ -9,6 +9,14 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({viewport:{width:1280, height:720}});
   const failures = [];
+  async function checkGuide(container) {
+    const link = container.locator('a[data-offline-client]');
+    await link.waitFor({state:'visible', timeout:10000});
+    assert.equal(await link.getAttribute('href'), 'https://github.com/Dancerainer/elsword-web-pvp/releases/latest');
+    assert.equal(await link.getAttribute('target'), '_blank');
+    assert.match(await link.getAttribute('rel'), /noopener/);
+    assert.match(await container.innerText(), /Desktop client[\s\S]*Offline practice/);
+  }
   page.on('pageerror', error => failures.push(error.message));
   page.on('websocket', () => failures.push('Unexpected online connection'));
   page.on('request', request => {
@@ -29,6 +37,7 @@ try {
     }, null, {timeout:90000});
   }
   await lobby();
+  await checkGuide(page.locator('.workbench-header'));
   console.log('Lobby ready in ' + (Date.now() - start) + ' ms');
   const portraits = page.locator('.online-lobby button[data-profession-id]');
   assert.equal(await portraits.count(), 12);
@@ -52,6 +61,7 @@ try {
     }
     const before = Date.now();
     await launch.click();
+    await checkGuide(page.locator('#match-loading'));
     const state = await page.waitForFunction(() => {
       const error = document.querySelector('.load-error:not([hidden]),.lobby-entry-error,#battle-runtime-error');
       if (error) throw Error(error.textContent);
@@ -65,10 +75,26 @@ try {
     }, null, {timeout:240000});
     assert.deepEqual(await state.jsonValue(), {player, rival, map:stage});
     console.log(player + ' vs ' + rival + ' at ' + stage + ' ready in ' + (Date.now() - before) + ' ms');
+    assert.equal(await page.locator('a[data-offline-client]:visible').count(), 0);
     await page.locator('#lobby').click();
     await lobby();
   }
   assert.deepEqual(failures, []);
+
+  // The release fallback also needs to work without the entry script and
+  // without a functioning service worker. No download or GitHub API call.
+  for (const javaScriptEnabled of [false, true]) {
+    const blocked = await browser.newPage({javaScriptEnabled, serviceWorkers:'block'});
+    try {
+      await blocked.goto(url.href, {waitUntil:'domcontentloaded', timeout:90000});
+      const panel = blocked.locator(javaScriptEnabled ? '.lobby-entry-error' : '#startup');
+      await panel.waitFor({state:'visible'});
+      await checkGuide(panel);
+    } finally {
+      await blocked.close();
+    }
+  }
+  console.log('Offline client links verified in the lobby, on entry and on startup failures');
 } finally {
   await browser.close();
 }

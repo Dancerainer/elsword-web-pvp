@@ -1,3 +1,4 @@
+import {appendOfflineGuide} from './offline-guide.mjs';
 import {createPagesApi} from './pages-api.mjs';
 import {skills, battle} from 'pages:settings';
 
@@ -81,7 +82,13 @@ function trackDownloads() {
 async function initialize() {
   if (!navigator.serviceWorker || !globalThis.DecompressionStream)
     throw Error('Open this page over HTTPS in an up-to-date browser with service workers enabled.');
-  const worker = await navigator.serviceWorker.register('./worker.js', {scope:'./', updateViaCache:'none'});
+  let worker;
+  try {
+    worker = await navigator.serviceWorker.register('./worker.js', {scope:'./', updateViaCache:'none'});
+  } catch (cause) {
+    throw Error('Could not start the resource loader. Check your connection and allow service workers.', {cause});
+  }
+  if (!worker) throw Error('The resource loader is blocked. Enable service workers in your browser and retry.');
   const active = worker.installing ?? worker.waiting ?? worker.active;
   if (!active) throw Error('Resource loader unavailable.');
   if (navigator.serviceWorker.controller !== active || active.state !== 'activated') {
@@ -118,7 +125,6 @@ async function initialize() {
       ? api(url.pathname + url.search, init) : network(input, init);
   };
   trackDownloads();
-  document.querySelector('#startup').remove();
   await import('./lobby-entry.mjs');
 }
 
@@ -128,5 +134,10 @@ initialize().catch(error => {
   message.textContent = error.message;
   button.textContent = 'Retry';
   button.onclick = () => location.reload();
-  document.querySelector('#app').replaceChildren(message, button);
+  const panel = document.createElement('section');
+  panel.className = 'lobby-entry-error';
+  panel.setAttribute('role', 'alert');
+  panel.append(message, button);
+  appendOfflineGuide(panel);
+  document.querySelector('#app').replaceChildren(panel);
 });
