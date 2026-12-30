@@ -3,6 +3,7 @@ import {createGmBendRetreat,createGmBendReturn} from './gm-sparring-bend-retreat
 import {createGmHighPass} from './gm-sparring-frozen-pickup.mjs';
 import {gmPaidCrossing} from './gm-sparring-paid-crossing.mjs';
 import {gmBlueReturn} from './gm-sparring-blue-return.mjs';
+import {createSwordLakeDrop} from './gm-sparring-lake-drop.mjs';
 import {createGmStairReturn} from './sparring-paid-escape.mjs';
 import {createGmRollIntercept} from './gm-sparring-roll-intercept.mjs';
 import {createLkDrillClimb} from './lk-sparring-drill-climb.mjs';
@@ -2437,6 +2438,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
   const juggle = createSwordSparringJuggle(professionId);
   const shelfClimb = lord ? null : createGmShelfClimb();
   const dashDrop=lord ? null : createGmDashDrop(combatProfile);
+  const lakeDrop=createSwordLakeDrop();
   const stoppedSlash=lord?createStoppedSlash():null;
   const suspended=createSuspendedCatch(cast);
   let rampRun,auraChase,risingZ;
@@ -2597,6 +2599,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     cornerReturn = null;
     dashDrop?.reset();
     stoppedSlash?.reset();
+    lakeDrop?.reset();
     suspended.reset();
     rampRun=null;
     mortalFrame=-Infinity;
@@ -6785,6 +6788,7 @@ export function createSwordSparringAI(professionId, {skillAvailability, seed, co
     if (!lord) held=gmPaidCrossing(self,opponent,previous,held,activeBreakAdvantage,cast)??held;
     held=swordFlow.keys(self,opponent,map,frame,previous,held,events) ?? held;
     if (!lord) held=gmBlueReturn(self,opponent,map,previous,held)??held;
+    held=lakeDrop?.keys(self,opponent,map,frame,held)??held;
     held=blueReturn?.keys(self,opponent,map,frame,previous,events) ?? held;
     held=lateLaunch?.keys(self,opponent,map,frame,previous,events) ?? held;
     if (adjustIntent) held=adjustIntent(self,opponent,map,frame,previous,held,events);

@@ -19,7 +19,7 @@ On the results screen, **Save sparring result** downloads a JSON file. It includ
 
 The game does not upload the file or add a match to online history. The export omits account names, nicknames and physical key bindings. Review the input trace before sharing it. A trace describes one build and set of resources. Different AI revisions can make different decisions.
 
-## Sparring behavior in 5.501
+## Sparring behavior in 5.502
 
 The directions below assume the fighter faces right. Reverse left and right when facing left.
 
@@ -27,6 +27,14 @@ The directions below assume the fighter faces right. Reverse left and right when
 * **Closing distance.** On a clear lane the AI can use a short jump slash (`8Z2` or `82Z`) or a longer approach (`8664Z2` or `66846Z2`). A landing attack depends on actual contact. RF checks for a wall before carrying an opponent with `66ZX`. LK can use a dash push, a longer X string or Mortal Blow when the opponent is in reach and enough MP remains for a Mana Break.
 * **Armor.** The AI compares remaining armor time and health before trading. Against expiring armor it can cover the last frames with a special or extend its own protection with an armored attack. If only the opponent has lasting armor, the AI looks for a retreat.
 * **Way of the Sword.** LK and GM favor X attacks on eligible approaches to build Vitality or Gale. They can follow confirmed heavy hits with a low-cost cancel, protect a confirmed screen-stop pickup, and use X to conserve an active blue gauge. They consider Mana Break earlier while blue is active. When blue expires they allow a red cycle. In the current simulation an incoming hit can drain LK's active Vitality, while GM's active Gale does not lose points from that hit.
+
+### Meeting across separate depth lanes
+
+At Besma Lake the upper and lower paths overlap in the camera view. Their depth can differ enough that pressing Down leaves the fighter on the same floor. LK and GM track repeated failed inputs, follow connected ground to an edge with a landing and try a jumping Z against an approaching opponent.
+
+RF projects the direction of an armored opponent onto the slope to find room to retreat. If the opponent stays high above an inaccessible lower lane, RF looks for an intermediate step at the end of the bend. A dash jump onto that step and another in the opposite direction can reach the upper lane without spending MP.
+
+The [downhill](../tests/sparring/gm-sparring-lake-drop.test.mjs), [uphill](../tests/sparring/rf-sparring-lake-ascent.test.mjs) and [armored approach](../tests/sparring/rf-sparring-lake-move.test.mjs) scenarios check the authored floor connections and the resulting movement.
 
 ### Armor on slopes and pressure at a bend
 

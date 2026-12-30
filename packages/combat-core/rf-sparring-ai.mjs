@@ -54,6 +54,7 @@ import {createBreakRetap} from './sparring-break-retap.mjs';
 import {createWakeupMobility} from './sparring-wakeup-mobility.mjs';
 import {createCrossingJump} from './sparring-crossing-jump.mjs';
 import {createRampCatch} from './rf-sparring-ramp-catch.mjs';
+import {lakeStep} from './rf-sparring-lake-move.mjs';
 import {createLowerWallCatch,turnAtFrozenLip} from './rf-sparring-lower-wall.mjs';
 import {createUpperReturn} from './rf-sparring-upper-return.mjs';
 import {createRaisedLanding} from './rf-sparring-raised-landing.mjs';
@@ -6482,9 +6483,10 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
     reset,
     input(self, opponent, events = [], map) {
       tick++;
-      const packet = keys => finishPacket(adjustIntent
-        ? adjustIntent(self,opponent,map,tick,previous,keys,events)
-        : keys);
+      const packet = keys => {
+        const held=adjustIntent ? adjustIntent(self,opponent,map,tick,previous,keys,events) : keys;
+        return finishPacket(held.length ? held : lakeStep(self,opponent,map,previous) ?? held);
+      };
       const fallStep=priorJump && priorJump.target===opponent.id && priorJump.action===opponent.stateSerial
         ? priorJump.vy-opponent.vy : 0;
       priorJump=opponent.state==='RSI_DASH_JUMP' && !opponent.hitStop && !opponent.worldStop
