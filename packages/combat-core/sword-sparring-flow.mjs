@@ -83,6 +83,51 @@ function switchAfterThird(self,foe,map,lord,cast,events,seekRed) {
   return cast(self,lord?'roll':'rush',self.manaBreak.minimumCharge,lord?15:25);
 }
 
+// A funded defender can break before another full string. While blue
+// discounts the cast, convert the third confirmed jab into a reset or
+// a short burst and keep one full Mana Break in reserve.
+export function spendBlueOnConfirm(self,foe,map,lord,cast,events) {
+  const meter=self.wayOfSword,kd=foe.knockdown;
+  if (meter?.state!==2 || !(meter.point>0) || self.mp<self.mpMax*.75 ||
+      self.state!==(lord?'RSI_COMBO_ZZZ':'ESI_COMBO_ZZZ') || self.skillId!=null ||
+      !self.grounded || !foe.grounded || self.lineId==null || self.lineId!==foe.lineId ||
+      self.hitStop || self.worldStop || self.inputLock || self.buffControls?.inputBlock ||
+      self.buffControls?.attackBlock || self.manaBreak?.active || self.manaBreak?.pendingDown ||
+      foe.worldStop || foe.hp<foe.hpMax*.14 || foe.skillId!=null || foe.superArmor || foe.invincible ||
+      foe.forceInvincible>0 || foe.manaBreak?.active || foe.manaBreak?.pendingDown ||
+      foe.wayOfSword?.state===-2 || !kd || kd.activated || !(kd.max>0) ||
+      Math.abs(self.z-foe.z)>18 || Math.abs(self.y-foe.y)>10 ||
+      !/^RSI_DAMAGE_(SMALL|BIG)_(FRONT|BACK)$/.test(foe.state)) return null;
+  const gap=(foe.x-self.x)*self.facing;
+  const load=(kd.now+Math.max(0,kd.pending??0))/kd.max;
+  if (gap<40 || gap>110 || load>=.85 || !events.some(e=>e.type==='hit' && e.actorId===self.id &&
+      e.targetId===foe.id && e.amount>0 && !e.guarded && !e.countered &&
+      e.origin?.kind==='character' && e.origin.state===self.state)) return null;
+  const floor=map?.lines?.find(l=>l.lineId===self.lineId);
+  if (!normalFloor(floor) || Math.abs(floor.start[1]-floor.end[1])>8 ||
+      Math.abs(floor.start[2]-floor.end[2])>24) return null;
+  const room=(floor[self.facing>0?'end':'start'][0]-foe.x)*self.facing;
+  const late=meter.point<=self.wayOfSwordLimits?.vigor*.2;
+  const reserve=self.manaBreak.minimumCharge;
+  if (lord) {
+    // Sonic Blade clears knockdown. Near an edge allow it to replace a
+    // launcher only if Vitality is nearly gone and the next X is risky.
+    if (room>=200 && late && load>=.55 && self.mp>=reserve+100)
+      return cast(self,'sonic',reserve,70);
+    if (room>=700 && load>=.15 && foe.mp>=foe.manaBreak.minimumCharge && self.superArmor)
+      return cast(self,'sonic',reserve,70);
+    return null;
+  }
+  if (load>.55 || foe.mp<foe.manaBreak.minimumCharge) return null;
+  // On a short deck, use the double hit for the low knockdown route
+  // or let the sweep after Sonic Blade reduce accumulated knockdown.
+  if (late && load>=.30 && room>=240 && self.mp>=self.mpMax*.9)
+    return cast(self,'sonic',reserve,80);
+  if ((late && load<=.25 && room>=120) || (room>=780 && load>=.30))
+    return cast(self,'dive',reserve,56);
+  return null;
+}
+
 export function createSwordFlow(lord,cast) {
   let spent,route, seekRed, lastMode, next, sweep, pickup, landing, heavyStart;
   function reset() {
@@ -108,6 +153,8 @@ export function createSwordFlow(lord,cast) {
     if (heavyStart!=null && (mode!==1 || !foe.state.startsWith('RSI_DAMAGE_') ||
         foe.id!==heavyStart || foe.knockdown?.activated ||
         foe.invincible || foe.superArmor || foe.manaBreak?.pendingDown)) heavyStart=null;
+    const convert=spendBlueOnConfirm(self,foe,map,lord,cast,events);
+    if (convert) { cancel(); landing=null; pickup=null; return convert; }
     const approach=landing;
     landing=null;
     // Leave a confirmed screen-stop conversion to the free pickup planner

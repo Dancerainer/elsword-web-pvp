@@ -28,6 +28,20 @@ The directions below assume the fighter faces right. Reverse left and right when
 * **Armor.** The AI compares remaining armor time and health before trading. Against expiring armor it can cover the last frames with a special or extend its own protection with an armored attack. If only the opponent has lasting armor, the AI looks for a retreat.
 * **Way of the Sword.** LK and GM favor X attacks on eligible approaches to build Vitality or Gale. They can follow confirmed heavy hits with a low-cost cancel, protect a confirmed screen-stop pickup, and use X to conserve an active blue gauge. They consider Mana Break earlier while blue is active. When blue expires they allow a red cycle. In the current simulation an incoming hit can drain LK's active Vitality, while GM's active Gale does not lose points from that hit.
 
+### Choosing a landing before spending more MP
+
+In policy 5.508, RF checks the opponent's facing and the space on both platforms during Awakening.
+
+* **Below a standing GM.** RF takes [one step before jumping](../tests/sparring/rf-sparring-frozen-rise.test.mjs), cuts on the way up and follows with a standing Z on the upper shelf. The route requires enough time before GM can use Strong Iron Body.
+* **At a short ledge.** With a platform above both fighters, RF can [jump in place and turn in the air](../tests/sparring/rf-sparring-lip-rise.test.mjs) to meet a crossing target. Turning on the ground could walk RF off the edge. The follow-up checks the landing and the opponent's reaction.
+* **Above a target facing away.** RF can [drop through the floor](../tests/sparring/rf-sparring-through-shelf.test.mjs) before the ledge and press down again with Z. The test moves the opponent in both directions and tries to escape on alternating frames. Stopping after the aerial cut gives the defender a chance to act.
+
+LK and GM can [spend blue after a confirmed third Z](../tests/sparring/sword-sparring-blue-conversion.test.mjs) when MP is high. They check knockdown, the distance to the edge and the reserve for a Mana Break. Near a solid wall, LK can use [Armageddon Blade into ZZ, dash X and down jump X](../tests/sparring/lk-sparring-blade-reset.test.mjs) against RF before Vitality runs out. The jump X clears knockdown if RF stays in the string. A successful Mana Break ends the attempt.
+
+When RF commits to a running jump slash during Awakening, a healthy LK can [hold Z before impact](../tests/sparring/lk-sparring-frozen-dash-break.test.mjs). This can make a break affordable on ZZXX, before the next falling jab. The trigger checks who caused the freeze, the direction of travel, available MP and the distance to contact.
+
+RF can [start charging against a heavy attack](../tests/sparring/rf-sparring-heavy-break.test.mjs) or keep Z held if GM crosses overhead during a jump slash. The final MP cost depends on when the next strike lands. Against armor, RF can [move along a bend or reposition inside a wide portal](../tests/sparring/rf-sparring-standoff-step.test.mjs) during a pause. Under a closed shelf, RF can take a short step toward the wall during wake-up protection. On a straight high deck it keeps the existing V jump.
+
 ### Reading the opponent at a platform edge
 
 * **RF against an airborne GM.** With enough screen stop left, RF can dash off level ground, jump toward a falling GM above the slope and press Z as they meet. The [descent test](../tests/sparring/rf-sparring-frozen-descent.test.mjs) checks the landing string and what happens if GM triggers Strong Iron Body. The counter can break the string after the first hit.

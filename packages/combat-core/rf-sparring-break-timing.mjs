@@ -9,28 +9,50 @@ const ready = (foe,skill) => foe.mp>=40 && !(foe.cooldowns?.[skill]>0) &&
 // Keep the original attack key down through the approach. If RF loses
 // the clash the hold already has a few frames toward the next launcher.
 export function keepRfClashHold(self,foe) {
-  if (foe.professionId!=='LK' || self.state!=='RSI_JUMP_COMBO_Z' || foe.state!=='RSI_JUMP_COMBO_Z' ||
-      self.grounded || foe.grounded || self.vy<=0 || foe.vy>=0 || self.facing===foe.facing ||
-      self.animationTime>.12 || foe.animationTime>.12 || self.hitStop || self.worldStop ||
+  if (self.state!=='RSI_JUMP_COMBO_Z' || self.grounded || foe.grounded ||
+      self.vy<=0 || self.hitStop || self.worldStop ||
       self.superArmor || self.invincible || self.buffControls?.manaBreakBlock ||
       self.mp<self.manaBreak.minimumCharge || Math.abs(foe.z-self.z)>35) return false;
   const gap=(foe.x-self.x)*self.facing;
-  return gap>0 && gap<=165 && Math.abs(foe.y-self.y)<=200 &&
+  // GM can cross overhead, turn and slash RF's exposed back. Keep
+  // the same press while the two paths are still converging.
+  if (foe.professionId==='GM') return gap<0 && gap>=-110 && foe.y>=self.y &&
+    foe.y-self.y<=165 && self.vy>foe.vy && self.animationTime<=.16 &&
+    ['RSI_DASH_JUMP','RSI_JUMP_UP','RSI_JUMP_COMBO_Z'].includes(foe.state);
+  return foe.professionId==='LK' && foe.state==='RSI_JUMP_COMBO_Z' && foe.vy<0 &&
+    self.facing!==foe.facing && self.animationTime<=.12 && foe.animationTime<=.12 &&
+    gap>0 && gap<=165 && Math.abs(foe.y-self.y)<=200 &&
     (self.vx-foe.vx)*self.facing>0;
 }
 
-// When Gale is active, a rising pursuit over the same floor can feed
-// a spike and a fast second string. Don't wait for the spike to refill
-// the last few MP of the usual reserve.
+// X and Power Break can occur in either order. Waiting for the next
+// hit to fill RF's normal reserve can miss the break by a few ticks.
+// Anticipate only a committed swing while already in hitstun. This
+// starts a hold and never releases a gauge that is already charging.
+function anticipateHeavyReturn(self,foe,gap) {
+  if (!self.grounded || !foe.grounded || self.lineId==null || self.lineId!==foe.lineId ||
+      gap<40 || gap>125 || Math.abs(self.y-foe.y)>25 || self.worldStop || self.superArmor ||
+      self.invincible || self.knockdown?.activated || self.knockdown?.now>=self.knockdown?.max ||
+      self.hp>self.hpMax*.60 || !/^RSI_DAMAGE_(BIG|SMALL)_(FRONT|BACK)$/.test(self.state)) return false;
+  if (foe.skillId===powerBreak && foe.state==='ESI_SI_A_SSK_POWER_BREAK')
+    return foe.animationTime>=.19 && foe.animationTime<.30;
+  return foe.state==='RSI_COMBO_X' && foe.skillId==null && self.state.startsWith('RSI_DAMAGE_BIG_') &&
+    self.hitStop>0 && self.hitStop<=2/60 && ready(foe,powerBreak);
+}
+
 export function anticipateGmLoop(self,foe) {
+  if (foe.professionId!=='GM' || self.mp<self.manaBreak.minimumCharge+30 ||
+      Math.abs(self.z-foe.z)>35) return false;
   const gap=(self.x-foe.x)*foe.facing;
-  return foe.professionId==='GM' && foe.wayOfSword?.state===2 && foe.state==='RSI_JUMP_UP' &&
+  if (anticipateHeavyReturn(self,foe,gap)) return true;
+  // A rising Gale pursuit over the same floor can feed a spike and
+  // a fast second string before the usual reserve has been restored.
+  return foe.wayOfSword?.state===2 && foe.state==='RSI_JUMP_UP' &&
     self.lastTouchLineId!=null && self.lastTouchLineId===foe.lastTouchLineId &&
     foe.vy>self.vy && self.y>foe.y && self.y-foe.y<=300 && gap>0 && gap<=220 &&
     self.state==='RSI_DAMAGE_AIR_UP' && self.vy>0 && !self.hitStop && !self.worldStop &&
     !self.knockdown?.activated && !self.superArmor && !self.invincible &&
-    self.hp<=self.hpMax*.55 && self.mp>=self.manaBreak.minimumCharge+30 &&
-    Math.abs(self.z-foe.z)<=35;
+    self.hp<=self.hpMax*.55;
 }
 
 function canRetapImpact(self,foe,map) {
@@ -233,12 +255,42 @@ function underSmash(self,knight,map,previous) {
 export function createRfImpactHold() {
   let plan;
   function reset() {plan=null;return null;}
+  // Drastic Charge can pass through Raven and leave GM facing away.
+  // Keep the original hold until the return dash is actually closing.
+  // A delayed chase, a turn into a skill or a lost pursuit keeps Z.
+  function returningDash(self,foe,tick,previous) {
+    const gauge=self.manaBreak;
+    const gap=(self.x-foe.x)*foe.facing;
+    const age=Math.round(60*gauge.holdIntent.x);
+    if (plan) plan.last=tick;
+    if (plan?.slow) return previous.includes('X') ? ['X'] : reset();
+    if (!previous.includes('Z') || !self.grounded || !foe.grounded || self.superArmor ||
+        self.invincible || self.state!=='RSI_DAMAGE_BIG_BACK' || self.hp<self.hpMax*.60 ||
+        self.mp<gauge.minimumCharge*2 || foe.mp>=40 || Math.abs(self.z-foe.z)>35 ||
+        Math.abs(self.y-foe.y)>80) return reset();
+    if (!plan) {
+      if (age || gauge.charge || Math.round(gauge.holdIntent.z*60)!==30 ||
+          foe.state!=='ESI_A_SGM_DRASTIC_CHARGE_END' || gap> -360 || gap< -530) return null;
+      plan={last:tick,target:foe.id,start:tick};
+      return ['Z','X'];
+    }
+    if (!previous.includes('X') || age>29 || tick-plan.start>29) return reset();
+    // Decide before X inherits the original charge. Allow a couple
+    // more frames for the return swing to commit.
+    if (gauge.charge>gauge.minimumCharge*.65) return reset();
+    if (age<27 || foe.state!=='RSI_DASH_COMBO_Z' || !(gap>0 && gap<=210) ||
+        foe.animationTime<.05) return age<29 ? ['Z','X'] : reset();
+    plan.slow=true;
+    return ['X'];
+  }
   function keys(self,knight,map,tick,previous) {
     const gauge=self.manaBreak;
-    if (knight.professionId!=='LK' || self.hp<=0 || knight.hp<=0 || gauge.noDetonation ||
+    if (self.hp<=0 || knight.hp<=0 || gauge.noDetonation ||
         gauge.pendingDown || gauge.active || self.knockdown?.activated || self.buffControls?.manaBreakBlock ||
         !self.state.startsWith('RSI_DAMAGE_')) return reset();
     if (plan && (tick!==plan.last+1 || plan.target!==knight.id)) reset();
+    if (knight.professionId==='GM') return returningDash(self,knight,tick,previous);
+    if (knight.professionId!=='LK') return reset();
     if (!plan && underSmash(self,knight,map,previous)) {
       plan={last:tick,start:tick,target:knight.id,base:self.lineId,lip:knight.lineId,below:true};
       return ['Z','X'];

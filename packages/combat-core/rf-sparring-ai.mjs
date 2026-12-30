@@ -29,6 +29,7 @@ import {prepareRavenJabBreak} from './sparring-raven-jab-break.mjs';
 import {createRampBait,drivesPastCrest,finishCrestDive,paidRampCatch,raisedKnightWall,risingShelfBlade,slopeBoltPickup} from './rf-sparring-ramp-pressure.mjs';
 import {createRfPaidIntercept,rfMirrorApproach,rfPaidMirrorEntry,rfPaidRearApproach,rfPaidShelfReply,rfUnderpass,createRfTurnPickup} from './rf-sparring-paid-intercept.mjs';
 import {createCoreExit} from './rf-sparring-core-exit.mjs';
+import {createRfStandoffStep} from './rf-sparring-standoff-step.mjs';
 import {createRfGuardReply} from './rf-sparring-guard-reply.mjs';
 import {ravenRollExit,ravenWakeupBend} from './rf-sparring-wakeup-bend.mjs';
 import {SKILL_FREE_STATES,ordinaryAwakeningKeys,shadowStepReturnAvailable} from './skill-availability.mjs';
@@ -56,6 +57,8 @@ import {createCrossingJump} from './sparring-crossing-jump.mjs';
 import {createRampCatch} from './rf-sparring-ramp-catch.mjs';
 import {createGuardBait} from './rf-sparring-guard-bait.mjs';
 import {createLedgeStop} from './rf-sparring-ledge-stop.mjs';
+import {createRfFrozenRise} from './rf-sparring-frozen-rise.mjs';
+import {createRfLipRise} from './rf-sparring-lip-rise.mjs';
 import {createFallingSlash} from './rf-sparring-falling-slash.mjs';
 import {lakeStep} from './rf-sparring-lake-move.mjs';
 import {createLowerWallCatch,turnAtFrozenLip} from './rf-sparring-lower-wall.mjs';
@@ -2687,9 +2690,12 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
   const burstLanding=createRavenBurstLanding();
   const springCounter=createRavenSpringCounter();
   const frozenRamp=createRampCatch();
+  const standoffStep=createRfStandoffStep();
   const guardBait=createGuardBait();
   const ledgeStop=createLedgeStop();
   const fallingSlash=createFallingSlash();
+  const lipRise=createRfLipRise();
+  const frozenRise=createRfFrozenRise();
   const lowerWallCatch=createLowerWallCatch();
   const upperReturn=createUpperReturn();
   const raisedLanding=createRaisedLanding();
@@ -2839,9 +2845,12 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
     burstLanding.reset();
     springCounter.reset();
     frozenRamp.reset();
+    standoffStep.reset();
     guardBait.reset();
     ledgeStop.reset();
     fallingSlash.reset();
+    lipRise.reset();
+    frozenRise.reset();
     lowerWallCatch.reset();
     upperReturn.reset();
     raisedLanding.reset();
@@ -6497,7 +6506,8 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
         const bait=guardBait.keys(self,opponent,map,tick);
         if (bait) return finishPacket(bait);
         if (!held.length && previous.includes('Z') && keepRfClashHold(self,opponent)) return finishPacket(['Z']);
-        return finishPacket(held.length ? held : lakeStep(self,opponent,map,previous) ?? held);
+        const intent=held.length ? held : lakeStep(self,opponent,map,previous) ?? held;
+        return finishPacket(standoffStep.keys(self,opponent,map,tick,previous,intent) ?? intent);
       };
       const fallStep=priorJump && priorJump.target===opponent.id && priorJump.action===opponent.stateSerial
         ? priorJump.vy-opponent.vy : 0;
@@ -6518,10 +6528,18 @@ export function createRfSparringAI({skillAvailability, seed, combatProfile, adju
       if (swordApproach.confirmed(self,opponent,tick,events) ||
           frozenRamp.confirmed(self,opponent,tick,events)) incomingPressure=0;
       const keys=choose(self,opponent,events,map);
+      const lipRiseKeys=lipRise.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
+      if (lipRiseKeys) return packet(lipRiseKeys);
       const falling=fallingSlash.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
-      if (falling) return packet(falling);
+      if (falling) {
+        if (self.grounded && falling.includes('Z') && opponent.state==='RSI_DAMAGE_SMALL_BACK')
+          incomingPressure=0;
+        return packet(falling);
+      }
       const dropCatch=ledgeStop.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
       if (dropCatch) return packet(dropCatch);
+      const riseKeys=frozenRise.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
+      if (riseKeys) return packet(riseKeys);
       const rampKeys=frozenRamp.keys(self,opponent,map,tick,previous,awaitingAwakeningCatch);
       if (rampKeys) return packet(rampKeys);
       if (awaitingAwakeningCatch && opponent.worldStop>0) {

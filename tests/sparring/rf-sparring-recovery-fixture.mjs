@@ -31,7 +31,7 @@ export async function opening(sceneId,seed,professions,side,at,reverse=false,set
     nativeNasod:native.nasod,nativeCritical:native.critical});
   const match=new PvpMatch({players,mode:'1v1',map,versions,seed});
   match.start(sim);
-  const policy=a=>createSparringAI(a.professionId,{seed,skillAvailability:i=>sim.skillAvailability(a.id,i),
+  const policy=(a,skillAvailability=i=>sim.skillAvailability(a.id,i))=>createSparringAI(a.professionId,{seed,skillAvailability,
     combatProfile:b=>sim.profileFor(b)});
   function advance(inputs) {
     if(inputs)sim.step(match.timeScale/60,inputs,{snapshot:false});
@@ -69,4 +69,17 @@ export function roofRush(direction,jump,slash) {
     last=held;
     return next;
   }};
+}
+
+// Reproduce the earlier command-only ZZZ branch while setting up a
+// later challenge. Save Sonic Blade and Armageddon Blade for later.
+// This changes only the attacker's choice, never the simulation or
+// the defender's inputs. The live conversions have their own tests.
+export function saveLkBlueSkills({sim,policy},lk) {
+  return policy(lk,slot=>{
+    const skill=sim.skillAvailability(lk.id,slot);
+    if (lk.state==='RSI_COMBO_ZZZ' && lk.wayOfSword.state===2 && (slot===3 || slot===7))
+      return {...skill,available:false};
+    return skill;
+  });
 }

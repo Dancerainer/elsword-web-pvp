@@ -7,14 +7,28 @@ const level=line=>line && normalFloor(line) && Math.abs(line.start[1]-line.end[1
 // from a short shelf can put RF on another shelf above the target.
 // Budget the dash, a few frames of free fall and the slash instead.
 function descent(self,foe,map) {
-  if (self.state!=='RSI_WAIT' || !self.grounded || !foe.grounded || foe.state!=='RSI_DASH' ||
-      !map?.lines || self.lineId===foe.lineId || self.facing===foe.facing ||
-      foe.vx*self.facing>=0 || Math.abs(self.y-foe.y-240)>8) return null;
+  if (self.state!=='RSI_WAIT' || !self.grounded || !foe.grounded ||
+      !map?.lines || self.lineId===foe.lineId || Math.abs(self.y-foe.y-240)>8) return null;
   const dir=self.facing,gap=(foe.x-self.x)*dir;
-  if (gap<455 || gap>580) return null;
+  if (gap<350 || gap>620) return null;
   const ledge=map.lines.find(l=>l.lineId===self.lineId);
   const floor=map.lines.find(l=>l.lineId===foe.lineId);
-  if (!level(ledge) || !level(floor) || ledge[dir>0?'nextLine':'beforeLine']!==-1) return null;
+  if (!level(ledge) || !level(floor)) return null;
+  // The opponent is facing away on a second shelf. Drop through the
+  // current floor within dash-jump reach. Running to its end can take
+  // longer than the freeze, even when the target is already in view.
+  if (self.facing===foe.facing) {
+    const lane=foe.state==='RSI_WAIT' || foe.state==='ESSI_SWORD_WAIT' ||
+      foe.state==='RSI_DASH' && foe.vx*dir>0;
+    const edge=dir>0?'end':'start';
+    if (!lane || foe.worldStop*60<15+Math.ceil((gap-345)/13) ||
+        (ledge[edge][0]-foe.x)*dir< -100 || (floor[edge][0]-foe.x)*dir<185 ||
+        surfaceBelow(map,foe.x-dir*180,self.y-25,self.z,20)!==floor ||
+        surfaceBelow(map,foe.x,self.y-25,self.z,20)!==floor) return null;
+    return {dir,base:self.lineId,lower:foe.lineId,target:foe.id,through:true};
+  }
+  if (foe.state!=='RSI_DASH' || foe.vx*dir>=0 || gap<455 || gap>580 ||
+      ledge[dir>0?'nextLine':'beforeLine']!==-1) return null;
   const edge=dir>0?'end':'start',room=(ledge[edge][0]-self.x)*dir;
   const beyond=gap-room,runout=(floor[edge][0]-foe.x)*dir;
   // When the opponent is underneath the current floor, running off
@@ -55,11 +69,11 @@ export function createFallingSlash() {
     }
     const p=plan,gap=(foe.x-self.x)*p.dir,forward=p.dir>0?'RIGHT':'LEFT';
     if (tick!==p.last+1 || tick-p.start>58 || p.target!==foe.id || p.dir!==self.facing ||
-        gap<=0 || gap>600 || !foe.grounded || foe.lineId!==p.lower) return reset();
+        gap<=0 || gap>640 || !foe.grounded || foe.lineId!==p.lower) return reset();
     p.last=tick;
     if (p.swing) {
       if (!ice && !foe.state.startsWith('RSI_DAMAGE_SMALL_')) return reset();
-      if (self.state==='RSI_DASH_JUMP_COMBO_Z') return p.near!=null ? [forward,'DOWN'] : ['DOWN'];
+      if (self.state==='RSI_DASH_JUMP_COMBO_Z') return p.near!=null || p.through ? [forward,'DOWN'] : ['DOWN'];
       const jab=self.grounded && self.lineId===p.lower && (!ice || p.near!=null) && gap<=280 &&
         self.state==='RSI_DASH_JUMP_LANDING' && !self.canNotAttackTime && !previous.includes('Z');
       reset();
@@ -68,6 +82,7 @@ export function createFallingSlash() {
     if (!ice || foe.worldStop*60<6) return reset();
     if (self.grounded && self.lineId===p.base) {
       if (self.state==='RSI_DASH') {
+        if (p.through && gap<345) return [forward,'DOWN'];
         if (p.near!=null && gap<=300 && (p.near-self.x)*p.dir<=150) return [forward,'DOWN'];
         return [forward];
       }
@@ -77,8 +92,9 @@ export function createFallingSlash() {
     if (self.state!=='RSI_DASH_JUMP' || self.vy>0 || self.y-foe.y<60) return reset();
     // Release Down during the first part of the fall. A fresh Down
     // input with Z keeps the slash below the original floor.
-    if (p.near!=null) {
-      if (previous.includes('DOWN') || (p.near-self.x)*p.dir>96) return [forward];
+    if (p.near!=null || p.through) {
+      const early=p.through ? self.y-foe.y>185 : (p.near-self.x)*p.dir>96;
+      if (previous.includes('DOWN') || early) return [forward];
       if (self.canNotAttackTime || previous.includes('Z')) return reset();
       p.swing=true;
       return ['DOWN','Z'];

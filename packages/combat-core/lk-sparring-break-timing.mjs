@@ -1,6 +1,28 @@
 import {retapRavenReturn} from './lk-sparring-backslide.mjs';
 import {normalFloor} from './sparring-lane-navigation.mjs';
 
+// Start only during Raven's own freeze, once the forward jump slash
+// has actually started. The intent timer can run during the stop.
+// Waiting for damage can miss ZZXX and pay for the next landing jab.
+export function braceFrozenDash(self,foe) {
+  const gauge=self.manaBreak;
+  if (self.professionId!=='LK' || foe.professionId!=='RF' || self.state!=='RSI_WALK' ||
+      !self.grounded || self.lineId==null || self.lineId!==foe.lastTouchLineId ||
+      self.worldStop<=.25 || self.sourceStopQueues?.world?.at(-1)?.sourceId!==foe.id ||
+      self.hp<self.hpMax*.65 || self.mp<Math.max(gauge.minimumCharge,self.mpMax*.60) ||
+      self.superArmor || self.invincible || self.forceInvincible>0 || self.knockdown?.activated ||
+      self.hitStop || self.skillId!=null || self.buffControls?.manaBreakBlock ||
+      gauge.active || gauge.pendingDown || gauge.noDetonation || gauge.charge || gauge.holdIntent?.x ||
+      foe.state!=='RSI_DASH_JUMP_COMBO_Z' || foe.grounded || foe.skillId!=null ||
+      !(foe.awakening?.remaining>0) || foe.worldStop || foe.hitStop ||
+      self.facing!==-foe.facing || Math.abs(self.z-foe.z)>25) return false;
+  const gap=(self.x-foe.x)*foe.facing,rise=foe.y-self.y;
+  const continuing=gauge.holdIntent?.z>0;
+  return gap>=(continuing?125:230) && gap<=315 && rise>=25 && rise<=80 &&
+    foe.vx*foe.facing>=475 && foe.vy>100 && foe.vy<=625 &&
+    foe.animationTime<=(continuing ? .13 : .025);
+}
+
 // One release before charge starts shifts the payable window. Derive the
 // timing of repeated standing jabs from clean contacts in this exchange.
 export function createLkBreakTiming() {
@@ -156,7 +178,7 @@ export function createLkBreakTiming() {
   // needed to start a healthy hold. Waiting for the damage event
   // misses the preceding sword hit by a few charge ticks.
   function anticipateCrash(self,foe) {
-    if (self.worldStop>0) return braceForAwakening(self,foe);
+    if (self.worldStop>0) return braceFrozenDash(self,foe) || braceForAwakening(self,foe);
     const threshold=self.mpMax*.6, gap=(self.x-foe.x)*foe.facing;
     if (foe.professionId!=='RF' || foe.skillId!==24204 || !self.grounded || !foe.grounded ||
         self.lineId==null || self.lineId!==foe.lineId || gap<=0 || gap>130 ||
