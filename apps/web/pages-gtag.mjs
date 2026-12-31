@@ -71,7 +71,8 @@ export function openTag(win, id) {
   }
   function gtag() {
     // Google inspects command objects in the child window's realm.
-    if (arguments.length === 3) arguments[2] = target.structuredClone(arguments[2]);
+    const last = arguments.length - 1;
+    arguments[last] = target.structuredClone(arguments[last]);
     target.dataLayer.push(arguments);
   }
   function flush() {
@@ -104,11 +105,15 @@ export function openTag(win, id) {
           gtag('consent', 'default', {ad_storage:'denied', ad_user_data:'denied',
             ad_personalization:'denied', analytics_storage:'denied'});
           gtag('consent', 'update', {analytics_storage:'granted'});
-          gtag('js', new target.Date());
-          gtag('config', id, {...traffic(win.location, doc.referrer), send_page_view:false,
+          // Some streams initialize a destination before their config command.
+          // Apply the same privacy settings globally in this dedicated frame first.
+          const settings = {...traffic(win.location, doc.referrer), send_page_view:false,
             allow_google_signals:false, allow_ad_personalization_signals:false,
             cookie_domain:'none', cookie_path:path, cookie_prefix:prefix, cookie_expires:seconds,
-            cookie_update:false, cookie_flags:'SameSite=Lax;Secure'});
+            cookie_update:false, cookie_flags:'SameSite=Lax;Secure'};
+          gtag('set', settings);
+          gtag('js', new target.Date());
+          gtag('config', id, settings);
           const script = target.document.createElement('script');
           script.async = true;
           script.referrerPolicy = 'no-referrer';

@@ -88,6 +88,11 @@ try {
     ['consent', 'update', {analytics_storage:'granted'}]
   ]);
   const config = log.find(row => row[0] === 'config')[2];
+  assert.deepEqual(log[2], ['set', config]);
+  assert.equal(log[3][0], 'js');
+  assert.equal(config.cookie_prefix, 'webpvp');
+  assert.equal(config.cookie_expires, 180 * 86400);
+  assert.equal(config.cookie_domain, 'none');
   assert.equal(config.send_page_view, false);
   assert.equal(config.cookie_path, url.pathname);
   assert.equal(config.allow_google_signals, false);
