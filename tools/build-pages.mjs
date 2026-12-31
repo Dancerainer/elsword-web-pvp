@@ -14,7 +14,9 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const outdir = path.join(root, 'runtime/pages');
 const web = name => path.join(root, 'apps/web', name);
 const metadata = JSON.parse(await readFile(path.join(root, 'contracts/lobby-config-v45.json'), 'utf8'));
-const settings = {skills:pagesSkills(metadata, createSparringLoadout)};
+const id = process.env.GA4_MEASUREMENT_ID?.trim();
+const settings = {skills:pagesSkills(metadata, createSparringLoadout),
+  measurementId:/^G-[A-Z0-9]{6,16}$/.test(id) ? id : ''};
 
 // The shared catalog still supplies all twelve portraits. Only the three
 // playable classes need combat profiles, presets and skill editor metadata.
@@ -44,7 +46,7 @@ export async function bundlePages(registry) {
     }));
   }}];
   const base = {plugins, bundle:true, charset:'utf8', target:'es2022', minify:true, preserveSymlinks:true, legalComments:'eof'};
-  const styles = await Promise.all([...webStyles, 'pages-offline.css', 'language.css'].map(name => readFile(web(name), 'utf8')));
+  const styles = await Promise.all([...webStyles, 'pages-offline.css', 'language.css', 'pages-consent.css'].map(name => readFile(web(name), 'utf8')));
   const {code} = await transform(styles.join('\n'), {loader:'css', minify:true});
   const style = 'app-' + sha256(code).slice(0, 16) + '.css';
   await writeFile(path.join(outdir, style), code);
@@ -88,6 +90,11 @@ ${links}
 <select id="language-picker" aria-label="Language" translate="no"><option value="" selected disabled>Language</option>${Object.entries(languages).map(([code,name]) => '<option lang="' + code + '" value="' + code + '">' + name + '</option>').join('')}</select>
 <div id="app"><div id="startup"><span role="status">Opening AI Sparring…</span><noscript>Enable JavaScript to play in your browser.</noscript>${guide(release)}</div></div>
 <script type="module" src="./${boot}" onerror="document.querySelector('#startup [role=status]').textContent='Could not load AI Sparring. Reload to retry.'"></script></body></html>\n`;
+  await writeFile(path.join(outdir, 'analytics.html'), `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="webpvp-analytics" content="1"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://www.googletagmanager.com; connect-src https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; img-src https://*.google-analytics.com https://*.googletagmanager.com">
+<title>AI Sparring</title></head><body></body></html>\n`);
   await writeFile(path.join(outdir, 'index.html'), html);
   console.log('Built AI Sparring in runtime/pages');
 }

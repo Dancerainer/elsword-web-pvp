@@ -14,6 +14,8 @@ Use **Skill setup** and **Key bindings** to customize your fighter. Preferences 
 
 [Send feedback or report a bug](https://docs.google.com/forms/d/e/1FAIpQLSeEGxYqDK1gMJlkl_F1KJbBeBFEuHdgsMGzW2dlnx0l3YcGVw/viewform?hl=en) about AI sparring, a class or the game in general. Only the issue type is required. You can include a screenshot link and a contact email if you like.
 
+[Privacy settings](https://dancerainer.github.io/elsword-web-pvp/#privacy) let you review optional Google Analytics 4 measurement on the demo. You can play without accepting analytics and withdraw permission at any time. See [player privacy, configuration and reports](docs/PAGES_ANALYTICS.md).
+
 To build the static site, run `pnpm install --frozen-lockfile` and `pnpm run build:pages` with Node.js 24 and tar. This verifies the same published runtime as the desktop client. Serve `runtime/pages/` over HTTPS or localhost. The [Pages workflow](.github/workflows/pages.yml) publishes only that generated directory on relevant changes to main. The regular client retains the full roster and map pool.
 
 The [preload profile](contracts/pages-preload-v11.json) records the files requested during three default mirror matches in the browser. Other skill assets and sounds remain available on demand. To refresh these grouping hints after a runtime change, run `node tools/measure-pages-preload.mjs <site-url>` with Chrome installed or `CHROME_PATH` set. Rebuild to apply them.

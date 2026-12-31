@@ -1,9 +1,15 @@
 import {startLanguage} from './language.mjs';
 import {appendOfflineGuide} from './offline-guide.mjs';
 import {createPagesApi} from './pages-api.mjs';
-import {skills, battle} from 'pages:settings';
+import {mountConsent} from './pages-consent.mjs';
+import {setupAnalytics} from './pages-analytics.mjs';
+import {skills, battle, measurementId} from 'pages:settings';
 
 startLanguage();
+try {
+  if (measurementId) setupAnalytics(window, measurementId, mountConsent);
+  else mountConsent({choice:false});
+} catch { /* Analytics and the privacy panel are optional on Pages. */ }
 
 function trackDownloads() {
   const received = new Map(), sw = navigator.serviceWorker;
